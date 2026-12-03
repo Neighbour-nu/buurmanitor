@@ -162,3 +162,12 @@ def test_jesse_reacties_op_eigen_posts(klant, monkeypatch):
         _, meld = luisteren.reacties_ophalen(c)
         assert meld and "instagram_manage_comments" in meld[0]
         c.execute("DELETE FROM jesse_berichten")
+
+
+def test_spraakknop(klant):
+    """De microfoonknop: het script komt mee op de pagina's en /spraak bestaat in deze werkruimte."""
+    pagina = klant.get("/zerohero/", headers=KOP).text
+    assert '<script src="/zerohero/spraak.js" defer></script>' in pagina
+    assert "var AAN = " in klant.get("/zerohero/spraak.js", headers=KOP).text
+    r = klant.post("/zerohero/spraak", headers=FORMULIER, files={"bestand": ("spraak", b"x", "audio/webm")})
+    assert r.status_code == 400 and "Spraak staat uit" in r.json()["detail"]  # in de test is er geen sleutel

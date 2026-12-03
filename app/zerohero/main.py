@@ -23,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 from psycopg.rows import dict_row
 
 from . import omgeving, wp
+from ..kern import spraak
 from .beeld import maak_beeld
 from psycopg_pool import ConnectionPool
 
@@ -119,6 +120,7 @@ def start_achtergrond():
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 BASIS = os.path.dirname(__file__)
 app.mount("/static", StaticFiles(directory=os.path.join(BASIS, "static")), name="static")
+app.include_router(spraak.maak_router(lambda request: controleer_herkomst(request)))  # pylint: disable=unnecessary-lambda
 
 
 @app.middleware("http")

@@ -42,7 +42,7 @@
     <input type="hidden" name="id" value="{{ bewerkt.id if bewerkt else 0 }}">
     <label>Naam <input type="text" name="naam" value="{{ bewerkt.naam if bewerkt else '' }}" placeholder="bijv. Keeperscongres"></label>
     <label>Activiteit <select name="activiteit"><option value="">—</option>{% for a in acts %}<option value="{{ a.code }}" {{ 'selected' if bewerkt and bewerkt.activiteit == a.code }}>{{ a.naam }}</option>{% endfor %}</select></label>
-    <label class="breed">Taken <textarea name="taken" rows="8" placeholder="Locatie vastleggen | -180&#10;Sprekers benaderen | -150&#10;Ticketverkoop openen | -120">{{ model.sjabloon_tekst(bewerkt.taken) if bewerkt else '' }}</textarea></label>
+    <label class="breed">Taken <textarea data-spraak="nee" name="taken" rows="8" placeholder="Locatie vastleggen | -180&#10;Sprekers benaderen | -150&#10;Ticketverkoop openen | -120">{{ model.sjabloon_tekst(bewerkt.taken) if bewerkt else '' }}</textarea></label>
     <div class="knoppenrij breed"><button class="knop vol" type="submit">{{ 'Opslaan' if bewerkt else 'Sjabloon maken' }}</button>
       {% if bewerkt %}<a class="klein" href="/crm/instellingen#sjablonen">annuleren</a>{% endif %}</div>
   </form>

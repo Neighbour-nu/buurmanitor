@@ -23,7 +23,7 @@ from .signaal import teams as signaal_teams, verwerken as signaal_verwerken, web
 from .taken import noor, web as taken_web
 from .jesse import luisteren as jesse_luisteren, web as jesse_web  # noqa: F401  (luisteren registreert de planner-taak)
 from .vera import nieuws as vera_nieuws, web as vera_web  # noqa: F401  (nieuws registreert de planner-taak)
-from .kern import claude, config, db, gezondheid, meldingen, planner, prefix, snelheid, telegram, web
+from .kern import claude, config, db, gezondheid, meldingen, planner, prefix, snelheid, spraak, telegram, web
 from .kern.db import q, q1, uitvoeren
 from .kern.web import controleer_herkomst, ctx, templates
 from .schema import MIGRATIES
@@ -106,6 +106,7 @@ app.include_router(crm_web.router)
 app.include_router(overzichten_web.router)
 app.include_router(advies_web.router)
 app.include_router(signaal_web.router)
+app.include_router(spraak.maak_router(web.controleer_herkomst))
 if politiek:
     app.mount("/politiek", prefix.Voorvoegsel(politiek.app, "/politiek"))
 if zerohero:

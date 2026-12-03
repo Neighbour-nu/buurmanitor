@@ -30,7 +30,7 @@
     </div>
     <form method="post" action="/vera/gesprek/vraag">
       <input type="hidden" name="gesprek" value="{{ paneel.gesprek.id if paneel.gesprek else '' }}">
-      <textarea name="vraag" required placeholder="Welk nieuws wil je erbij, of wat moet eruit?"></textarea>
+      <textarea data-spraak="nee" name="vraag" required placeholder="Welk nieuws wil je erbij, of wat moet eruit?"></textarea>
       <p><button class="knop vol" type="submit">Stuur</button> <span class="noot">Vera verandert pas iets als jij op de knop drukt.</span></p>
     </form>
   </div>

@@ -382,3 +382,34 @@ def test_geen_html_in_nieuws():
         c.execute("UPDATE proef_items SET titel = '<cite index=\"3\">Nieuw</cite>' WHERE id = %s", (r["id"],))
         assert c.execute("SELECT titel FROM proef_items WHERE id = %s", (r["id"],)).fetchone()["titel"] == "Nieuw"
         c.execute("DROP TABLE proef_items")
+
+
+def test_spraak(monkeypatch):
+    from app.kern import spraak  # pylint: disable=import-outside-toplevel
+    assert spraak.soort("audio/webm;codecs=opus") == "audio/webm" and spraak.soort("") == "audio/webm"
+    body, ct = spraak.multipart({"model": "m"}, "file", "spraak.webm", b"GELUID", "audio/webm")
+    assert ct.startswith("multipart/form-data; boundary=") and b'name="model"\r\n\r\nm' in body and b"GELUID" in body
+    assert "var AAN = true" in spraak.js(True) and "var AAN = false" in spraak.js(False)
+    monkeypatch.setattr(spraak, "OPENAI_KEY", "")
+    monkeypatch.setattr(spraak, "GEMINI_KEY", "")
+    try:
+        spraak.uitschrijven(b"x")
+        raise AssertionError("zonder sleutel hoort het te weigeren")
+    except spraak.SpraakFout as e:
+        assert "geen sleutel" in str(e)
+    gevraagd = []
+    monkeypatch.setattr(spraak, "OPENAI_KEY", "sk-test")
+    monkeypatch.setattr(spraak, "_vraag", lambda verzoek, timeout=120: gevraagd.append(verzoek) or {"text": " Zet dit op mijn lijst. "})
+    assert spraak.uitschrijven(b"GELUID", "audio/mp4") == "Zet dit op mijn lijst."
+    assert gevraagd[0].full_url.endswith("/v1/audio/transcriptions") and b'filename="spraak.mp4"' in gevraagd[0].data
+    assert b'name="language"\r\n\r\nnl' in gevraagd[0].data
+    monkeypatch.setattr(spraak, "OPENAI_KEY", "")
+    monkeypatch.setattr(spraak, "GEMINI_KEY", "g-test")
+    monkeypatch.setattr(spraak, "_vraag", lambda verzoek, timeout=120: {"candidates": [{"content": {"parts": [{"text": "Hallo Clara"}]}}]})
+    assert spraak.uitschrijven(b"GELUID", "audio/ogg") == "Hallo Clara"
+    k = TestClient(main.app)
+    assert "var AAN = " in k.get("/spraak.js", headers=KOP).text
+    form = KOP | {"Origin": "https://buurmanitor.neighbour.nu"}
+    r = k.post("/spraak", headers=form, files={"bestand": ("spraak", b"GELUID", "audio/webm")})
+    assert r.status_code == 200 and r.json() == {"tekst": "Hallo Clara"}
+    assert k.post("/spraak", headers=KOP | {"Origin": "https://elders.nl"}, files={"bestand": ("spraak", b"x", "audio/webm")}).status_code == 403

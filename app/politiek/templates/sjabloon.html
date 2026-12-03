@@ -8,7 +8,7 @@
   <label for="{{ naam_veld }}">{{ label }}</label>
   {% set waarde = voorbeeld.get(naam_veld, 'Martijn Buurman' if naam_veld == 'indieners' else '') %}
   {% if aard == 'regels' %}
-    <textarea id="{{ naam_veld }}" name="{{ naam_veld }}" rows="{{ 2 if naam_veld == 'indieners' else 5 }}">{{ waarde|join('\n') if waarde is not string else waarde }}</textarea>
+    <textarea data-spraak="nee" id="{{ naam_veld }}" name="{{ naam_veld }}" rows="{{ 2 if naam_veld == 'indieners' else 5 }}">{{ waarde|join('\n') if waarde is not string else waarde }}</textarea>
   {% elif aard is not string %}
     <select id="{{ naam_veld }}" name="{{ naam_veld }}">{% for k, v in aard[1] %}<option value="{{ k }}" {{ 'selected' if waarde == k }}>{{ v }}</option>{% endfor %}</select>
   {% else %}

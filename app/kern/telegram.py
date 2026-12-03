@@ -8,6 +8,8 @@
   voorvoegsel ('kn:12:p'); HANDLERS[voorvoegsel](data, bericht) doet het werk en geeft terug wat er in Telegram moet
   veranderen. Alleen tikken uit de eigen chat van die bot tellen.
 - Antwoorden: een tekst als antwoord op een bericht van de bot gaat naar ANTWOORDEN (bijvoorbeeld een eigen reden).
+  Een spraakbericht als antwoord wordt eerst uitgeschreven (kern.spraak) en telt dan als tekst; Buurmanitor laat
+  in zijn antwoord zien wat hij verstond.
 - Staat er bij Telegram een webhook op een bot (bijvoorbeeld een Telegram-trigger in n8n), dan weigert Telegram
   getUpdates (409). Dan zet de draad bot.status['conflict'] en kan het onderdeel linkknoppen gebruiken in plaats van
   tikknoppen. De webhook van n8n blijft ongemoeid.
@@ -21,7 +23,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import config
+from . import config, spraak
 
 HANDLERS = {}  # voorvoegsel -> functie(data, bericht) -> {"toast": str, "tekst": str|None, "knoppen": list|None}
 ANTWOORDEN = []  # functies(op_bericht_id, tekst) -> str|None (None: niet voor mij)
@@ -116,6 +118,17 @@ class Bot:
 
     # ------------------------------------------------------------ tikken verwerken
 
+    def bestand(self, file_id):
+        """Een bestand dat in de chat is gestuurd (bijvoorbeeld een spraakbericht) als bytes."""
+        info = self._vraag("getFile", {"file_id": file_id})
+        with urllib.request.urlopen(f"https://api.telegram.org/file/bot{self.token}/{info['file_path']}", timeout=60) as r:
+            return r.read()
+
+    def spraak(self, bericht):
+        """Een spraakbericht (of audiobestand) uitgeschreven als tekst."""
+        geluid = bericht.get("voice") or bericht.get("audio") or {}
+        return spraak.uitschrijven(self.bestand(geluid["file_id"]), geluid.get("mime_type") or "audio/ogg")
+
     def van_mij(self, bericht):
         return str(((bericht or {}).get("chat") or {}).get("id")) == self.chat
 
@@ -146,16 +159,32 @@ class Bot:
                     pass
             return toast
         m = update.get("message")
-        if m and self.van_mij(m) and m.get("reply_to_message") and m.get("text"):
+        if m and self.van_mij(m) and m.get("reply_to_message") and ANTWOORDEN and (m.get("text") or m.get("voice") or m.get("audio")):
+            tekst, gehoord = m.get("text"), ""
+            if not tekst:
+                try:
+                    tekst = gehoord = self.spraak(m)
+                except Exception as fout:  # noqa: BLE001  (spraak.SpraakFout, TelegramFout of een netwerkfout)
+                    self._zeg(f"Ik kon je spraakbericht niet uitschrijven: {fout}", m)
+                    return "spraak mislukt"
+                if not tekst:
+                    self._zeg("Ik verstond niets in je spraakbericht.", m)
+                    return "niets verstaan"
             for functie in ANTWOORDEN:
-                uit = functie(m["reply_to_message"]["message_id"], m["text"])
+                uit = functie(m["reply_to_message"]["message_id"], tekst)
                 if uit:
                     try:
-                        self.stuur(e(uit), antwoord_op=m["message_id"])
+                        self.stuur((f"🎙️ <i>{e(gehoord)}</i>\n\n" if gehoord else "") + e(uit), antwoord_op=m["message_id"])
                     except TelegramFout:
                         pass
                     return uit
         return ""
+
+    def _zeg(self, tekst, m):
+        try:
+            self.stuur(e(tekst), antwoord_op=m["message_id"])
+        except TelegramFout:
+            pass
 
     def _lus(self):
         self.status["draait"] = True

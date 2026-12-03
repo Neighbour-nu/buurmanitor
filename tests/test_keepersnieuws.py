@@ -272,6 +272,18 @@ def test_niet_plaatsen_met_reden_en_leren(nep, klant):
     assert kn.op_antwoord(12345, "iets") is None
     v = kn.q1("SELECT * FROM nieuws_voorstellen WHERE id = %s", (v["id"],))
     assert (v["besluit"], v["reden"], v["toelichting"]) == ("afgewezen", "oud", "Transfers pas als het officieel is")
+    # Ook ingesproken: een spraakbericht als antwoord wordt uitgeschreven en telt als toelichting.
+    gehoord = []
+    kn.BOT.spraak = lambda m: gehoord.append(m["voice"]["file_id"]) or "Transfers pas als het officieel is, en geen geruchten"
+    try:
+        uit = kn.BOT.verwerk({"message": {"message_id": 900, "chat": {"id": int(kn.BOT.chat)}, "voice": {"file_id": "stem-1", "mime_type": "audio/ogg"},
+                                          "reply_to_message": {"message_id": 500}}})
+    finally:
+        del kn.BOT.spraak
+    assert gehoord == ["stem-1"] and uit == "Dank je, je toelichting is bewaard. Daar leer ik van."
+    assert nep["telegram"][-1][1].startswith("🎙️ <i>Transfers pas als het officieel is, en geen geruchten</i>")
+    assert kn.q1("SELECT toelichting FROM nieuws_voorstellen WHERE id = %s", (v["id"],))["toelichting"] == "Transfers pas als het officieel is, en geen geruchten"
+    kn.op_antwoord(500, "Transfers pas als het officieel is")  # terug zoals de rest van de test verwacht
     leer = kn.leerstof()
     assert "[NIET GEPLAATST] Bart Verbruggen tekent bij Ajax" in leer and "Te laat, al oud nieuws (Transfers pas als het officieel is)" in leer
     assert "Transfer: 0 geplaatst, 0 zelf bekeken, 1 niet geplaatst" in leer

@@ -14,10 +14,10 @@
 <form method="post" action="/filter/teksten" class="kaart">
   <h3>Profiel</h3>
   <p class="noot">Wie PRO Helmond is, waar je aan werkt en welke dossiers lopen. Hoe beter dit klopt, hoe beter de scores.</p>
-  <textarea name="profiel" rows="10" aria-label="Profiel">{{ profiel }}</textarea>
+  <textarea data-spraak="nee" name="profiel" rows="10" aria-label="Profiel">{{ profiel }}</textarea>
   <h3 style="margin-top:14px">Vaste regels</h3>
   <p class="noot">Eén regel per regel, in gewone taal. Bijvoorbeeld: "Verkeersongelukken zonder beleidskant zijn niet relevant" of "Alles over pleegzorg in de regio minstens 70".</p>
-  <textarea name="regels" rows="5" aria-label="Vaste regels">{{ regels }}</textarea>
+  <textarea data-spraak="nee" name="regels" rows="5" aria-label="Vaste regels">{{ regels }}</textarea>
   <p><button class="knop vol" type="submit">Opslaan</button></p>
 </form>
 

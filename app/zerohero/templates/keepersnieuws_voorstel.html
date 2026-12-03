@@ -64,7 +64,7 @@
     {% if v.besluit != 'geplaatst' and v.besluit != 'afgewezen' %}
     <fieldset class="keuzes" id="afwijzen"><legend>Niet plaatsen, omdat</legend>
       {% for k, n in redenen.items() %}<label class="reden"><input type="radio" name="reden" value="{{ k }}"> {{ n }}</label>{% endfor %}
-      <input name="toelichting" maxlength="500" placeholder="Toelichting (optioneel): daar leert Buurmanitor van">
+      <input name="toelichting" data-spraak maxlength="500" placeholder="Toelichting (optioneel): daar leert Buurmanitor van">
       <button class="knop knop-weg" name="actie" value="afwijzen" formnovalidate>Niet plaatsen</button>
     </fieldset>{% endif %}
   </form>

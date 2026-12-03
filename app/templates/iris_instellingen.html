@@ -20,7 +20,7 @@
   <div class="vinkjes" role="group" aria-label="Dagen">
     {% for d in range(7) %}<label class="vink"><input type="checkbox" name="dag_{{ d }}" value="1" {{ 'checked' if d in s.dagen }}> {{ dagen_kort[d] }}</label>{% endfor %}
   </div>
-  <label class="blok">Opdracht aan Iris <textarea name="opdracht" rows="3" required>{{ s.opdracht }}</textarea></label>
+  <label class="blok">Opdracht aan Iris <textarea data-spraak="nee" name="opdracht" rows="3" required>{{ s.opdracht }}</textarea></label>
   <fieldset><legend>Bronnen</legend>
     <div class="bronvinkjes">{% for k, uitleg in bronnen.items() %}<label class="vink"><input type="checkbox" name="bron_{{ k }}" value="1" {{ 'checked' if k in s.bronnen }}> {{ uitleg }}</label>{% endfor %}</div>
   </fieldset>
@@ -55,7 +55,7 @@
   <p class="noot">Wat Iris moet weten bij elk advies: waar je deze weken op focust, wat even geen prioriteit heeft, wie belangrijk is.
     Bijvoorbeeld: "Tot de begrotingsbehandeling gaat de raad voor. Upper Spire-releases altijd noemen."</p>
   <form method="post" action="/iris/instellingen/achtergrond">
-    <textarea name="achtergrond" rows="5" aria-label="Achtergrond voor Iris">{{ achtergrond }}</textarea>
+    <textarea data-spraak="nee" name="achtergrond" rows="5" aria-label="Achtergrond voor Iris">{{ achtergrond }}</textarea>
     <div class="knoppenrij"><button class="knop vol" type="submit">Opslaan</button></div>
   </form>
 </section>
