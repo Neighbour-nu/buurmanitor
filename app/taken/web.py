@@ -16,7 +16,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from urllib.parse import urlencode
 
 from ..clara import bronnen as agenda_bronnen, kluis, sync as agenda_sync, web as clara_web
-from ..kern import claude, config, db, planner
+from ..kern import bestanden, claude, config, db, planner
 from ..kern.web import DAGEN, controleer_herkomst, ctx, templates
 from . import google, noor, reeksen
 
@@ -665,21 +665,68 @@ def _gesprek_adres(gid):
     return "/taken?praat=1" + (f"&g={gid}" if gid else "") + "#noor"
 
 
+BESTAND_MAX = 15 * 1024 * 1024
+BIJLAGE_MAX = 80_000  # tekens, alle bestanden samen (ruim 25 pagina's)
+STANDAARD_VRAAG = "Haal mijn taken uit dit bestand en doe een voorstel."
+
+
+def bestanden_lezen(bestanden_in):
+    """[(naam, inhoud)] naar (bijlage voor Claude, regel voor op het scherm, foutmelding). Pure functie, op de extractie na."""
+    delen, namen, fouten, ruimte = [], [], [], BIJLAGE_MAX
+    for naam, inhoud in bestanden_in:
+        laag = naam.lower()
+        if laag.endswith(bestanden.NIET_LEESBAAR_MELDEN):
+            fouten.append(f"{naam}: dit oude formaat kan ik niet lezen; sla het op als .docx, .xlsx, .pptx of PDF.")
+            continue
+        if not laag.endswith(bestanden.LEESBAAR):
+            fouten.append(f"{naam}: dit soort bestand kan ik niet lezen (wel Word, PDF, Excel, PowerPoint, tekst, csv of e-mail).")
+            continue
+        if len(inhoud) > BESTAND_MAX:
+            fouten.append(f"{naam}: groter dan 15 MB.")
+            continue
+        try:
+            tekst = bestanden.tekst_uit(naam, inhoud).replace("\x00", "")
+        except Exception:  # noqa: BLE001  (een kapot of beveiligd bestand)
+            fouten.append(f"{naam}: dit bestand kon ik niet openen (beschadigd of met een wachtwoord?).")
+            continue
+        if not bestanden.heeft_tekst(tekst):
+            fouten.append(f"{naam}: er staat geen leesbare tekst in (een scan of foto?).")
+            continue
+        if ruimte <= 0:
+            fouten.append(f"{naam}: niet meegenomen, de andere bestanden zijn samen al groot genoeg.")
+            continue
+        stuk = tekst[:ruimte]
+        ruimte -= len(stuk)
+        delen.append(f'<bestand naam="{naam}">\n{stuk}' + ("\n[afgekapt: de rest van het bestand is niet meegenomen]" if len(stuk) < len(tekst) else "")
+                     + "\n</bestand>")
+        namen.append(naam + (" (alleen het begin)" if len(stuk) < len(tekst) else ""))
+    return "\n\n".join(delen), ("📎 " + ", ".join(namen)) if namen else "", " ".join(fouten)
+
+
 @router.post("/taken/gesprek/vraag")
 async def noor_vraag(request: Request):
     controleer_herkomst(request)
     f = await request.form()
     vraag = str(f.get("vraag") or "").strip()
     gid = int(f.get("gesprek") or 0) or None
+    ingestuurd = [(b.filename, await b.read(BESTAND_MAX + 1)) for b in f.getlist("bestand") if getattr(b, "filename", "")]
+    bijlage, regel, fout = await asyncio.to_thread(bestanden_lezen, ingestuurd) if ingestuurd else ("", "", "")
+    if ingestuurd and not bijlage:
+        return _terug(_gesprek_adres(gid), fout=fout or "Er kwam geen tekst uit het bestand.")
+    if bijlage and not vraag:
+        vraag = STANDAARD_VRAAG
     if not vraag:
         return _terug(_gesprek_adres(gid))
+    zichtbaar = vraag + (f"\n\n{regel}" if regel else "")
     with db.pool.connection() as c:
         if gid and not c.execute("SELECT 1 FROM gesprekken WHERE id = %s AND persona = 'noor'", (gid,)).fetchone():
             gid = None
         if not gid:
+            titel = ("Taken uit " + regel[2:]) if bijlage and vraag == STANDAARD_VRAAG else " ".join(vraag.split())
             gid = c.execute("INSERT INTO gesprekken (persona, titel, kader) VALUES ('noor', %s, 'taken') RETURNING id",
-                            (" ".join(vraag.split())[:80],)).fetchone()["id"]
-        c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'user', %s)", (gid, vraag))
+                            (titel[:80],)).fetchone()["id"]
+        c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst, bijlage) VALUES (%s, 'user', %s, %s)",
+                  (gid, zichtbaar, bijlage or None))
         c.execute("UPDATE gesprekken SET gearchiveerd = false WHERE id = %s", (gid,))
 
     def antwoorden():
@@ -690,7 +737,7 @@ async def noor_vraag(request: Request):
                 c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s)",
                           (gid, f"(Ik kan nu niet antwoorden: {e})"))
     await asyncio.to_thread(antwoorden)
-    return _terug(_gesprek_adres(gid))
+    return _terug(_gesprek_adres(gid), **({"fout": fout} if fout else {}))
 
 
 @router.post("/taken/gesprek/nieuw")
@@ -720,6 +767,31 @@ def toepassen(c, v):
               g | {"_status": status, "_id": t["id"]})
     agenda = agenda_bijwerken(c, t["id"])
     return t["id"], f"'{g.get('titel') or t['titel']}' bijgewerkt" + (f", {agenda}" if agenda else "") + "."
+
+
+@router.post("/taken/voorstellen/{gid:int}/alle")
+async def noor_alle_voorstellen(request: Request, gid: int):
+    """Alle open voorstellen van dit gesprek in één keer uitvoeren (bijvoorbeeld de taken uit een bestand)."""
+    controleer_herkomst(request)
+
+    def doe():
+        uitslagen = []
+        with db.pool.connection() as c:
+            for v in c.execute("SELECT * FROM taak_voorstellen WHERE gesprek_id = %s AND status = 'open' ORDER BY id", (gid,)).fetchall():
+                tid, uitslag = toepassen(c, v)
+                c.execute("UPDATE taak_voorstellen SET status = 'uitgevoerd', uitslag = %s, taak_id = coalesce(taak_id, %s) WHERE id = %s",
+                          (uitslag[:500], tid, v["id"]))
+                uitslagen.append(uitslag)
+            if uitslagen:
+                c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s)",
+                          (gid, f"(Gedaan: {len(uitslagen)} voorstellen uitgevoerd.)"))
+                c.execute("INSERT INTO logboek (persona, actie, details) VALUES ('noor', 'voorstellen uitgevoerd', %s)",
+                          (json.dumps({"gesprek": gid, "aantal": len(uitslagen)}),))
+        return uitslagen
+    uitslagen = await asyncio.to_thread(doe)
+    if not uitslagen:
+        return _terug(_gesprek_adres(gid), fout="Er stonden geen open voorstellen meer.")
+    return _terug(_gesprek_adres(gid), melding=f"{len(uitslagen)} voorstellen uitgevoerd: " + " ".join(uitslagen))
 
 
 @router.post("/taken/voorstel/{vid:int}")

@@ -756,4 +756,7 @@ MIGRATIES = [
         status text NOT NULL DEFAULT 'open',
         uitslag text NOT NULL DEFAULT '',
         aangemaakt timestamptz NOT NULL DEFAULT now())""",
+    # De tekst van een meegestuurd bestand (bijvoorbeeld bij Noor: taken uit een document). Gaat mee naar Claude,
+    # maar staat niet in het gesprek op het scherm; daar staat alleen de bestandsnaam.
+    "ALTER TABLE gesprek_berichten ADD COLUMN IF NOT EXISTS bijlage text",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])

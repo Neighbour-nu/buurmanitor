@@ -5,6 +5,8 @@ import os
 import re
 import zipfile
 
+from ..kern import bestanden
+
 SOORTEN = {
     "bron": "Bron (beleid, begroting, programma)",
     "bijdrage": "Bijdrage (eigen tekst)",
@@ -36,53 +38,8 @@ MAP_REGELS = [
     ("fractievergadering", "overig", True),  # de groene box zelf: intern
 ]
 LEESBAAR = (".md", ".markdown", ".txt", ".docx", ".pdf", ".xlsx", ".pptx")
-NIET_LEESBAAR_MELDEN = (".doc", ".xls", ".ppt", ".odt", ".pages", ".rtf")
-
-
-def _tekst_uit(naam, inhoud):
-    ext = os.path.splitext(naam.lower())[1]
-    if ext in (".md", ".markdown", ".txt"):
-        for codering in ("utf-8", "cp1252", "latin-1"):
-            try:
-                return inhoud.decode(codering)
-            except UnicodeDecodeError:
-                continue
-    if ext == ".docx":
-        import docx  # python-docx
-        d = docx.Document(io.BytesIO(inhoud))
-        delen = [p.text for p in d.paragraphs]
-        for t in d.tables:
-            for rij in t.rows:
-                delen.append(" | ".join(c.text.strip() for c in rij.cells))
-        return "\n".join(delen)
-    if ext == ".pdf":
-        from pypdf import PdfReader
-        lezer = PdfReader(io.BytesIO(inhoud))
-        return "\n\n".join(f"[pagina {i}]\n" + (p.extract_text() or "") for i, p in enumerate(lezer.pages, 1))
-    if ext == ".xlsx":
-        from openpyxl import load_workbook
-        wb = load_workbook(io.BytesIO(inhoud), read_only=True, data_only=True)
-        delen = []
-        for blad in wb.worksheets:
-            delen.append(f"[blad {blad.title}]")
-            for i, rij in enumerate(blad.iter_rows(values_only=True)):
-                if i >= 5000:
-                    delen.append("[afgekapt na 5000 rijen]")
-                    break
-                cellen = [str(c).strip() for c in rij if c is not None and str(c).strip()]
-                if cellen:
-                    delen.append(" | ".join(cellen))
-        return "\n".join(delen)
-    if ext == ".pptx":
-        from pptx import Presentation
-        delen = []
-        for i, dia in enumerate(Presentation(io.BytesIO(inhoud)).slides, 1):
-            delen.append(f"[dia {i}]")
-            for vorm in dia.shapes:
-                if vorm.has_text_frame and vorm.text_frame.text.strip():
-                    delen.append(vorm.text_frame.text)
-        return "\n".join(delen)
-    return ""
+NIET_LEESBAAR_MELDEN = bestanden.NIET_LEESBAAR_MELDEN
+_tekst_uit = bestanden.tekst_uit
 
 
 # Koppen die niets over de inhoud zeggen; dan is de bestandsnaam een betere titel.

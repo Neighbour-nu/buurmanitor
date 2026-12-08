@@ -17,6 +17,7 @@
   </div>
   <div class="knoppen">
     <a class="knop {{ 'vol' if praat }}" href="{{ '/taken' if praat else '/taken?praat=1#noor' }}">💬 {{ 'Gesprek sluiten' if praat else 'Vraag Noor' }}</a>
+    {% if not praat %}<a class="knop" href="/taken?praat=1&g=0#noor" title="Een verslag, actielijst of mail: Noor haalt er je taken uit">📎 Taken uit een bestand</a>{% endif %}
     <a class="knop" href="/taken?reeks=nieuw#reeks">🔁 Herhalende taak</a>
     <a class="knop vol" href="/taken?nieuw=1#formulier">＋ Nieuwe taak</a>
   </div>
@@ -41,14 +42,20 @@
         "Kan de presentatie er nog bij?" of "Help me de kolom Nieuw te triëren".</p>
     {% endfor %}
     </div>
-    <form method="post" action="/taken/gesprek/vraag" id="vraag-noor">
+    <form method="post" action="/taken/gesprek/vraag" id="vraag-noor" enctype="multipart/form-data">
       <input type="hidden" name="gesprek" value="{{ paneel.gesprek.id if paneel.gesprek else '' }}">
-      <textarea name="vraag" required placeholder="Vraag Noor iets over je taken of je planning" autofocus></textarea>
+      <textarea name="vraag" placeholder="Vraag Noor iets over je taken of je planning, of stuur een bestand mee" autofocus></textarea>
+      <p class="noor-bestand"><label class="noot">📎 Bestand meesturen (Word, PDF, Excel, PowerPoint, tekst, csv of e-mail):
+        <input type="file" name="bestand" multiple accept=".docx,.pdf,.xlsx,.pptx,.txt,.md,.csv,.eml"></label>
+        <span class="noot">Zonder vraag haalt Noor er je taken uit en doet ze een voorstel.</span></p>
       <p><button class="knop vol" type="submit">Stuur</button> <span class="noot">Noor verandert pas iets als jij op de knop drukt.</span></p>
     </form>
   </div>
   <div class="noor-voorstellen">
     <h3>Voorstellen</h3>
+    {% if paneel.voorstellen | length > 1 %}<form method="post" action="/taken/voorstellen/{{ paneel.gesprek.id }}/alle" class="voorstel">
+      <span class="noot">{{ paneel.voorstellen | length }} open voorstellen</span>
+      <span class="knoppenrij"><button class="knop klein vol" type="submit">Alles uitvoeren</button></span></form>{% endif %}
     {% for v in paneel.voorstellen %}
       <form method="post" action="/taken/voorstel/{{ v.id }}" class="voorstel">
         <span>{{ '＋' if v.soort == 'nieuw' else '✎' }} {{ v.tekst }}</span>
