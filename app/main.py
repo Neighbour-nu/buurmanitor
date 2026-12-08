@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import aankondigen, iris, personas  # noqa: F401  (aankondigen registreert de planner-taak)
+from . import aankondigen, iris, personas, standup  # noqa: F401  (aankondigen en standup registreren een planner-taak)
 from .bram import sync as bram_sync, web as bram_web  # noqa: F401  (sync registreert de planner-taak 'post')
 from .clara import sync as clara_sync, web as clara_web  # noqa: F401  (sync registreert de planner-taak)
 from .crm import relaties as crm_relaties, web as crm_web  # noqa: F401  (relaties registreert de planner-taak)
@@ -107,6 +107,7 @@ app.include_router(overzichten_web.router)
 app.include_router(advies_web.router)
 app.include_router(signaal_web.router)
 app.include_router(spraak.maak_router(web.controleer_herkomst))
+app.include_router(standup.router)
 if politiek:
     app.mount("/politiek", prefix.Voorvoegsel(politiek.app, "/politiek"))
 if zerohero:
@@ -171,12 +172,13 @@ def vandaag(request: Request):
         stromen, _ = vera_nieuws.verzamel(c, 2)
         luister = jesse_luisteren.voor_vandaag(c)
         koppen = vera_nieuws.koppen_per_soort(stromen, nu, per={"keepers": 4, "politiek": 3, "landelijk": 2, "overig": 4})
+        standup_stand = standup.status(c, nu)
     urgent = [m for m in open_ if m["niveau"] == "urgent"]
     return templates.TemplateResponse("vandaag.html", ctx(
         request, "vandaag", nu=nu, meldingen=open_, urgent=urgent, werkruimtes=config.werkruimtes(), agenda=agenda,
         lijst_meldingen=lijst_meldingen, meldingmap=meldingmap, meldingmappen=meldingen.MAPPEN, aantallen=aantallen,
         post=post, taken=taken, koppen=koppen, luister=luister, socialstromen=[x for x in jesse_luisteren.STROMEN if x[0] in luister], categorieen=vera_nieuws.CATEGORIEEN, deelnamen=vera_nieuws.DEEL_NAMEN,
-        taakmelding=request.query_params.get("melding", "")[:300], DAGEN=web.DAGEN))
+        taakmelding=request.query_params.get("melding", "")[:300], DAGEN=web.DAGEN, standup=standup_stand))
 
 
 VERNIEUW_TAKEN = ("agenda", "post", "nieuws", "socials")  # wat de knop Vernieuwen op Vandaag meteen ophaalt

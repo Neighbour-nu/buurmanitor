@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block titel %}Standup · Buurmanitor{% endblock %}
+{% block inhoud %}
+<h1>Standup <span class="noot">{% if s %}{{ datum_lang(s.datum) }}{% else %}{{ datum_lang(nu.date()) }}{% endif %} · met Iris</span></h1>
+<p class="motto">Elke werkdag even samen de dag door: wat speelt er, wat moet echt, welke taken komen erbij, en wat kan beter.
+  Typ of spreek je antwoord in. Met de praatstand leest Iris voor en luistert ze daarna naar jou.</p>
+{% if not sleutel_ok %}<p class="item urgent">Er is nog geen Claude-sleutel ingesteld.</p>{% endif %}
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+<div class="gesprek-raster">
+  <section class="kaart" id="standup">
+    {% if not s %}
+      {% if vandaag %}
+      <p>De standup van vandaag staat nog niet klaar{% if inst.standup_aan == '1' and nu.weekday() in dagen %} (dat gebeurt om {{ inst.standup_tijd }}){% endif %}.</p>
+      <form method="post" action="/standup/begin" data-wacht="Iris bereidt de standup voor…"><button class="knop vol" type="submit">☕ Begin de standup</button>
+        <span class="noot">Iris kijkt eerst even rond in je agenda, taken, mail en werkruimtes; dat duurt een halve minuut.</span></form>
+      {% else %}<p class="noot">Op die dag was er geen standup.</p>{% endif %}
+    {% else %}
+      <div id="berichten">
+      {% for b in berichten %}
+        <div class="bericht {{ b.rol }}" {% if loop.last %}id="laatste"{% endif %} data-rol="{{ b.rol }}"><span class="noot">{{ 'Jij' if b.rol == 'user' else 'Iris' }} · {{ b.tijd.astimezone(nu.tzinfo).strftime('%H.%M') }}</span>
+          <div class="tekst">{{ b.tekst }}</div></div>
+      {% endfor %}
+      </div>
+      <p class="noot" id="denkt" hidden>Iris denkt na…</p>
+      {% if vandaag %}
+      <form method="post" action="/standup" id="standup-form">
+        <textarea name="tekst" id="standup-tekst" placeholder="{{ 'Je antwoord (typ, of klik op de microfoon en praat)' if not s.afgerond else 'Nog iets? De standup is afgerond, maar je kunt gewoon verder praten.' }}"></textarea>
+        <p class="knoppenrij"><button class="knop vol" type="submit">Stuur</button>
+          {% if not s.afgerond %}<button class="knop" type="submit" name="afronden" value="1" formnovalidate title="Iris vat de afspraken van vandaag samen">Afronden</button>{% endif %}
+          <label class="noot praatstand"><input type="checkbox" id="praatstand"> Praatstand (voorlezen en meteen luisteren)</label>
+          <button class="knop klein" type="button" id="voorlezen" title="Lees het laatste antwoord van Iris voor">🔊 Voorlezen</button>
+          <button class="knop klein vol" type="button" id="verder" hidden title="Iris leest voor en luistert daarna naar jou">▶ Verder praten</button></p>
+      </form>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  <aside class="kaart" id="zijkant">
+    <h2>Voorstellen</h2>
+    {% if voorstellen | length + (lessen | selectattr('status', 'equalto', 'open') | list | length) > 1 and vandaag %}
+      <form method="post" action="/standup/alles" class="voorstel"><span class="noot">Alles in één keer</span>
+        <span class="knoppenrij"><button class="knop klein vol" type="submit">Alles uitvoeren</button></span></form>{% endif %}
+    {% for v in voorstellen %}
+      <form method="post" action="/standup/voorstel/{{ v.id }}" class="voorstel">
+        <span>{{ '＋' if v.soort == 'nieuw' else '✎' }} {{ v.tekst }}</span>
+        {% if vandaag %}<span class="knoppenrij"><button class="knop klein vol" type="submit" name="actie" value="doe">{{ 'Aanmaken' if v.soort == 'nieuw' else 'Doorvoeren' }}</button>
+          <button class="knop klein" type="submit" name="actie" value="weg">Niet doen</button></span>{% endif %}
+      </form>
+    {% endfor %}
+    {% for l in lessen if l.status == 'open' %}
+      <form method="post" action="/standup/les/{{ l.id }}" class="voorstel">
+        <span>💡 Onthouden: <input name="tekst" value="{{ l.tekst }}" maxlength="300" data-spraak="nee" style="width:100%"></span>
+        {% if vandaag %}<span class="knoppenrij"><button class="knop klein vol" type="submit" name="actie" value="doe">Onthouden</button>
+          <button class="knop klein" type="submit" name="actie" value="weg">Niet nodig</button></span>{% endif %}
+      </form>
+    {% endfor %}
+    {% if not voorstellen and not (lessen | selectattr('status', 'equalto', 'open') | list) %}<p class="noot">Taken en dingen die Iris moet onthouden, verschijnen hier als knop. Er gebeurt pas iets als jij klikt.</p>{% endif %}
+    {% for v in klaar %}<p class="noot">✓ {{ v.uitslag }}</p>{% endfor %}
+    {% for l in lessen if l.status == 'onthouden' %}<p class="noot">✓ Onthouden: {{ l.tekst }}</p>{% endfor %}
+
+    {% if s and s.samenvatting %}<h2>Afgesproken</h2><div class="tekst" style="white-space:pre-wrap">{{ s.samenvatting }}</div>{% endif %}
+
+    {% if eerder %}
+    <details class="gesprekken"><summary>Eerdere standups ({{ eerder | length }})</summary>
+      {% for e in eerder %}<div class="gesprekregel"><a href="/standup?d={{ e.datum.isoformat() }}">{{ datum_lang(e.datum) }}</a>
+        {% if e.samenvatting %}<div class="noot" style="white-space:pre-wrap">{{ e.samenvatting }}</div>{% endif %}</div>{% endfor %}
+    </details>{% endif %}
+    {% if not vandaag %}<p><a class="knop klein" href="/standup">Naar vandaag</a></p>{% endif %}
+
+    <details class="gesprekken" id="instellen"><summary>Instellen</summary>
+      <form method="post" action="/standup/instellingen" class="velden">
+        <label><input type="checkbox" name="aan" value="1" {{ 'checked' if inst.standup_aan == '1' }}> Elke werkdag klaarzetten</label>
+        <label>Om <input type="time" name="tijd" value="{{ inst.standup_tijd }}" required></label>
+        <span class="noot">Op</span>
+        <span>{% for d in range(7) %}<label class="inline"><input type="checkbox" name="dag{{ d }}" value="1" {{ 'checked' if d in dagen }}> {{ DAGEN[d][:2] }}</label> {% endfor %}</span>
+        <label><input type="checkbox" name="telegram" value="1" {{ 'checked' if inst.standup_telegram == '1' }}> Seintje via Telegram als hij klaarstaat</label>
+        <button class="knop klein" type="submit">Opslaan</button>
+      </form>
+    </details>
+  </aside>
+</div>
+
+<script>
+(function () {
+  var form = document.getElementById("standup-form");
+  if (!form) return;
+  var vink = document.getElementById("praatstand"), knop = document.getElementById("voorlezen"), verder = document.getElementById("verder");
+  var veld = document.getElementById("standup-tekst"), denkt = document.getElementById("denkt");
+  var praat = false, bezig = false;
+  try { praat = localStorage.getItem("standup-praat") === "1"; } catch (e) {}
+  vink.checked = praat;
+  function laatste() { var b = document.querySelectorAll("#berichten .bericht"); return b.length ? b[b.length - 1] : null; }
+  function laatsteIris() { var b = laatste(); return b && b.dataset.rol === "assistant" ? b.querySelector(".tekst").textContent : ""; }
+  function luister() { var mic = form.querySelector(".spraak-knop"); if (mic && !mic.classList.contains("neemt-op")) mic.click(); }
+  function lees(tekst, daarna) {
+    if (!("speechSynthesis" in window) || !tekst) { if (daarna) daarna(); return; }
+    speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(tekst.replace(/^- /gm, "").replace(/[#*_]/g, ""));
+    u.lang = "nl-NL"; u.rate = 1.05;
+    var stem = speechSynthesis.getVoices().filter(function (v) { return /^nl/i.test(v.lang); })[0];
+    if (stem) u.voice = stem;
+    u.onend = function () { if (daarna) setTimeout(daarna, 250); };
+    speechSynthesis.speak(u);
+  }
+  function knoppen() { verder.hidden = !(praat && laatsteIris()); }
+  if (!("speechSynthesis" in window)) knop.hidden = true;
+  knop.addEventListener("click", function () { lees(laatsteIris()); });
+  verder.addEventListener("click", function () { lees(laatsteIris(), luister); });
+  vink.addEventListener("change", function () {
+    praat = vink.checked;
+    try { localStorage.setItem("standup-praat", praat ? "1" : "0"); } catch (e) {}
+    knoppen();
+    if (praat) lees(laatsteIris(), luister); else if ("speechSynthesis" in window) speechSynthesis.cancel();
+  });
+  knoppen();
+  function naarLaatste() { var b = laatste(); if (b) b.scrollIntoView({block: "start", behavior: "smooth"}); }
+  // Versturen zonder de pagina te herladen: dan mag de browser na het antwoord meteen voorlezen en weer luisteren.
+  function verstuur(afronden) {
+    if (bezig) return false;
+    if (!window.fetch) return true;
+    if (!afronden && !veld.value.trim()) return true;
+    bezig = true;
+    var fd = new FormData(form);
+    if (afronden) fd.append("afronden", "1");
+    var b = document.createElement("div"); b.className = "bericht user"; b.dataset.rol = "user";
+    b.innerHTML = '<span class="noot">Jij · nu</span><div class="tekst"></div>';
+    b.querySelector(".tekst").textContent = veld.value.trim() || "Laten we afronden.";
+    document.getElementById("berichten").appendChild(b);
+    veld.value = ""; denkt.hidden = false; naarLaatste();
+    fetch(form.action, {method: "POST", body: fd, credentials: "same-origin"}).then(function (r) { return r.text(); }).then(function (html) {
+      var d = new DOMParser().parseFromString(html, "text/html");
+      var nieuw = d.getElementById("berichten"), zij = d.getElementById("zijkant");
+      if (!nieuw) throw new Error("geen antwoord");
+      document.getElementById("berichten").innerHTML = nieuw.innerHTML;
+      if (zij) document.getElementById("zijkant").innerHTML = zij.innerHTML;
+      var afknop = form.querySelector('button[name="afronden"]');
+      if (afknop && !d.querySelector('#standup-form button[name="afronden"]')) afknop.remove();
+      denkt.hidden = true; bezig = false; knoppen(); naarLaatste();
+      if (praat) lees(laatsteIris(), luister);
+    }).catch(function () { form.submit(); });
+    return false;
+  }
+  form.addEventListener("submit", function (e) {
+    var afronden = e.submitter && e.submitter.name === "afronden";
+    if (!verstuur(afronden)) e.preventDefault();
+  });
+  // In de praatstand: zodra de ingesproken tekst er staat (de microfoonknop vult het veld), meteen versturen.
+  veld.addEventListener("input", function (e) { if (praat && !(e instanceof InputEvent) && veld.value.trim()) verstuur(false); });
+  veld.addEventListener("keydown", function (e) { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); verstuur(false); } });
+  if (location.hash === "#laatste") naarLaatste();
+})();
+</script>
+{% endblock %}

@@ -759,4 +759,20 @@ MIGRATIES = [
     # De tekst van een meegestuurd bestand (bijvoorbeeld bij Noor: taken uit een document). Gaat mee naar Claude,
     # maar staat niet in het gesprek op het scherm; daar staat alleen de bestandsnaam.
     "ALTER TABLE gesprek_berichten ADD COLUMN IF NOT EXISTS bijlage text",
+    # Standup: elke werkdag een gesprek met Iris over de dag. Eén per dag, met de samenvatting (de afspraken) na afloop.
+    """CREATE TABLE IF NOT EXISTS standups (
+        id serial PRIMARY KEY,
+        datum date NOT NULL UNIQUE,
+        gesprek_id int REFERENCES gesprekken(id) ON DELETE SET NULL,
+        samenvatting text NOT NULL DEFAULT '',
+        afgerond timestamptz,
+        gemeld timestamptz,
+        aangemaakt timestamptz NOT NULL DEFAULT now())""",
+    # Feedback uit de standup die Iris wil onthouden: pas een les (iris_lessen) na Martijns klik.
+    """CREATE TABLE IF NOT EXISTS standup_lessen (
+        id serial PRIMARY KEY,
+        gesprek_id int REFERENCES gesprekken(id) ON DELETE CASCADE,
+        tekst text NOT NULL,
+        status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'onthouden', 'weg')),
+        aangemaakt timestamptz NOT NULL DEFAULT now())""",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])

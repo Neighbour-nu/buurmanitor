@@ -7,6 +7,13 @@
       {% if urgent %}{{ urgent | length }} urgente melding{{ 'en' if urgent | length > 1 }}. Begin daar.
       {% elif meldingen %}{{ meldingen | length }} open melding{{ 'en' if meldingen | length > 1 }}, niets urgents.
       {% else %}geen open meldingen.{% endif %}</p>
+    <p class="standup-regel">
+      {% if standup.stand == 'nog niet' %}<a class="knop" href="/standup">☕ Standup</a> <span class="noot">nog niet gedaan{% if standup.tijd %}; Iris zet hem op werkdagen om {{ standup.tijd.strftime('%H.%M') }} klaar{% endif %}</span>
+      {% elif standup.stand == 'klaar' %}<a class="knop vol" href="/standup">☕ Begin de standup</a> <span class="noot">Iris staat klaar</span>
+      {% elif standup.stand == 'bezig' %}<a class="knop" href="/standup#laatste">☕ Verder met de standup</a>
+      {% else %}<a class="knop klein" href="/standup">☕ Standup gedaan</a>{% if standup.samenvatting %}
+        <details class="standup-afspraken"><summary class="noot">Wat we afspraken</summary><div class="noot" style="white-space:pre-wrap">{{ standup.samenvatting }}</div></details>{% endif %}
+      {% endif %}</p>
   </div>
   <div class="kop-rechts">
     <form method="post" action="/vandaag/vernieuwen" id="vernieuwen">
