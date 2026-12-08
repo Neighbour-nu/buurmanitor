@@ -551,5 +551,18 @@ form.inline { display: inline-block; margin-top: 8px; }
 .kn-archief .knop { white-space: nowrap; }
 @media (max-width: 860px) { .kn-rij { flex-direction: column; gap: 4px; } .kn-archief { justify-content: flex-end; } }
 
+.sug-lijst { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.sug-kaart { display: flex; flex-direction: column; gap: 6px; }
+.sug-kaart p { margin: 0; }
+.sug-kop { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.sug-kop .tijd { margin-left: auto; }
+.sug-oordeel { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-start; margin-top: auto; padding-top: 6px; }
+.sug-oordeel form { margin: 0; }
+.sug-oordeel details > summary { list-style: none; cursor: pointer; }
+.sug-reden { display: flex; gap: 6px; margin-top: 6px !important; flex-wrap: wrap; }
+.sug-reden input { flex: 1; min-width: 160px; }
+.sug-nieuw { margin: 10px 0 24px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.sug-bewaard { border-left: 3px solid var(--groen, #38de76); }
+
 .kn-scene { margin: .4rem 0; }
 .kn-scene textarea { width: 100%; margin-top: .3rem; }

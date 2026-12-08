@@ -4,6 +4,7 @@ Claude, de beeldmaker, Telegram en WordPress worden nagebootst. De database-test
 TEST_DATABASE_URL en TEST_ZEROHERO_DATABASE_URL. Draaien in een eigen proces (zie tests/alles.sh).
 """
 import io
+import datetime as dt
 import json
 import os
 import pathlib
@@ -556,8 +557,8 @@ def test_vandaag_en_eigen_artikel(nep, klant, monkeypatch):
     kn.ronde()
     v = kn.q1("SELECT * FROM nieuws_voorstellen WHERE status = 'verstuurd'")
     r = klant.get("/zerohero/", headers=KOP)
-    assert "Keepersnieuws om te plaatsen" in r.text and "Bart Verbruggen tekent bij Ajax" in r.text
-    assert "Ander binnengekomen nieuws" in r.text
+    assert "Suggesties van de adviseur" in r.text and "Ander binnengekomen nieuws" in r.text
+    assert "Bart Verbruggen tekent bij Ajax" not in r.text.split("Ander binnengekomen nieuws")[0]  # keepersnieuws staat bij Keepersnieuws
     gestart = []
     monkeypatch.setattr(kn, "start_concept", lambda cid, instructie="": gestart.append((cid, instructie)) or (True, ""))
     assert "Eigen artikel hierover schrijven" in klant.get(f"/zerohero/keepersnieuws/{v['id']}", headers=KOP).text
@@ -569,3 +570,52 @@ def test_vandaag_en_eigen_artikel(nep, klant, monkeypatch):
     klant.post(f"/zerohero/keepersnieuws/{v['id']}/artikel", headers=FORM, data={}, follow_redirects=False)  # dubbel geklikt
     assert len(gestart) == 1
     kn.q("DELETE FROM concepten WHERE id = %s RETURNING 1", (c["id"],))
+
+
+def test_suggesties_van_de_adviseur(klant, monkeypatch):
+    """Vandaag: korte suggesties van de adviseur, met interessant of niet; het oordeel gaat mee naar de volgende ronde."""
+    from app.zerohero import adviseur, suggesties  # pylint: disable=import-outside-toplevel
+    kn.q("DELETE FROM advies_suggesties RETURNING 1")
+    kn.q("DELETE FROM advies_suggestie_rondes RETURNING 1")
+    gevraagd = []
+    antwoord = {"suggesties": [
+        {"soort": "artikel", "titel": "Waarom handbalkeepers later pieken", "idee": "Een analyse over leeftijd en piekjaren.", "waarom": "Het EK handbal begint",
+         "kanaal": "zerohero.one"},
+        {"soort": "podcast", "titel": "Gast: een waterpolokeeper over reflexen", "idee": "Een aflevering over reactiesnelheid.", "waarom": "Nieuw seizoen"},
+        {"soort": "onzin", "titel": "Een video — met een streepje", "idee": "", "waarom": ""},
+        {"soort": "bericht", "titel": ""}]}
+    monkeypatch.setattr(suggesties.claude_api, "actief", lambda: True)
+    monkeypatch.setattr(suggesties.claude_api, "gesprek", lambda system, berichten, **kw: gevraagd.append(berichten[0]["content"]) or (
+        json.dumps(antwoord), {"input_tokens": 1000, "output_tokens": 200, "zoekopdrachten": 2}, []))
+    monkeypatch.setattr(suggesties.threading, "Thread", lambda target, args, **kw: type("T", (), {"start": lambda self: target(*args)})())
+    r = klant.post("/zerohero/suggesties/nieuw", headers=FORM, follow_redirects=True)
+    assert "Waarom handbalkeepers later pieken" in r.text and "🎙️ Podcast" in r.text and "👍 Interessant" in r.text
+    rijen = {x["titel"]: x for x in kn.q("SELECT * FROM advies_suggesties")}
+    assert set(rijen) == {"Waarom handbalkeepers later pieken", "Gast: een waterpolokeeper over reflexen", "Een video, met een streepje"}
+    assert rijen["Een video, met een streepje"]["soort"] == "artikel"  # onbekende soort: artikel
+    assert "(nog geen oordelen over eerdere suggesties)" in gevraagd[0]
+    art, pod, vid = (rijen[t]["id"] for t in ("Waarom handbalkeepers later pieken", "Gast: een waterpolokeeper over reflexen", "Een video, met een streepje"))
+    klant.post(f"/zerohero/suggestie/{art}/oordeel", headers=FORM, data={"oordeel": "ja"})
+    klant.post(f"/zerohero/suggestie/{vid}/oordeel", headers=FORM, data={"oordeel": "nee", "reden": "Te algemeen"})
+    r = klant.get("/zerohero/", headers=KOP)
+    assert "Interessant, nog te doen" in r.text and "Uitwerken als artikel" in r.text and "Een video, met een streepje" not in r.text
+    assert "/zerohero/artikelen?idee_titel=Waarom+handbalkeepers+later+pieken" in r.text
+    # het oordeel gaat mee naar de volgende ronde
+    suggesties.start(achtergrond=False)
+    assert kn.q1("SELECT count(*) AS n FROM advies_suggesties")["n"] == 3  # dezelfde titels komen er niet nog eens bij
+    assert "- interessant: [artikel] Waarom handbalkeepers later pieken" in gevraagd[1]
+    assert "- niet interessant: [artikel] Een video, met een streepje (reden: Te algemeen)" in gevraagd[1]
+    assert "- [podcast] Gast: een waterpolokeeper over reflexen" in gevraagd[1]  # eerder voorgesteld, niet herhalen
+    # uitwerken met de adviseur en afvinken
+    monkeypatch.setattr(adviseur, "nieuw_gesprek", lambda vraag, titel=None, **kw: 4242)
+    klant.post(f"/zerohero/suggestie/{pod}/oordeel", headers=FORM, data={"oordeel": "ja"})
+    r = klant.post(f"/zerohero/suggestie/{pod}/bespreek", headers=FORM, follow_redirects=False)
+    assert r.headers["location"].endswith("/adviseur/gesprek/4242")
+    klant.post(f"/zerohero/suggestie/{art}/klaar", headers=FORM)
+    assert "Waarom handbalkeepers later pieken" not in klant.get("/zerohero/", headers=KOP).text
+    assert klant.post(f"/zerohero/suggestie/{art}/oordeel", headers=FORM, data={"oordeel": "misschien"}).status_code == 400
+    assert klant.post(f"/zerohero/suggestie/{art}/oordeel", headers=KOP, data={"oordeel": "ja"}).status_code == 403
+    # de planner: één ronde per dag
+    with_c = None
+    monkeypatch.setattr(suggesties.dt, "datetime", type("D", (dt.datetime,), {"now": classmethod(lambda cls, tz=None: dt.datetime(2026, 12, 9, 8, 0).astimezone())}))
+    assert suggesties.taak_suggesties(with_c) == "vandaag al gedaan"

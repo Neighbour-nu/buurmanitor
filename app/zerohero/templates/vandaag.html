@@ -8,27 +8,51 @@
   <a class="tegel tegel-link" href="/congres"><span class="getal groen">{{ kaarten.kaarten }}</span><span>kaarten verkocht{% if kaarten_dag.kaarten %}, +{{ kaarten_dag.kaarten }} vandaag{% endif %}</span></a>
 </section>
 
-<h1 class="titel">Keepersnieuws om te plaatsen</h1>
-<p class="uitleg">Nieuwsberichten die Buurmanitor al voor je schreef: plaats ze meteen, zet ze als concept in WordPress, of schrijf er
-  een eigen artikel over. Dezelfde berichten krijg je via Telegram.</p>
-<div class="lijst">
-{% for v in nieuws %}
-<a class="kaart kn-kaart kn-{{ v.status }}" href="/keepersnieuws/{{ v.id }}">
-  {% if v.heeft_beeld %}<img src="/keepersnieuws/{{ v.id }}/beeld.png" alt="" loading="lazy" class="kn-mini">{% endif %}
-  <span class="kn-tekst">
-    <span class="kn-regel"><span class="badge kn-status-{{ v.status }}">{{ statussen.get(v.status, v.status) }}</span>
-      {% if v.categorie %}<span class="badge">{{ categorieen.get(v.categorie, v.categorie) }}</span>{% endif %}
-      {% if v.sport %}<span class="badge">{{ v.sport }}</span>{% endif %}
-      <span class="tijd">{{ geleden(v.aangemaakt) }}</span></span>
-    <b>{{ v.titel }}</b>
-    <span class="noot">{{ v.intro }}</span>
-  </span>
-</a>
+<h1 class="titel" id="suggesties">Suggesties van de adviseur</h1>
+<p class="uitleg">Korte ideeën voor nieuwe content: artikelen, berichten, video's en podcasts. Geef aan wat je interessant vindt
+  en wat niet; daar leert de adviseur van. Keepersnieuws om te plaatsen vind je bij <a href="/keepersnieuws">Keepersnieuws</a>.</p>
+{% if sug.ronde and sug.ronde.status == 'bezig' %}<p class="melding herinnering">De adviseur zoekt nieuwe suggesties; dat duurt een minuut. <a href="/#suggesties">Vernieuwen</a></p>
+{% elif sug.ronde and sug.ronde.status == 'fout' %}<p class="melding fout">⚠️ De laatste suggesties lukten niet: {{ sug.ronde.fout }}</p>{% endif %}
+<div class="lijst sug-lijst">
+{% for s in sug.nieuw %}
+<div class="kaart sug-kaart">
+  <div class="sug-kop"><span class="badge">{{ sug.soorten[s.soort][0] }} {{ sug.soorten[s.soort][1] }}</span>{% if s.kanaal %} <span class="badge">{{ s.kanaal }}</span>{% endif %}
+    <span class="tijd">{{ geleden(s.aangemaakt) }}</span></div>
+  <b>{{ s.titel }}</b>
+  {% if s.idee %}<p>{{ s.idee }}</p>{% endif %}
+  {% if s.waarom %}<p class="noot">Waarom nu: {{ s.waarom }}</p>{% endif %}
+  <div class="sug-oordeel">
+    <form method="post" action="/suggestie/{{ s.id }}/oordeel"><input type="hidden" name="oordeel" value="ja">
+      <button class="knop knop-klein" type="submit">👍 Interessant</button></form>
+    <details><summary class="knop knop-klein">👎 Niet interessant</summary>
+      <form method="post" action="/suggestie/{{ s.id }}/oordeel" class="sug-reden"><input type="hidden" name="oordeel" value="nee">
+        <input name="reden" maxlength="300" placeholder="Waarom niet? (mag leeg)" data-spraak>
+        <button class="knop knop-klein" type="submit">Weg ermee</button></form></details>
+  </div>
+</div>
 {% else %}
-<p class="leeg">Er wacht nu geen keepersnieuws op je. Nieuwe berichten komen vanzelf, ook via Telegram.
-  <a href="/keepersnieuws">Alle voorstellen</a></p>
+<p class="leeg">{% if sug.ronde and sug.ronde.status == 'bezig' %}Even geduld…{% else %}Geen nieuwe suggesties. Elke ochtend komen er vanzelf nieuwe.{% endif %}</p>
 {% endfor %}
 </div>
+{% if sug.actief %}<form method="post" action="/suggesties/nieuw" class="sug-nieuw"><button class="knop knop-klein" type="submit">Nieuwe suggesties</button>
+  <span class="noot">De adviseur kijkt naar het nieuws, je doelen en wat je eerder interessant vond.</span></form>{% endif %}
+
+{% if sug.bewaard %}
+<h2 class="titel">Interessant, nog te doen</h2>
+<div class="lijst">
+{% for s in sug.bewaard %}
+<div class="kaart sug-kaart sug-bewaard">
+  <div class="sug-kop"><span class="badge">{{ sug.soorten[s.soort][0] }} {{ sug.soorten[s.soort][1] }}</span>{% if s.kanaal %} <span class="badge">{{ s.kanaal }}</span>{% endif %}</div>
+  <b>{{ s.titel }}</b>{% if s.idee %}<p class="noot">{{ s.idee }}</p>{% endif %}
+  <div class="sug-oordeel">
+    {% if s.soort == 'artikel' %}<a class="knop knop-klein" href="{{ uitwerken(s) }}">Uitwerken als artikel</a>
+    {% else %}<form method="post" action="/suggestie/{{ s.id }}/bespreek"><button class="knop knop-klein" type="submit">Uitwerken met de adviseur</button></form>{% endif %}
+    <form method="post" action="/suggestie/{{ s.id }}/klaar"><button class="knop knop-klein" type="submit" title="Gemaakt, of toch niet: van Vandaag af">✓ Afvinken</button></form>
+  </div>
+</div>
+{% endfor %}
+</div>
+{% endif %}
 
 <details class="kaart" style="margin-top:22px" {{ 'open' if open_overig }}>
 <summary><b>Ander binnengekomen nieuws</b> <span class="noot">({{ verhalen | length }}{{ '+' if meer }} verhalen van het afgelopen etmaal, om zelf een artikel over te schrijven)</span></summary>

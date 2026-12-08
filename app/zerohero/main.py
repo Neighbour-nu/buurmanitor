@@ -343,12 +343,10 @@ def vandaag(request: Request, sport: str = "", sorteer: str = "score"):
                   FROM items WHERE binnen > now() - interval '24 hours'""", (list(WEGGEFILTERD),))
     geselecteerd = q1("SELECT count(*) AS n FROM items WHERE status = 'geselecteerd'")["n"]
     totaal, dag = kaartverkoop()
-    from . import keepersnieuws as kn  # pylint: disable=import-outside-toplevel  (keepersnieuws importeert main)
-    nieuws = [kn._rij(v) for v in q("""SELECT * FROM nieuws_voorstellen WHERE gearchiveerd IS NULL
-                                       AND status IN ('verstuurd', 'klaar', 'later') ORDER BY aangemaakt DESC LIMIT 20""")]  # pylint: disable=protected-access
+    from . import suggesties  # pylint: disable=import-outside-toplevel  (suggesties importeert main)
     return templates.TemplateResponse("vandaag.html", ctx(
-        request, pagina="vandaag", verhalen=verhalen[:10], meer=max(0, len(verhalen) - 10), nieuws=nieuws,
-        categorieen=kn.CATEGORIEEN, statussen=kn.STATUSSEN, open_overig=bool(sport or sorteer != "score"),
+        request, pagina="vandaag", verhalen=verhalen[:10], meer=max(0, len(verhalen) - 10),
+        sug=suggesties.voor_vandaag(), uitwerken=suggesties.uitwerken_link, open_overig=bool(sport or sorteer != "score"),
         stats=stats, geselecteerd=geselecteerd, kaarten=totaal, kaarten_dag=dag,
         sporten=sporten, f={"sport": sport, "sorteer": sorteer}, sorteringen=SORTERINGEN))
 
@@ -831,6 +829,12 @@ from .adviseur import MIGRATIES as _ADVISEUR_MIGRATIES, router as _adviseur_rout
 
 MIGRATIES.extend(_ADVISEUR_MIGRATIES)
 app.include_router(_adviseur_router)
+
+# ---------- suggesties van de adviseur op Vandaag ----------
+from .suggesties import MIGRATIES as _SUG_MIGRATIES, router as _sug_router  # noqa: E402
+
+MIGRATIES.extend(_SUG_MIGRATIES)
+app.include_router(_sug_router)
 
 # ---------- titel boven de LinkedIn-post ----------
 from .li_titel import MIGRATIES as _LI_MIGRATIES, router as _li_router  # noqa: E402
