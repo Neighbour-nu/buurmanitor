@@ -8,8 +8,31 @@
   <a class="tegel tegel-link" href="/congres"><span class="getal groen">{{ kaarten.kaarten }}</span><span>kaarten verkocht{% if kaarten_dag.kaarten %}, +{{ kaarten_dag.kaarten }} vandaag{% endif %}</span></a>
 </section>
 
-<h1 class="titel">Vandaag op de doellijn</h1>
-<p class="uitleg">De tien belangrijkste keeperverhalen van het afgelopen etmaal. Berichten over dezelfde keeper of hetzelfde voorval zijn samengevoegd. Negeer je iets, geef dan een reden: <a href="/filter">zo leert de filter</a>.</p>
+<h1 class="titel">Keepersnieuws om te plaatsen</h1>
+<p class="uitleg">Nieuwsberichten die Buurmanitor al voor je schreef: plaats ze meteen, zet ze als concept in WordPress, of schrijf er
+  een eigen artikel over. Dezelfde berichten krijg je via Telegram.</p>
+<div class="lijst">
+{% for v in nieuws %}
+<a class="kaart kn-kaart kn-{{ v.status }}" href="/keepersnieuws/{{ v.id }}">
+  {% if v.heeft_beeld %}<img src="/keepersnieuws/{{ v.id }}/beeld.png" alt="" loading="lazy" class="kn-mini">{% endif %}
+  <span class="kn-tekst">
+    <span class="kn-regel"><span class="badge kn-status-{{ v.status }}">{{ statussen.get(v.status, v.status) }}</span>
+      {% if v.categorie %}<span class="badge">{{ categorieen.get(v.categorie, v.categorie) }}</span>{% endif %}
+      {% if v.sport %}<span class="badge">{{ v.sport }}</span>{% endif %}
+      <span class="tijd">{{ geleden(v.aangemaakt) }}</span></span>
+    <b>{{ v.titel }}</b>
+    <span class="noot">{{ v.intro }}</span>
+  </span>
+</a>
+{% else %}
+<p class="leeg">Er wacht nu geen keepersnieuws op je. Nieuwe berichten komen vanzelf, ook via Telegram.
+  <a href="/keepersnieuws">Alle voorstellen</a></p>
+{% endfor %}
+</div>
+
+<details class="kaart" style="margin-top:22px" {{ 'open' if open_overig }}>
+<summary><b>Ander binnengekomen nieuws</b> <span class="noot">({{ verhalen | length }}{{ '+' if meer }} verhalen van het afgelopen etmaal, om zelf een artikel over te schrijven)</span></summary>
+<p class="uitleg">Berichten over dezelfde keeper of hetzelfde voorval zijn samengevoegd. Negeer je iets, geef dan een reden: <a href="/filter">zo leert de filter</a>.</p>
 <form class="filters" method="get" action="/">
   <label>Sport
     <select name="sport" onchange="this.form.submit()"><option value="">Alle sporten</option>
@@ -31,4 +54,5 @@
 {% else %}
 <p class="leeg">{% if f.sport %}Geen {{ f.sport }}verhalen boven de 50 in het afgelopen etmaal.{% else %}Nog geen keeperverhalen boven de 50 in het afgelopen etmaal. Rustig op de doellijn.{% endif %}</p>
 {% endif %}
+</details>
 {% endblock %}

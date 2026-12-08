@@ -12,6 +12,13 @@
 {% elif v.status != 'bezig' %}<form method="post" action="/keepersnieuws/{{ v.id }}/archief" class="acties">
   <input type="hidden" name="naar" value="lijst"><button class="knop knop-klein" type="submit">Archiveren</button>
   <span class="noot">Haalt het voorstel uit de lijst; aan het bericht zelf verandert niets.</span></form>{% endif %}
+{% if v.item_ids %}<details class="acties"><summary class="knop knop-klein">✍️ Eigen artikel hierover schrijven</summary>
+  <form method="post" action="/keepersnieuws/{{ v.id }}/artikel" class="artikelformulier">
+    <label>Waar moet het artikel over gaan? <span class="noot">(mag leeg; dan kiest de schrijver zelf een invalshoek)</span>
+      <textarea name="instructie" rows="2" maxlength="1000" placeholder="Bijvoorbeeld: een portret van de keeper, of wat dit zegt over jonge keepers in de Eredivisie"></textarea></label>
+    <button class="knop" type="submit">Concept laten schrijven</button>
+    <span class="noot">Het concept komt bij Concepten, net als vanuit de inbox. Dit nieuwsbericht blijft gewoon staan.</span>
+  </form></details>{% endif %}
 {% if melding %}<p class="melding ok">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="melding fout">⚠️ {{ fout }}</p>{% endif %}
 {% if v.status == 'fout' %}<form method="post" action="/keepersnieuws/{{ v.id }}/opnieuw" class="acties">

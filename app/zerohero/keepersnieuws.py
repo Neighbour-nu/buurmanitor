@@ -34,7 +34,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..kern import config as kern_config, planner, telegram
 from . import ai_beeld, claude_api, omgeving, wp
-from .main import CONCEPT_SECRET, STATUS_OPEN, clusteren, controleer_herkomst, ctx, q, q1, templates, zelfde
+from .main import CONCEPT_SECRET, STATUS_OPEN, clusteren, controleer_herkomst, ctx, q, q1, start_concept, templates, zelfde
 
 router = APIRouter()
 
@@ -827,6 +827,27 @@ def alles_archiveren(request: Request):
     n = len(q("UPDATE nieuws_voorstellen SET gearchiveerd = now() WHERE gearchiveerd IS NULL AND status = ANY(%s) RETURNING 1",
               (list(AFGEHANDELD),)))
     return _terug("/keepersnieuws", melding=f"{n} afgehandelde voorstel(len) naar het archief." if n else "Er is niets afgehandeld om te archiveren.")
+
+
+@router.post("/keepersnieuws/{vid}/artikel")
+def eigen_artikel(request: Request, vid: int, instructie: str = Form("")):
+    """Een eigen artikel (concept) schrijven over hetzelfde nieuws, met dezelfde berichten als bron. Het concept wordt
+    geschreven zoals vanuit de inbox (via n8n) en staat daarna bij Concepten."""
+    controleer_herkomst(request)
+    v = q1("SELECT id, item_ids FROM nieuws_voorstellen WHERE id = %s", (vid,))
+    if not v:
+        raise HTTPException(404)
+    if not v["item_ids"]:
+        return _terug(f"/keepersnieuws/{vid}", fout="Bij dit voorstel horen geen binnengekomen berichten om een artikel op te baseren.")
+    ids = sorted(v["item_ids"])[:20]
+    c = q1("""SELECT * FROM concepten WHERE item_ids = %s::bigint[] AND aangemaakt > now() - interval '10 minutes'
+              AND status <> 'fout' ORDER BY id DESC LIMIT 1""", (ids,))
+    if not c:
+        c = q1("INSERT INTO concepten (item_ids, instructie) VALUES (%s, %s) RETURNING *", (ids, instructie.strip()[:1000] or None))
+        ok, fout = start_concept(c["id"], instructie=instructie.strip()[:1000])
+        if not ok:
+            q("UPDATE concepten SET status = 'fout', fout = %s, klaar_op = now() WHERE id = %s RETURNING 1", ("n8n niet bereikbaar: " + fout, c["id"]))
+    return RedirectResponse(f"/concepten/{c['id']}", status_code=303)
 
 
 @router.post("/keepersnieuws/{vid}/archief")

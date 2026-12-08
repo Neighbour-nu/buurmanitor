@@ -549,3 +549,23 @@ def test_kort_af_en_beschrijving():
     assert len(k) <= 155 and k.endswith("woord…")
     assert kn.schoon_antwoord(ANTWOORD | {"beschrijving": ""})["beschrijving"] == "De keeper keert terug naar Nederland."  # dan de intro
     assert "hooguit 48 tekens" in kn.SYSTEEM and "keepersblik" in kn.SYSTEEM
+
+
+def test_vandaag_en_eigen_artikel(nep, klant, monkeypatch):
+    """Vandaag in de Doellijn begint met het keepersnieuws; vanuit een voorstel kun je een eigen artikel laten schrijven."""
+    kn.ronde()
+    v = kn.q1("SELECT * FROM nieuws_voorstellen WHERE status = 'verstuurd'")
+    r = klant.get("/zerohero/", headers=KOP)
+    assert "Keepersnieuws om te plaatsen" in r.text and "Bart Verbruggen tekent bij Ajax" in r.text
+    assert "Ander binnengekomen nieuws" in r.text
+    gestart = []
+    monkeypatch.setattr(kn, "start_concept", lambda cid, instructie="": gestart.append((cid, instructie)) or (True, ""))
+    assert "Eigen artikel hierover schrijven" in klant.get(f"/zerohero/keepersnieuws/{v['id']}", headers=KOP).text
+    r = klant.post(f"/zerohero/keepersnieuws/{v['id']}/artikel", headers=FORM, data={"instructie": "Een portret van Verbruggen"},
+                   follow_redirects=False)
+    c = kn.q1("SELECT * FROM concepten ORDER BY id DESC LIMIT 1")
+    assert r.status_code == 303 and r.headers["location"].endswith(f"/concepten/{c['id']}")
+    assert sorted(c["item_ids"]) == sorted(v["item_ids"]) and gestart == [(c["id"], "Een portret van Verbruggen")]
+    klant.post(f"/zerohero/keepersnieuws/{v['id']}/artikel", headers=FORM, data={}, follow_redirects=False)  # dubbel geklikt
+    assert len(gestart) == 1
+    kn.q("DELETE FROM concepten WHERE id = %s RETURNING 1", (c["id"],))

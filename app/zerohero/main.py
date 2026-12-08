@@ -343,8 +343,12 @@ def vandaag(request: Request, sport: str = "", sorteer: str = "score"):
                   FROM items WHERE binnen > now() - interval '24 hours'""", (list(WEGGEFILTERD),))
     geselecteerd = q1("SELECT count(*) AS n FROM items WHERE status = 'geselecteerd'")["n"]
     totaal, dag = kaartverkoop()
+    from . import keepersnieuws as kn  # pylint: disable=import-outside-toplevel  (keepersnieuws importeert main)
+    nieuws = [kn._rij(v) for v in q("""SELECT * FROM nieuws_voorstellen WHERE gearchiveerd IS NULL
+                                       AND status IN ('verstuurd', 'klaar', 'later') ORDER BY aangemaakt DESC LIMIT 20""")]  # pylint: disable=protected-access
     return templates.TemplateResponse("vandaag.html", ctx(
-        request, pagina="vandaag", verhalen=verhalen[:10], meer=max(0, len(verhalen) - 10),
+        request, pagina="vandaag", verhalen=verhalen[:10], meer=max(0, len(verhalen) - 10), nieuws=nieuws,
+        categorieen=kn.CATEGORIEEN, statussen=kn.STATUSSEN, open_overig=bool(sport or sorteer != "score"),
         stats=stats, geselecteerd=geselecteerd, kaarten=totaal, kaarten_dag=dag,
         sporten=sporten, f={"sport": sport, "sorteer": sorteer}, sorteringen=SORTERINGEN))
 
