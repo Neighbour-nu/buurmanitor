@@ -1,7 +1,7 @@
 """Spraak naar tekst: inspreken in plaats van typen, in alle drie de werkruimtes en in Telegram.
 
 - uitschrijven(audio, mime) maakt er tekst van via OpenAI (gpt-4o-mini-transcribe) of, zonder OpenAI-sleutel, via
-  Google Gemini. De sleutels zijn dezelfde als voor de AI-beelden (ZEROHERO_OPENAI_API_KEY of ZEROHERO_GEMINI_API_KEY);
+  Google Gemini (het nieuwste Flash-model dat de sleutel mag gebruiken, zie kern/gemini.py; de opname gaat als FLAC). De sleutels zijn dezelfde als voor de AI-beelden (ZEROHERO_OPENAI_API_KEY of ZEROHERO_GEMINI_API_KEY);
   een eigen OPENAI_API_KEY of GEMINI_API_KEY gaat voor. Zonder sleutel is spraak uit en verschijnt er geen knop.
 - maak_router(controleer_herkomst) geeft de routes /spraak (opname erheen, tekst terug) en /spraak.js (de microfoonknop).
   Elke werkruimte neemt die router op met zijn eigen herkomstcontrole.
@@ -10,6 +10,7 @@
 - De opname wordt niet bewaard: alleen de tekst blijft over, in het veld.
 """
 import base64
+import io
 import json
 import os
 import urllib.error
@@ -19,10 +20,12 @@ import uuid
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 
+from . import gemini
+
 OPENAI_KEY = (os.environ.get("OPENAI_API_KEY") or os.environ.get("ZEROHERO_OPENAI_API_KEY") or "").strip()
 GEMINI_KEY = (os.environ.get("GEMINI_API_KEY") or os.environ.get("ZEROHERO_GEMINI_API_KEY") or "").strip()
 OPENAI_MODEL = os.environ.get("SPRAAK_MODEL_OPENAI", "gpt-4o-mini-transcribe")
-GEMINI_MODEL = os.environ.get("SPRAAK_MODEL_GEMINI", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("SPRAAK_MODEL_GEMINI", "")  # leeg: het nieuwste dat Google aanbiedt
 MAX_BYTES = 20 * 1024 * 1024  # ruim tien minuten spraak
 EXTENSIE = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "mp4", "audio/m4a": "m4a", "audio/x-m4a": "m4a",
             "audio/mpeg": "mp3", "audio/wav": "wav", "audio/x-wav": "wav", "audio/aac": "aac", "video/webm": "webm"}
@@ -69,6 +72,28 @@ def multipart(velden, bestand_veld, bestandsnaam, inhoud, mime):
     return b"".join(delen), f"multipart/form-data; boundary={grens}"
 
 
+def naar_flac(audio):
+    """Opname (webm, mp4, ogg) omzetten naar FLAC, mono 16 kHz: dat leest Gemini zeker. Lukt het niet, dan None."""
+    try:
+        import av  # pylint: disable=import-outside-toplevel  (PyAV, met eigen ffmpeg)
+        uit = io.BytesIO()
+        with av.open(io.BytesIO(audio)) as bron, av.open(uit, "w", format="flac") as doel:
+            stroom = doel.add_stream("flac", rate=16000, layout="mono")
+            herbemonster = av.AudioResampler(format="s16", layout="mono", rate=16000)
+            for frame in bron.decode(audio=0):
+                for f in herbemonster.resample(frame):
+                    for pakket in stroom.encode(f):
+                        doel.mux(pakket)
+            for f in herbemonster.resample(None):
+                for pakket in stroom.encode(f):
+                    doel.mux(pakket)
+            for pakket in stroom.encode(None):
+                doel.mux(pakket)
+        return uit.getvalue() or None
+    except Exception:  # noqa: BLE001  (geen PyAV of een vreemde opname: dan sturen we hem zoals hij is)
+        return None
+
+
 def uitschrijven(audio, mime="audio/webm"):
     """De gesproken tekst, in het Nederlands. SpraakFout als het niet lukt."""
     if not audio:
@@ -84,13 +109,15 @@ def uitschrijven(audio, mime="audio/webm"):
                                           headers={"Content-Type": ct, "Authorization": f"Bearer {OPENAI_KEY}"}))
         return (j.get("text") or "").strip()
     if GEMINI_KEY:
+        flac = naar_flac(audio) if mime not in ("audio/ogg", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/aac", "audio/flac") else None
         vraag = {"contents": [{"parts": [
             {"text": "Schrijf letterlijk uit wat er in deze opname gezegd wordt, in het Nederlands, met leestekens. "
                      f"Geef alleen de tekst, zonder uitleg. Namen die vaak voorkomen: {WOORDEN}."},
-            {"inline_data": {"mime_type": mime, "data": base64.b64encode(audio).decode()}}]}]}
-        j = _vraag(urllib.request.Request(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
-            data=json.dumps(vraag).encode(), headers={"Content-Type": "application/json", "x-goog-api-key": GEMINI_KEY}))
+            {"inline_data": {"mime_type": "audio/flac" if flac else mime, "data": base64.b64encode(flac or audio).decode()}}]}]}
+        try:
+            j, _model = gemini.aanroep(GEMINI_KEY, "tekst", vraag, voorkeur=GEMINI_MODEL, timeout=120)
+        except gemini.GeminiFout as e:
+            raise SpraakFout(f"Uitschrijven lukte niet: {e}") from None
         delen = ((j.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
         return " ".join(p.get("text", "") for p in delen).strip()
     raise SpraakFout("Spraak staat uit: er is geen sleutel voor OpenAI of Google Gemini.")

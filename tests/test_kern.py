@@ -405,11 +405,69 @@ def test_spraak(monkeypatch):
     assert b'name="language"\r\n\r\nnl' in gevraagd[0].data
     monkeypatch.setattr(spraak, "OPENAI_KEY", "")
     monkeypatch.setattr(spraak, "GEMINI_KEY", "g-test")
-    monkeypatch.setattr(spraak, "_vraag", lambda verzoek, timeout=120: {"candidates": [{"content": {"parts": [{"text": "Hallo Clara"}]}}]})
+    via_gemini = []
+    monkeypatch.setattr(spraak.gemini, "aanroep", lambda sleutel, soort, body, voorkeur="", timeout=180: via_gemini.append((soort, body)) or (
+        {"candidates": [{"content": {"parts": [{"text": "Hallo Clara"}]}}]}, "gemini-3.8-flash"))
     assert spraak.uitschrijven(b"GELUID", "audio/ogg") == "Hallo Clara"
+    assert via_gemini[0][0] == "tekst" and via_gemini[0][1]["contents"][0]["parts"][1]["inline_data"]["mime_type"] == "audio/ogg"
     k = TestClient(main.app)
     assert "var AAN = " in k.get("/spraak.js", headers=KOP).text
     form = KOP | {"Origin": "https://buurmanitor.neighbour.nu"}
     r = k.post("/spraak", headers=form, files={"bestand": ("spraak", b"GELUID", "audio/webm")})
     assert r.status_code == 200 and r.json() == {"tekst": "Hallo Clara"}
     assert k.post("/spraak", headers=KOP | {"Origin": "https://elders.nl"}, files={"bestand": ("spraak", b"x", "audio/webm")}).status_code == 403
+
+
+def test_gemini_model_kiezen(monkeypatch):
+    """Google sluit oude modellen af: Buurmanitor kiest het nieuwste model dat de sleutel mag gebruiken."""
+    from app.kern import gemini  # pylint: disable=import-outside-toplevel
+    namen = ["models/gemini-2.5-flash", "models/gemini-3.8-flash", "models/gemini-3.5-flash-lite", "models/gemini-3.8-flash-preview",
+             "models/gemini-3.1-flash-image-preview", "models/gemini-2.5-flash-image", "models/gemini-3.1-flash-tts-preview",
+             "models/gemini-3.8-live", "models/gemini-2.0-flash-001", "models/gemini-3.1-pro", "models/imagen-4"]
+    assert gemini.rangorde(namen, "tekst") == ["gemini-3.8-flash", "gemini-3.8-flash-preview", "gemini-3.5-flash-lite", "gemini-2.5-flash"]
+    assert gemini.rangorde(namen, "beeld") == ["gemini-3.1-flash-image-preview", "gemini-2.5-flash-image"]
+    assert gemini.versie("gemini-3.8-flash") == (3, 8) and gemini.versie("gemini-10-flash") == (10, 0)
+    assert gemini.model_weg(gemini.GeminiFout("Google Gemini gaf fout 404. models/x is not found", 404))
+    assert gemini.model_weg(gemini.GeminiFout("Google Gemini gaf fout 400. This model is no longer available to new users.", 400))
+    assert not gemini.model_weg(gemini.GeminiFout("Google Gemini gaf fout 400. Unsupported MIME type: audio/webm", 400))
+    assert not gemini.model_weg(gemini.GeminiFout("Google Gemini gaf fout 429. Quota exceeded", 429))
+    # een eigen voorkeur die niet meer bestaat: dan het volgende model
+    monkeypatch.setattr(gemini, "modellen", lambda sleutel: namen)
+    monkeypatch.setattr(gemini, "_kapot", set())
+    geprobeerd = []
+
+    def post(url, body, sleutel, timeout):
+        geprobeerd.append(url.split("/models/")[1].split(":")[0])
+        if "2.5" in url:
+            raise gemini.GeminiFout("Google Gemini gaf fout 400. This model is no longer available to new users.", 400)
+        return {"ok": True}
+    monkeypatch.setattr(gemini, "_post", post)
+    assert gemini.aanroep("k", "tekst", {}, voorkeur="gemini-2.5-flash") == ({"ok": True}, "gemini-3.8-flash")
+    assert geprobeerd == ["gemini-2.5-flash", "gemini-3.8-flash"]
+    assert gemini.kandidaten("k", "tekst", "gemini-2.5-flash")[0] == "gemini-3.8-flash"  # het kapotte model slaat hij voortaan over
+    monkeypatch.setattr(gemini, "modellen", lambda sleutel: [])
+    assert gemini.kandidaten("k", "beeld") == ["gemini-3.1-flash-image-preview"]
+
+
+def test_spraak_naar_flac():
+    """Een browseropname (webm met opus) wordt FLAC, zodat Gemini hem kan lezen."""
+    import io  # pylint: disable=import-outside-toplevel
+    import math  # pylint: disable=import-outside-toplevel
+    import pytest  # pylint: disable=import-outside-toplevel
+    av = pytest.importorskip("av")
+    numpy = pytest.importorskip("numpy")
+    from app.kern import spraak  # pylint: disable=import-outside-toplevel
+    uit = io.BytesIO()
+    with av.open(uit, "w", format="webm") as doel:
+        s = doel.add_stream("libopus", rate=48000, layout="mono")
+        for i in range(25):
+            t = numpy.arange(960 * i, 960 * (i + 1)) / 48000
+            f = av.AudioFrame.from_ndarray((numpy.sin(2 * math.pi * 440 * t) * 8000).astype("int16").reshape(1, -1), format="s16", layout="mono")
+            f.sample_rate = 48000
+            for p in s.encode(f):
+                doel.mux(p)
+        for p in s.encode(None):
+            doel.mux(p)
+    flac = spraak.naar_flac(uit.getvalue())
+    assert flac and flac[:4] == b"fLaC"
+    assert spraak.naar_flac(b"geen geluid") is None

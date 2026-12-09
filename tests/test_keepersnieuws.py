@@ -118,14 +118,15 @@ def test_beeld_samenstellen_en_terugval(monkeypatch):
 def test_beeldmaker_verzoek(monkeypatch):
     gezien = {}
 
-    def post(url, body, headers, timeout=180):
-        gezien.update(url=url, body=body, headers=headers)
+    def post(url, body, sleutel, timeout=180):
+        gezien.update(url=url, body=body, sleutel=sleutel)
         import base64  # pylint: disable=import-outside-toplevel
         return {"candidates": [{"content": {"parts": [{"inlineData": {"data": base64.b64encode(b"png").decode()}}]}}]}
-    monkeypatch.setattr(ai_beeld, "_post", post)
+    monkeypatch.setattr(ai_beeld.gemini, "_post", post)
+    monkeypatch.setattr(ai_beeld.gemini, "modellen", lambda sleutel: ["models/gemini-2.5-flash-image", "models/gemini-3.1-flash-image-preview"])
     monkeypatch.setattr(ai_beeld, "GEMINI_KEY", "g-key")
     assert ai_beeld.sfeerbeeld("gloves on wet grass") == b"png"
-    assert "generativelanguage" in gezien["url"] and gezien["headers"] == {"x-goog-api-key": "g-key"}
+    assert gezien["url"].endswith("/models/gemini-3.1-flash-image-preview:generateContent") and gezien["sleutel"] == "g-key"
     prompt = gezien["body"]["contents"][0]["parts"][0]["text"]
     assert "NO recognizable people" in prompt and "No text" in prompt and "gloves on wet grass" in prompt
     ai_beeld.sfeerbeeld("", "handbal")  # handbal: geen handschoenen, wel de gestreepte palen

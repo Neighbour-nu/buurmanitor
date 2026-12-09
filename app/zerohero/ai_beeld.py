@@ -19,12 +19,13 @@ import urllib.request
 
 from PIL import Image, ImageDraw
 
+from ..kern import gemini
 from . import beeld as hs
 
 OPENAI_KEY = os.environ.get("ZEROHERO_OPENAI_API_KEY", "").strip()
 GEMINI_KEY = os.environ.get("ZEROHERO_GEMINI_API_KEY", "").strip()
 OPENAI_MODEL = os.environ.get("ZEROHERO_BEELD_MODEL_OPENAI", "gpt-image-1")
-GEMINI_MODEL = os.environ.get("ZEROHERO_BEELD_MODEL_GEMINI", "gemini-2.5-flash-image")
+GEMINI_MODEL = os.environ.get("ZEROHERO_BEELD_MODEL_GEMINI", "")  # leeg: het nieuwste beeldmodel dat Google aanbiedt (kern/gemini.py)
 
 PRIJS = {"openai": float(os.environ.get("ZEROHERO_BEELD_PRIJS_OPENAI", "0.07")),
          "google": float(os.environ.get("ZEROHERO_BEELD_PRIJS_GOOGLE", "0.04"))}
@@ -114,10 +115,12 @@ def sfeerbeeld(scene, sport=""):
                   {"Authorization": f"Bearer {OPENAI_KEY}"})
         b64 = ((j.get("data") or [{}])[0]).get("b64_json")
     elif GEMINI_KEY:
-        j = _post(f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
-                  {"contents": [{"parts": [{"text": prompt}]}],
-                   "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "16:9"}}},
-                  {"x-goog-api-key": GEMINI_KEY})
+        try:
+            j, _model = gemini.aanroep(GEMINI_KEY, "beeld", {"contents": [{"parts": [{"text": prompt}]}],
+                                       "generationConfig": {"responseModalities": ["IMAGE"], "imageConfig": {"aspectRatio": "16:9"}}},
+                                       voorkeur=GEMINI_MODEL)
+        except gemini.GeminiFout as e:
+            raise BeeldFout(f"Beeldmaker: {e}") from None
         delen = (((j.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
         b64 = next(((p.get("inlineData") or p.get("inline_data") or {}).get("data") for p in delen
                     if (p.get("inlineData") or p.get("inline_data"))), None)
