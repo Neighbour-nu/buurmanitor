@@ -231,6 +231,9 @@ def antwoord(c, gesprek_id, nu=None):
     tekst = claude.gesprek(c, "noor", systeem, berichten, max_tokens=5000 if met_bestand else 2500)
     tekst = tekst.replace(" — ", ", ").replace("—", ", ").replace(" – ", ", ")
     tekst, voorstellen = voorstellen_uit(tekst, {t["id"] for t in taken})
+    from .. import dubbel  # pylint: disable=import-outside-toplevel
+    voorstellen, al = dubbel.zeef(voorstellen, lambda v: dubbel.taak(c, v), lambda v: v["gegevens"].get("titel", "") if v["soort"] == "nieuw" else "", lambda v: v["gegevens"].get("beschrijving", "") if v["soort"] == "nieuw" else "")
+    tekst = dubbel.erbij(tekst, al)
     if not tekst:
         tekst = "Hier is mijn voorstel." if voorstellen else "(Geen antwoord ontvangen. Probeer het nog eens.)"
     c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s)", (gesprek_id, tekst))

@@ -4,6 +4,10 @@ schuif of verwijder je één keer zonder de rest te raken.
 
 De taken worden steeds voor de komende weken gemaakt (HORIZON_DAGEN); de planner vult elke paar uur aan, tot de
 einddatum van de reeks. Wat je zelf weghaalt, komt niet terug: de reeks onthoudt tot welke dag hij al gemaakt heeft.
+
+Een doorlopende reeks (doorlopend) werkt anders: daarvan staat er altijd precies één open taak op het bord, met de
+eerstvolgende keer als deadline en zonder afspraak in de agenda. Vink je hem af, dan komt de volgende keer. Mis je een
+keer, dan blijft die ene taak te laat staan in plaats van een stapel; afgevinkt komt dan de eerstvolgende keer vanaf vandaag.
 """
 import calendar
 import datetime as dt
@@ -15,6 +19,7 @@ from ..kern.web import DAGEN
 HORIZON_DAGEN = 56  # zo ver vooruit staan de taken (en hun afspraken) klaar
 DAGCODES = ("ma", "di", "wo", "do", "vr", "za", "zo")
 MAX_PER_KEER = 120  # nooit meer taken tegelijk maken dan dit (bescherming tegen een vergissing)
+EINDE_DAG = dt.time(17, 0)  # een doorlopende taak zonder eindtijd moet om 17.00 klaar zijn
 
 
 def datums(r, van, tot):
@@ -62,6 +67,9 @@ def beschrijf(r):
         if len(r.get("dagen") or []) == 7 and interval == 1:
             wat = "elke dag"
     tijd = ""
+    if r.get("doorlopend"):
+        return wat + (f", klaar om {r['eindtijd']:%H.%M}" if r.get("eindtijd") else "") + f", vanaf {r['begindatum']:%d-%m-%Y}" \
+            + (f" tot en met {r['einddatum']:%d-%m-%Y}" if r.get("einddatum") else "") + "; één taak tegelijk, niet in de agenda"
     if r.get("starttijd") or r.get("eindtijd"):
         tijd = ", " + (f"{r['starttijd']:%H.%M}" if r.get("starttijd") else "") + (f"-{r['eindtijd']:%H.%M}" if r.get("eindtijd") else "")
     periode = f", vanaf {r['begindatum']:%d-%m-%Y}" + (f" tot en met {r['einddatum']:%d-%m-%Y}" if r.get("einddatum") else "")
@@ -94,7 +102,9 @@ def uit_formulier(f, vandaag):
          "status": status if status in ("nieuw", "triage", "gepland", "actief") else "gepland",
          "soort": soort, "dagen": dagen, "interval": interval, "begindatum": datum(f.get("begindatum")) or vandaag,
          "einddatum": datum(f.get("einddatum")), "starttijd": tijd(f.get("starttijd")), "eindtijd": tijd(f.get("eindtijd")),
-         "doel": str(f.get("doel") or "")}
+         "doel": str(f.get("doel") or ""), "doorlopend": str(f.get("doorlopend") or "") in ("1", "on", "true")}
+    if v["doorlopend"]:
+        v["starttijd"], v["eindtijd"], v["doel"] = None, v["eindtijd"] or EINDE_DAG, ""
     if not v["titel"]:
         return v, "Geef de herhalende taak een korte titel."
     if soort == "week" and not dagen:
@@ -118,6 +128,8 @@ def aanvullen(c, rid, vandaag=None, agenda=True):
     if not r:
         return 0
     r = _rij(r)
+    if r.get("doorlopend"):
+        return _doorlopend(c, r, vandaag)
     van = max(vandaag, (r["gemaakt_tot"] + dt.timedelta(days=1)) if r["gemaakt_tot"] else r["begindatum"])
     tot = vandaag + dt.timedelta(days=HORIZON_DAGEN)
     lijst = datums(r, van, tot)[:MAX_PER_KEER]
@@ -135,6 +147,35 @@ def aanvullen(c, rid, vandaag=None, agenda=True):
     if r["einddatum"] and klaar_tot >= r["einddatum"]:
         c.execute("UPDATE takenreeksen SET actief = false, klaar = true WHERE id = %s", (rid,))
     return len([d for d in lijst if d not in al])
+
+
+def _doorlopend(c, r, vandaag):
+    """Eén open taak voor een doorlopende reeks: staat er al een (ook een te late), dan niets. Anders de eerstvolgende keer
+    na de laatst gemaakte, maar niet vóór vandaag (gemiste keren komen niet alsnog). Geeft 0 of 1."""
+    from .web import nieuw  # pylint: disable=import-outside-toplevel
+    if c.execute("SELECT 1 FROM takenbord WHERE reeks_id = %s AND status <> 'afgerond' LIMIT 1", (r["id"],)).fetchone():
+        return 0
+    laatst = c.execute("SELECT max(coalesce(einddatum, startdatum)) AS d FROM takenbord WHERE reeks_id = %s", (r["id"],)).fetchone()["d"]
+    laatst = max(x for x in (laatst, r["gemaakt_tot"], r["begindatum"] - dt.timedelta(days=1)) if x)  # ook wat je zelf weghaalde
+    van = max(vandaag, laatst + dt.timedelta(days=1))
+    lijst = datums(r, van, van + dt.timedelta(days=31 * max(1, int(r.get("interval") or 1)) + 7))
+    if not lijst:
+        if r["einddatum"] and van > r["einddatum"]:
+            c.execute("UPDATE takenreeksen SET actief = false, klaar = true WHERE id = %s", (r["id"],))
+        return 0
+    dag = lijst[0]
+    tid = nieuw(c, {"titel": r["titel"], "beschrijving": r["beschrijving"], "prio": r["prio"], "status": r["status"],
+                    "startdatum": dag, "einddatum": dag, "starttijd": None, "eindtijd": r["eindtijd"] or EINDE_DAG, "doel": ""})
+    c.execute("UPDATE takenbord SET reeks_id = %s, zonder_agenda = true WHERE id = %s", (r["id"], tid))
+    c.execute("UPDATE takenreeksen SET gemaakt_tot = %s WHERE id = %s", (dag, r["id"]))
+    return 1
+
+
+def na_afronden(c, tid):
+    """Na het afvinken van een taak: hoort hij bij een doorlopende reeks, dan meteen de volgende keer klaarzetten."""
+    t = c.execute("""SELECT t.reeks_id FROM takenbord t JOIN takenreeksen r ON r.id = t.reeks_id
+                     WHERE t.id = %s AND t.status = 'afgerond' AND r.doorlopend AND r.actief""", (tid,)).fetchone()
+    return aanvullen(c, t["reeks_id"]) if t else 0
 
 
 def toekomst_weg(c, rid, vanaf):
@@ -156,18 +197,20 @@ def opslaan(c, velden, rid=None, vandaag=None):
     """Een reeks maken of wijzigen. Bij een wijziging gaan de nog open taken vanaf vandaag weg en komen ze opnieuw,
     volgens het nieuwe patroon. Geeft (rid, aantal gemaakt)."""
     vandaag = vandaag or dt.datetime.now(config.TZ).date()
+    velden = {"doorlopend": False, **velden}
     w = velden | {"dagen": json.dumps(velden["dagen"])}
     if rid:
-        toekomst_weg(c, rid, vandaag)
+        # doorlopend: alle open taken weg (ook de gemiste van eerder), daarna staat er weer precies één
+        toekomst_weg(c, rid, dt.date.min if velden["doorlopend"] else vandaag)
         c.execute("""UPDATE takenreeksen SET titel = %(titel)s, beschrijving = %(beschrijving)s, prio = %(prio)s, status = %(status)s,
                      soort = %(soort)s, dagen = %(dagen)s, interval = %(interval)s, begindatum = %(begindatum)s, einddatum = %(einddatum)s,
-                     starttijd = %(starttijd)s, eindtijd = %(eindtijd)s, doel = %(doel)s, actief = true, klaar = false,
+                     starttijd = %(starttijd)s, eindtijd = %(eindtijd)s, doel = %(doel)s, doorlopend = %(doorlopend)s, actief = true, klaar = false,
                      gemaakt_tot = %(gemaakt_tot)s WHERE id = %(id)s""", w | {"id": rid, "gemaakt_tot": vandaag - dt.timedelta(days=1)})
     else:
         rid = c.execute("""INSERT INTO takenreeksen (titel, beschrijving, prio, status, soort, dagen, interval, begindatum, einddatum,
-                                                    starttijd, eindtijd, doel)
+                                                    starttijd, eindtijd, doel, doorlopend)
                            VALUES (%(titel)s, %(beschrijving)s, %(prio)s, %(status)s, %(soort)s, %(dagen)s, %(interval)s, %(begindatum)s,
-                                   %(einddatum)s, %(starttijd)s, %(eindtijd)s, %(doel)s) RETURNING id""", w).fetchone()["id"]
+                                   %(einddatum)s, %(starttijd)s, %(eindtijd)s, %(doel)s, %(doorlopend)s) RETURNING id""", w).fetchone()["id"]
     return rid, aanvullen(c, rid, vandaag)
 
 
@@ -193,6 +236,14 @@ def overzicht(c, vandaag=None):
         r = _rij(r)
         uit.append(r | {"patroon": beschrijf(r)})
     return uit
+
+
+@planner.taak("takendoorlopend", elke=dt.timedelta(minutes=10))
+def taak_doorlopend(c):
+    """Doorlopende herhalende taken: staat er geen open taak (bijvoorbeeld afgevinkt via Google Taken of door Noor), dan
+    de volgende keer klaarzetten."""
+    n = sum(aanvullen(c, r["id"]) for r in c.execute("SELECT id FROM takenreeksen WHERE actief AND doorlopend").fetchall())
+    return f"{n} doorlopende taken klaargezet"
 
 
 @planner.taak("takenreeksen", elke=dt.timedelta(hours=6))

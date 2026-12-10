@@ -18,7 +18,7 @@ import re
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from . import iris, personas
+from . import dubbel, iris, personas
 from .advies import maken as advies
 from .kern import claude, config, db, meldingen, planner
 from .kern.web import DAGEN, controleer_herkomst, ctx, datum_lang, templates
@@ -135,11 +135,13 @@ def antwoord(c, standup, nu=None):
     systeem = "\n\n".join(x for x in (personas.systeemtekst(personas.get("iris")), UITLEG, les, "# Wat je nu weet\n" + weet) if x)
     historie = c.execute("SELECT rol, tekst FROM gesprek_berichten WHERE gesprek_id = %s ORDER BY id", (gid,)).fetchall()
     berichten = [{"role": "user", "content": BEGIN}] + [{"role": b["rol"], "content": b["tekst"]} for b in historie if (b["tekst"] or "").strip()]
-    from .clara import overzicht  # pylint: disable=import-outside-toplevel
+    lijst, doe = iris.hulpmiddelen(c)
     tekst = claude.gesprek(c, "iris", systeem, berichten[-40:] if len(berichten) <= 40 else berichten[:1] + berichten[-39:], max_tokens=1800,
-                           hulpmiddelen=[overzicht.HULPMIDDEL], uitvoeren=overzicht.uitvoeren(c))
+                           hulpmiddelen=lijst, uitvoeren=doe)
     tekst = tekst.replace(" — ", ", ").replace("—", ", ").replace(" – ", ", ")
     tekst, voorstellen, lessen, samenvatting = uit_antwoord(tekst, bekend)
+    voorstellen, al = dubbel.zeef(voorstellen, lambda v: dubbel.taak(c, v), lambda v: v["gegevens"].get("titel", "") if v["soort"] == "nieuw" else "", lambda v: v["gegevens"].get("beschrijving", "") if v["soort"] == "nieuw" else "")
+    tekst = dubbel.erbij(tekst, al)
     c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s)",
               (gid, tekst or "Ik heb een voorstel klaargezet."))
     for v in voorstellen:

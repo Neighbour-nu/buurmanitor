@@ -237,6 +237,9 @@ def antwoord(c, gesprek_id):
                            max_tokens=1500)
     tekst = tekst.replace(" — ", ", ").replace("—", ", ").replace(" – ", ", ")
     tekst, voorstellen = voorstellen_uit(tekst)
+    from .. import dubbel  # pylint: disable=import-outside-toplevel
+    voorstellen, al = dubbel.zeef(voorstellen, lambda v: dubbel.afspraak(c, v), lambda v: f"{v.get('titel', '')} {v['start']:%Y%m%d}")
+    tekst = dubbel.erbij(tekst, al)
     tekst, reeksacties = reeksacties_uit(c, tekst)
     tekst, vervoer = vervoer_uit(c, tekst)
     if vervoer:

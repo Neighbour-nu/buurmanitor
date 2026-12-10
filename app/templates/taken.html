@@ -123,6 +123,9 @@
       <span class="dagkeuze">{% for d in dagcodes %}<label class="dag"><input type="checkbox" name="dagen" value="{{ d }}" {{ 'checked' if d in reeksform.dagen }}><span>{{ d }}</span></label>{% endfor %}</span>
       <label class="vink"><input type="radio" name="soort" value="maand" {{ 'checked' if reeksform.soort == 'maand' }}> Elke maand op dezelfde dag als de begindatum</label>
     </fieldset>
+    <label class="vink breed"><input type="checkbox" name="doorlopend" value="1" {{ 'checked' if reeksform.doorlopend }}>
+      Doorlopend: steeds één taak op het bord (de volgende komt als je hem afvinkt; een gemiste keer blijft als één taak te laat staan), niet in de agenda.
+      De eindtijd is wanneer hij klaar moet zijn (leeg: 17.00).</label>
     <label>Begindatum <input type="date" name="begindatum" value="{{ reeksform.begindatum.isoformat() }}" required></label>
     <label>Einddatum <input type="date" name="einddatum" value="{{ reeksform.einddatum.isoformat() if reeksform.einddatum else '' }}"> <span class="noot">leeg: geen einde</span></label>
     <label>Begintijd <input type="time" name="starttijd" value="{{ reeksform.starttijd.strftime('%H:%M') if reeksform.starttijd else '' }}"></label>
@@ -190,6 +193,19 @@
   </section>
   {% endfor %}
 </div>
+
+{% if dubbelen %}
+<section class="kaart" id="dubbel">
+  <h2>Mogelijk dubbele taken <span class="aantal">{{ dubbelen | length }}</span></h2>
+  <p class="noot">Open taken met (vrijwel) dezelfde titel en inhoud. Er verdwijnt hier niets vanzelf: kijk welke je houdt en rond de andere af of verwijder ze.</p>
+  {% for g in dubbelen %}
+  <ul class="dubbelgroep">
+    {% for t in g %}<li><a href="/taken?bewerk={{ t.id }}#formulier">#{{ t.id }} {{ t.titel }}</a>
+      <span class="noot">{{ statusnamen[t.status] }}{% if t.startdatum or t.einddatum %} · {{ datums(t) }}{% endif %}{% if t.reeks_id %} · 🔁{% endif %}</span></li>{% endfor %}
+  </ul>
+  {% endfor %}
+</section>
+{% endif %}
 
 <section class="kaart" id="reeksen">
   <h2>Herhalende taken <a class="klein" href="/taken?reeks=nieuw#reeks">nieuwe</a></h2>

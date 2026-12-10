@@ -42,6 +42,8 @@ def context(c):
     crm = _crm(c, nu)
     if crm:
         delen.append(crm)
+    from . import dubbel  # pylint: disable=import-outside-toplevel
+    delen.append(dubbel.open_tekst(c))
     g, s = gezondheid.geheugen(), gezondheid.schijf()
     if g and s:
         delen.append(f"Server: geheugen {g['procent']} procent in gebruik, schijf {s['procent']} procent vol.")
@@ -75,6 +77,7 @@ def _post(c):
                          WHERE b.status = 'open' AND k.actief ORDER BY b.ontvangen DESC""").fetchall()
     actie = [r for r in rijen if web.groep(r) == "actie"]
     uit = [f"Post (van Bram): {len(rijen)} berichten in de inboxen, {len(actie)} vragen om actie."]
+    uit.append("(Dit is alleen de inbox. Of Martijn al antwoordde, zie je met het hulpmiddel mailverkeer: zoek op het adres of domein.)")
     uit += [f"- {r['van_naam']}: {r['regel'] or r['onderwerp']} ({r['koppeling']}, mail #{r['id']})" for r in actie[:10]]
     overig = [r for r in rijen if web.groep(r) != "actie"][:15]
     if overig:
@@ -144,6 +147,20 @@ def _crm(c, nu):
     return "\n".join(uit)
 
 
+def hulpmiddelen(c):
+    """Wat Iris zelf mag opzoeken (alleen lezen): de agenda's (van Clara) en het mailverkeer per afzender of domein.
+    Geeft (lijst voor Claude, functie die een aanroep uitvoert)."""
+    from .bram import verkeer  # pylint: disable=import-outside-toplevel
+    from .clara import overzicht  # pylint: disable=import-outside-toplevel
+    agenda = overzicht.uitvoeren(c)
+
+    def doe(naam, invoer):
+        if naam == "mailverkeer":
+            return verkeer.uitvoeren(c, invoer or {})
+        return agenda(naam, invoer)
+    return [overzicht.HULPMIDDEL, verkeer.HULPMIDDEL], doe
+
+
 def antwoord(c, gesprek_id):
     berichten = c.execute("SELECT rol, tekst FROM gesprek_berichten WHERE gesprek_id = %s ORDER BY id",
                           (gesprek_id,)).fetchall()
@@ -152,11 +169,14 @@ def antwoord(c, gesprek_id):
     les = advies.lessen_tekst(c)
     systeem = (personas.systeemtekst(personas.get("iris")) + "\n\n" + voorstel.uitleg_voor_iris(c)
                + (f"\n\n{les}" if les else "") + "\n\n# Wat je nu weet\n" + context(c))
-    from .clara import overzicht  # pylint: disable=import-outside-toplevel
+    lijst, doe = hulpmiddelen(c)
     tekst = claude.gesprek(c, "iris", systeem, [{"role": b["rol"], "content": b["tekst"]} for b in berichten if (b["tekst"] or "").strip()][-30:],
-                           max_tokens=1500, hulpmiddelen=[overzicht.HULPMIDDEL], uitvoeren=overzicht.uitvoeren(c))
+                           max_tokens=1500, hulpmiddelen=lijst, uitvoeren=doe)
     tekst = tekst.replace(" — ", ", ").replace("—", ", ").replace(" – ", ", ")
     tekst, voorstellen = voorstel.uit_antwoord(c, tekst)
+    from . import dubbel  # pylint: disable=import-outside-toplevel
+    voorstellen, al = dubbel.zeef(voorstellen, lambda v: dubbel.crm(c, v), lambda v: v.get("titel", ""), lambda v: v.get("omschrijving", ""))
+    tekst = dubbel.erbij(tekst, al)
     bid = c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s) RETURNING id",
                     (gesprek_id, tekst or "Hieronder staat mijn voorstel.")).fetchone()["id"]
     for v in voorstellen:

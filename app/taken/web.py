@@ -113,6 +113,8 @@ def _weg_uit_agenda(c, t):
 def gewenste_vorm(t, inst):
     """'afspraak', 'google' of None. Een afgeronde taak die in Google staat, blijft daar (afgevinkt); een taak die je in
     Google verwijderde, komt er pas weer in als je hem op het bord terugzet."""
+    if t.get("zonder_agenda"):
+        return None  # een doorlopende herhalende taak: alleen op het bord
     if t["status"] == "afgerond":
         if t.get("agenda_soort") == "google_taak" and t["agenda_extern"] and inst["taken_vorm"] == "google_taken":
             return "google"
@@ -366,13 +368,15 @@ def bord(request: Request, bewerk: int = 0, nieuw_: int = 0, bericht: int = 0, w
         reeksform = None
         if reeks == "nieuw":
             reeksform = {"id": 0, "titel": "", "beschrijving": "", "prio": "middel", "status": "gepland", "soort": "week", "dagen": [],
-                         "interval": 1, "begindatum": vandaag, "einddatum": None, "starttijd": None, "eindtijd": None, "doel": ""}
+                         "doorlopend": False, "interval": 1, "begindatum": vandaag, "einddatum": None, "starttijd": None, "eindtijd": None, "doel": ""}
         elif reeks.isdigit():
             reeksform = next((r for r in lijst_reeksen if r["id"] == int(reeks)), None)
     # Taken uit een herhalende reeks: alleen de komende week op het bord (de rest staat al wel in de agenda).
     horizon = vandaag + dt.timedelta(days=7)
     later = [t for t in taken if t["reeks_id"] and t["status"] != "afgerond" and (t["startdatum"] or vandaag) > horizon]
     zichtbaar = [t for t in taken if t not in later]
+    from .. import dubbel  # pylint: disable=import-outside-toplevel
+    dubbelen = dubbel.dubbele_taken(taken)
     kolommen = [(s, naam, [t for t in zichtbaar if t["status"] == s]) for s, naam in STATUSSEN]
     # Afgerond: het laatst afgeronde bovenaan.
     kolommen[-1][2].sort(key=lambda t: t["afgerond"] or t["bijgewerkt"], reverse=True)
@@ -381,7 +385,7 @@ def bord(request: Request, bewerk: int = 0, nieuw_: int = 0, bericht: int = 0, w
         doelen=doelen, vandaag=vandaag, DAGEN=DAGEN, melding=melding, fout=fout, wacht=wacht, mail=mail, in_archief=in_archief, tz=config.TZ,
         afgerond_dagen=AFGEROND_DAGEN, praat=praat, paneel=paneel, sleutel_ok=bool(config.ANTHROPIC_API_KEY),
         reeksen=lijst_reeksen, reeksform=reeksform, vorm=inst["taken_vorm"], tijd_afspraak=inst["taken_tijd_afspraak"] == "1", later=len(later), dagcodes=reeksen.DAGCODES, projecten=projecten,
-        project=next((p for p in projecten if p["id"] == project), None)))
+        project=next((p for p in projecten if p["id"] == project), None), dubbelen=dubbelen, statusnamen=STATUS_NAMEN))
 
 
 @router.post("/taken/nieuw")
@@ -424,7 +428,9 @@ async def taak_opslaan(request: Request, tid: int):
                          afgerond = CASE WHEN %(status)s = 'afgerond' THEN coalesce(afgerond, now()) END,
                          gearchiveerd = CASE WHEN %(status)s = 'afgerond' THEN gearchiveerd END,
                          status = %(status)s, bijgewerkt = now() WHERE id = %(id)s""", velden | {"id": tid})
-            return agenda_bijwerken(c, tid)
+            uit = agenda_bijwerken(c, tid)
+            reeksen.na_afronden(c, tid)
+            return uit
     agenda = await asyncio.to_thread(doe)
     return _terug(f"/taken#taak-{tid}", melding=f"Opgeslagen" + (f", {agenda}" if agenda else "") + ".")
 
@@ -454,6 +460,7 @@ def _naar_kolom(c, tid, status):
     if not t:
         raise HTTPException(404)
     agenda_bijwerken(c, tid)
+    reeksen.na_afronden(c, tid)
     return t
 
 
@@ -766,6 +773,7 @@ def toepassen(c, v):
                   afgerond = CASE WHEN %(_status)s = 'afgerond' THEN coalesce(afgerond, now()) END WHERE id = %(_id)s""",
               g | {"_status": status, "_id": t["id"]})
     agenda = agenda_bijwerken(c, t["id"])
+    reeksen.na_afronden(c, t["id"])
     return t["id"], f"'{g.get('titel') or t['titel']}' bijgewerkt" + (f", {agenda}" if agenda else "") + "."
 
 
@@ -839,6 +847,9 @@ async def reeks_opslaan(request: Request, rid: str):
                 raise HTTPException(404)
             return reeksen.opslaan(c, velden, int(rid) if rid.isdigit() else None, vandaag)
     nr, aantal = await asyncio.to_thread(doe)
+    if velden["doorlopend"]:
+        return _terug("/taken#reeksen", melding=f"Doorlopende taak '{velden['titel']}' {'gewijzigd' if rid.isdigit() else 'gemaakt'}: "
+                      "er staat steeds één taak op het bord, de volgende komt als je hem afvinkt.")
     return _terug("/taken#reeksen", melding=f"Herhalende taak '{velden['titel']}' {'gewijzigd' if rid.isdigit() else 'gemaakt'}: "
                   f"{aantal} keer gepland voor de komende {reeksen.HORIZON_DAGEN // 7} weken, met een afspraak in je agenda.")
 

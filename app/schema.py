@@ -778,4 +778,8 @@ MIGRATIES = [
         tekst text NOT NULL,
         status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'onthouden', 'weg')),
         aangemaakt timestamptz NOT NULL DEFAULT now())""",
+    # Doorlopende herhalende taak: altijd precies één open taak (de eerstvolgende keer); afgevinkt komt de volgende,
+    # een gemiste keer blijft als één taak te laat staan. Zulke taken komen niet in de agenda (zonder_agenda).
+    "ALTER TABLE takenreeksen ADD COLUMN IF NOT EXISTS doorlopend boolean NOT NULL DEFAULT false",
+    "ALTER TABLE takenbord ADD COLUMN IF NOT EXISTS zonder_agenda boolean NOT NULL DEFAULT false",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])
