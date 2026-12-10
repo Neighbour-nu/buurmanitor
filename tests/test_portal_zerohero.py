@@ -41,7 +41,7 @@ def klant():
         c.execute("""INSERT INTO items (miniflux_id, bron, url, titel, gepubliceerd, sport, keepers, score, samenvatting, status)
                      SELECT g, 'Test', 'https://voorbeeld.nl/' || g, 'Keeper houdt stand ' || g, now() - g * interval '1 hour',
                             'voetbal', ARRAY['Test Keeper'], 40 + g, 'Samenvatting ' || g, 'nieuw'
-                     FROM generate_series(1, 5) g ON CONFLICT DO NOTHING""")
+                     FROM generate_series(1, 5) g ON CONFLICT (miniflux_id) DO UPDATE SET gepubliceerd = EXCLUDED.gepubliceerd""")
     from fastapi.testclient import TestClient  # pylint: disable=import-outside-toplevel
     from app import main  # pylint: disable=import-outside-toplevel
     assert main.zerohero is not None, "ZEROHERO is niet gekoppeld"

@@ -397,6 +397,33 @@ def test_fout_bij_ophalen_wordt_gemeld(klant, monkeypatch):
     assert "verlopen" in klant.get("/bram", headers=KOP).text
 
 
+def test_onverwachte_fout_houdt_andere_mailboxen_niet_tegen(klant, monkeypatch):
+    """Een onverwachte fout bij één mailbox: de andere gaan door, en wat niet lukte staat vooraan in de melding."""
+    from app.kern import db  # pylint: disable=import-outside-toplevel
+    from app.clara import kluis  # pylint: disable=import-outside-toplevel
+    gedaan = []
+
+    def nep(c, k, nu=None):
+        if k["naam"] == "Kapot":
+            raise KeyError("payload")
+        gedaan.append(k["naam"])
+        return f"{k['naam']}: 3 in de inbox"
+    monkeypatch.setattr(sync, "synchroniseer", nep)
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM meldingen WHERE bron = 'bram'")
+        c.execute("DELETE FROM post_koppelingen")
+        for naam in ("Alfa", "Kapot", "Zeta"):
+            c.execute("INSERT INTO post_koppelingen (soort, naam, account, geheim) VALUES ('google', %s, 'x@neighbour.nu', %s)",
+                      (naam, kluis.sluit("r")))
+        uitslag = sync.taak_post(c)
+        assert sorted(gedaan) == ["Alfa", "Zeta"]
+        assert uitslag.startswith("⚠ Niet gelukt: Kapot: onverwachte fout (KeyError: 'payload') · Wel gelukt: ")
+        assert "Alfa: 3 in de inbox" in uitslag and "Zeta: 3 in de inbox" in uitslag
+        assert "KeyError" in c.execute("SELECT fout FROM post_koppelingen WHERE naam = 'Kapot'").fetchone()["fout"]
+        assert c.execute("SELECT count(*) AS n FROM meldingen WHERE bron = 'bram'").fetchone()["n"] == 1
+        c.execute("DELETE FROM post_koppelingen")
+
+
 # ---------------------------------------------------------------- Bram iets vragen over een bericht
 
 def _pdf(tekst):

@@ -283,9 +283,30 @@ def synchroniseer(c, k, nu=None):
             + (f", {door_regels} door regels" if door_regels else ""))
 
 
+def _ronde(c, k):
+    """Eén mailbox bijwerken zonder dat een onverwachte fout de andere mailboxen tegenhoudt. Geeft (gelukt, regel)."""
+    try:
+        regel = synchroniseer(c, k)
+    except Exception as e:  # noqa: BLE001  pylint: disable=broad-except
+        uitleg = f"onverwachte fout ({type(e).__name__}: {str(e)[:200]})"
+        nu = dt.datetime.now(config.TZ)
+        c.execute("UPDATE post_koppelingen SET laatst = %s, fout = %s WHERE id = %s", (nu, uitleg[:500], k["id"]))
+        meldingen.melden(c, "belangrijk", "bram", f"Mail van {k['naam']} wordt niet opgehaald", uitleg, "/bram/instellingen",
+                         sleutel=f"bram-koppeling-{k['id']}-{nu:%Y-%m-%d}")
+        return False, f"{k['naam']}: {uitleg}"
+    fout = c.execute("SELECT fout FROM post_koppelingen WHERE id = %s", (k["id"],)).fetchone()
+    return not (fout and fout["fout"]), regel
+
+
 @planner.taak("post", elke=dt.timedelta(minutes=5))
 def taak_post(c):
-    return "; ".join(synchroniseer(c, k) for k in koppelingen(c, alleen_actief=True)) or "geen mailaccounts gekoppeld"
+    """Alle actieve mailboxen bijwerken. Wat niet lukte staat vooraan, zodat het in de melding nooit wegvalt."""
+    uitslagen = [_ronde(c, k) for k in koppelingen(c, alleen_actief=True)]
+    if not uitslagen:
+        return "geen mailaccounts gekoppeld"
+    mis = [r for ok, r in uitslagen if not ok]
+    goed = [r for ok, r in uitslagen if ok]
+    return (f"⚠ Niet gelukt: {'; '.join(mis)}" + (" · Wel gelukt: " if goed else "") if mis else "") + "; ".join(goed)
 
 
 # ---------------------------------------------------------------- na een klik van Martijn
