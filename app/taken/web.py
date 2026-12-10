@@ -533,6 +533,8 @@ async def taak_weg(request: Request, tid: int):
             except (agenda_bronnen.BronFout, kluis.KluisFout):
                 pass
             c.execute("DELETE FROM takenbord WHERE id = %s", (tid,))
+            if t["reeks_id"]:
+                reeksen.na_weghalen(c, t["reeks_id"])  # doorlopend: meteen de volgende keer
             return t
     t = await asyncio.to_thread(doe)
     return _terug(terug, melding=f"Taak '{t['titel']}' verwijderd" + (" (ook uit de agenda)" if t["agenda_extern"] else "") + ".")

@@ -280,3 +280,24 @@ def test_iris_en_noor_houden_dubbele_tegen(klant, monkeypatch):
         _, doe = iris.hulpmiddelen(c)
         assert doe("mailverkeer", {"wie": "ivprofessional.nl"}) == "verkeer met ivprofessional.nl"
         assert "afspraken gevonden" in doe("agenda_zoeken", {"tekst": "zzz"}) or "Geen afspraken" in doe("agenda_zoeken", {"tekst": "zzz"})
+
+
+def test_verwijderknop_op_de_kaart(klant):
+    from app.kern import db  # pylint: disable=import-outside-toplevel
+    from app.taken import web  # pylint: disable=import-outside-toplevel
+    vandaag = dt.datetime.now(TZ).date()
+    with db.pool.connection() as c:
+        tid = web.nieuw(c, {"titel": "Weg ermee", "beschrijving": "", "prio": "laag"})
+        velden, _ = reeksen.uit_formulier({"titel": "Dagelijks iets", "soort": "week", "dagen": ["ma", "di", "wo", "do", "vr", "za", "zo"],
+                                           "begindatum": vandaag.isoformat(), "doorlopend": "1"}, vandaag)
+        rid, _ = reeksen.opslaan(c, velden, None, vandaag)
+        eerste = c.execute("SELECT id, einddatum FROM takenbord WHERE reeks_id = %s", (rid,)).fetchone()
+    pagina = klant.get("/taken", headers=KOP).text
+    assert f'formaction="/taken/{tid}/weg" title="Taak verwijderen"' in pagina and "Weg ermee verwijderen" in pagina
+    r = klant.post(f"/taken/{tid}/weg", headers=FORM, follow_redirects=False)
+    assert "verwijderd" in r.headers["location"]
+    klant.post(f"/taken/{eerste['id']}/weg", headers=FORM)
+    with db.pool.connection() as c:
+        assert not c.execute("SELECT 1 FROM takenbord WHERE id IN (%s, %s)", (tid, eerste["id"])).fetchone()
+        nu = c.execute("SELECT einddatum FROM takenbord WHERE reeks_id = %s", (rid,)).fetchall()
+    assert [x["einddatum"] for x in nu] == [eerste["einddatum"] + dt.timedelta(days=1)]  # meteen de volgende, niet dezelfde dag

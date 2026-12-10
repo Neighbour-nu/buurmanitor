@@ -856,6 +856,7 @@ form.ontvanger.uitgezet { opacity: .6; }
 .taakverplaats .bovenaan { border: 1px solid var(--lijn); background: var(--wit); border-radius: 4px; padding: 1px 7px; cursor: pointer;
   color: var(--zacht); font-size: 14px; line-height: 1.4; }
 .taakverplaats .bovenaan:hover, .taakverplaats .bovenaan:focus-visible { color: var(--blauw); border-color: var(--blauw); }
+.taakverplaats .wegknop:hover, .taakverplaats .wegknop:focus-visible { color: #b42318; border-color: #b42318; }
 
 /* Iris: adviezen met feedback */
 .advies .adlkop { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }

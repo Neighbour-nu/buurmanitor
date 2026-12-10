@@ -156,7 +156,9 @@
     <article class="taak klaar" id="taak-{{ t.id }}" draggable="true" data-id="{{ t.id }}" title="{{ 'Afgerond ' ~ t.afgerond.astimezone(tz).strftime('%d-%m') if t.afgerond }}">
       <a class="taaktitel" href="/taken?bewerk={{ t.id }}#formulier">{{ t.titel }}</a>
       <form method="post" action="/taken/{{ t.id }}/archief" class="inline"><input type="hidden" name="actie" value="in">
-        <button class="archiefknop" type="submit" title="Naar het archief" aria-label="{{ t.titel }} naar het archief">📦</button></form>
+        <button class="archiefknop" type="submit" title="Naar het archief" aria-label="{{ t.titel }} naar het archief">📦</button>
+        <button class="archiefknop wegknop" type="submit" formaction="/taken/{{ t.id }}/weg" title="Taak verwijderen" aria-label="{{ t.titel }} verwijderen"
+          onclick="return confirm({{ ('Taak \'' ~ t.titel ~ '\' verwijderen? Dit kun je niet ongedaan maken.') | tojson }})">🗑</button></form>
     </article>
     {% else %}<p class="noot leeg">Leeg</p>{% endfor %}
     </div>
@@ -185,6 +187,8 @@
         </select><noscript><button class="knop klein">Verplaats</button></noscript>
         {% if not loop.first %}<button class="bovenaan" type="submit" formaction="/taken/{{ t.id }}/bovenaan" title="Bovenaan in deze kolom"
           aria-label="{{ t.titel }} bovenaan in {{ naam }}">⤒</button>{% endif %}
+        <button class="bovenaan wegknop" type="submit" formaction="/taken/{{ t.id }}/weg" title="Taak verwijderen"
+          aria-label="{{ t.titel }} verwijderen" onclick="return confirm({{ ('Taak \'' ~ t.titel ~ '\' verwijderen' ~ (', ook uit je agenda' if t.agenda_extern else '') ~ '? Dit kun je niet ongedaan maken.') | tojson }})">🗑</button>
       </form>
     </article>
     {% else %}<p class="noot leeg">Leeg</p>{% endfor %}

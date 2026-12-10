@@ -178,6 +178,12 @@ def na_afronden(c, tid):
     return aanvullen(c, t["reeks_id"]) if t else 0
 
 
+def na_weghalen(c, rid):
+    """Na het verwijderen van een taak uit een doorlopende reeks: de volgende keer klaarzetten (niet dezelfde dag opnieuw)."""
+    r = c.execute("SELECT 1 FROM takenreeksen WHERE id = %s AND doorlopend AND actief", (rid,)).fetchone()
+    return aanvullen(c, rid) if r else 0
+
+
 def toekomst_weg(c, rid, vanaf):
     """De taken van een reeks vanaf een dag weghalen (met hun afspraken), behalve wat al afgerond is. Geeft het aantal."""
     from .web import _weg_uit_agenda  # pylint: disable=import-outside-toplevel
