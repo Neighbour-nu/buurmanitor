@@ -53,16 +53,10 @@ def context(c):
 
 
 def _agenda(c, nu):
-    """Wat Clara vandaag ziet, kort, zodat Iris de dagstart kan maken."""
-    from .clara import sync  # pylint: disable=import-outside-toplevel
-    if not sync.koppelingen(c, alleen_actief=True):
-        return "Agenda: nog geen agenda's gekoppeld bij Clara."
-    begin = dt.datetime.combine(nu.date(), dt.time(0), tzinfo=config.TZ)
-    vandaag = sync.afspraken(c, begin, begin + dt.timedelta(days=1))
-    regels = [f"- {'hele dag' if a['heledag'] else a['start'].astimezone(config.TZ).strftime('%H.%M')} {a['titel']} ({a['koppeling']})"
-              for a in sorted(vandaag, key=lambda a: (not a["heledag"], a["start"])) if a["antwoord"] != "afgewezen"]
-    uit = ["Agenda vandaag (van Clara):"] + (regels or ["- geen afspraken"])
-    return "\n".join(uit)
+    """Alle gekoppelde agenda's voor de komende zeven dagen, alleen-lezen (Clara beheert ze), met per agenda wanneer
+    hij voor het laatst is opgehaald."""
+    from .clara import overzicht  # pylint: disable=import-outside-toplevel
+    return overzicht.tekst(c, nu)
 
 
 def _signal(c, nu):
@@ -153,13 +147,14 @@ def _crm(c, nu):
 def antwoord(c, gesprek_id):
     berichten = c.execute("SELECT rol, tekst FROM gesprek_berichten WHERE gesprek_id = %s ORDER BY id",
                           (gesprek_id,)).fetchall()
-    from .crm import voorstel  # pylint: disable=import-outside-toplevel
     from .advies import maken as advies  # pylint: disable=import-outside-toplevel
+    from .crm import voorstel  # pylint: disable=import-outside-toplevel
     les = advies.lessen_tekst(c)
     systeem = (personas.systeemtekst(personas.get("iris")) + "\n\n" + voorstel.uitleg_voor_iris(c)
                + (f"\n\n{les}" if les else "") + "\n\n# Wat je nu weet\n" + context(c))
+    from .clara import overzicht  # pylint: disable=import-outside-toplevel
     tekst = claude.gesprek(c, "iris", systeem, [{"role": b["rol"], "content": b["tekst"]} for b in berichten if (b["tekst"] or "").strip()][-30:],
-                           max_tokens=1500)
+                           max_tokens=1500, hulpmiddelen=[overzicht.HULPMIDDEL], uitvoeren=overzicht.uitvoeren(c))
     tekst = tekst.replace(" — ", ", ").replace("—", ", ").replace(" – ", ", ")
     tekst, voorstellen = voorstel.uit_antwoord(c, tekst)
     bid = c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s) RETURNING id",

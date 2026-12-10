@@ -22,7 +22,8 @@ from . import iris, personas
 from .advies import maken as advies
 from .kern import claude, config, db, meldingen, planner
 from .kern.web import DAGEN, controleer_herkomst, ctx, datum_lang, templates
-from .taken import noor, web as taken_web
+from .taken import noor
+from .taken import web as taken_web
 
 router = APIRouter()
 
@@ -30,8 +31,8 @@ STANDAARD = {"standup_aan": "1", "standup_tijd": "08:30", "standup_dagen": "0,1,
 LAAT = dt.timedelta(hours=4)  # na de ingestelde tijd nog zo lang klaarzetten (de server kan net herstart zijn)
 BEGIN = "(Begin de standup van vandaag.)"
 AFRONDEN = "Laten we afronden."
-LES = re.compile(r"<les>\s*(.*?)\s*</les>", re.S)
-SAMENVATTING = re.compile(r"<samenvatting>\s*(.*?)\s*</samenvatting>", re.S)
+LES = re.compile(r"<les>\s*(.*?)\s*</les>", re.DOTALL)
+SAMENVATTING = re.compile(r"<samenvatting>\s*(.*?)\s*</samenvatting>", re.DOTALL)
 
 UITLEG = """# De standup
 Het is het begin van Martijns werkdag en jullie doen samen de standup: een kort gesprek over de dag, zoals met een
@@ -134,7 +135,9 @@ def antwoord(c, standup, nu=None):
     systeem = "\n\n".join(x for x in (personas.systeemtekst(personas.get("iris")), UITLEG, les, "# Wat je nu weet\n" + weet) if x)
     historie = c.execute("SELECT rol, tekst FROM gesprek_berichten WHERE gesprek_id = %s ORDER BY id", (gid,)).fetchall()
     berichten = [{"role": "user", "content": BEGIN}] + [{"role": b["rol"], "content": b["tekst"]} for b in historie if (b["tekst"] or "").strip()]
-    tekst = claude.gesprek(c, "iris", systeem, berichten[-40:] if len(berichten) <= 40 else berichten[:1] + berichten[-39:], max_tokens=1800)
+    from .clara import overzicht  # pylint: disable=import-outside-toplevel
+    tekst = claude.gesprek(c, "iris", systeem, berichten[-40:] if len(berichten) <= 40 else berichten[:1] + berichten[-39:], max_tokens=1800,
+                           hulpmiddelen=[overzicht.HULPMIDDEL], uitvoeren=overzicht.uitvoeren(c))
     tekst = tekst.replace(" — ", ", ").replace("—", ", ").replace(" – ", ", ")
     tekst, voorstellen, lessen, samenvatting = uit_antwoord(tekst, bekend)
     c.execute("INSERT INTO gesprek_berichten (gesprek_id, rol, tekst) VALUES (%s, 'assistant', %s)",

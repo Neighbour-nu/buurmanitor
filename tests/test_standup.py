@@ -67,7 +67,8 @@ def test_standup_gesprek(klant, monkeypatch):
         '<les>Begin de standup altijd met de afspraken van vandaag.</les>',
         'Dan ronden we af.\n<samenvatting>\n- Raadsvragen versturen voor de lunch\n</samenvatting>']
 
-    def nep(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout=120, inspanning="low"):
+    def nep(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout=120, inspanning="low", hulpmiddelen=None, uitvoeren=None):
+        assert hulpmiddelen[0]["name"] == "agenda_zoeken" and callable(uitvoeren)
         gevraagd.append((persona, systeem, berichten))
         return antwoorden[len(gevraagd) - 1]
     monkeypatch.setattr(claude, "gesprek", nep)

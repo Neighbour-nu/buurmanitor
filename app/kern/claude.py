@@ -44,8 +44,10 @@ def berichten_schoon(berichten):
     return [b for b in berichten if str(b.get("content") or "").strip()]
 
 
-def gesprek(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout=120, inspanning="low"):
-    """Stuur een gesprek naar Claude en geef de tekst van het antwoord terug (nooit leeg)."""
+def gesprek(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout=120, inspanning="low", hulpmiddelen=None, uitvoeren=None):
+    """Stuur een gesprek naar Claude en geef de tekst van het antwoord terug (nooit leeg).
+    hulpmiddelen en uitvoeren: hulpmiddelen die Claude zelf mag gebruiken (zoals in de agenda zoeken) en de functie die ze
+    uitvoert: uitvoeren(naam, invoer) geeft tekst terug. Hooguit vier rondes per antwoord."""
     if not config.ANTHROPIC_API_KEY:
         raise ClaudeFout("Er is nog geen Claude-sleutel ingesteld. Zet die met deploy/sleutel.sh.")
     besteed, _ = verbruik_maand(c)
@@ -58,7 +60,21 @@ def gesprek(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout
     met_inspanning = bool(inspanning) and not any(x in model for x in ZONDER_INSPANNING)
     ruimte = max_tokens + DENKRUIMTE
     for poging in range(2):
-        antwoord = _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, inspanning if met_inspanning else None)
+        gesprek_nu = list(berichten)
+        for _ronde in range(5):
+            antwoord = _verstuur(c, persona, systeem, gesprek_nu, model, ruimte, timeout, inspanning if met_inspanning else None,
+                                 hulpmiddelen)
+            gebruik = [b for b in antwoord.get("content", []) if b.get("type") == "tool_use"]
+            if antwoord.get("stop_reason") != "tool_use" or not gebruik or not uitvoeren or _ronde == 4:
+                break
+            uitslagen = []
+            for b in gebruik:
+                try:
+                    uit = str(uitvoeren(b["name"], b.get("input") or {}))[:20000]
+                except Exception as e:  # noqa: BLE001  (een fout in het hulpmiddel: Claude krijgt hem te zien)
+                    uit = f"Dit lukte niet: {e}"
+                uitslagen.append({"type": "tool_result", "tool_use_id": b["id"], "content": uit or "(geen uitslag)"})
+            gesprek_nu += [{"role": "assistant", "content": antwoord["content"]}, {"role": "user", "content": uitslagen}]
         tekst = "".join(b.get("text", "") for b in antwoord.get("content", []) if b.get("type") == "text").strip()
         stop = antwoord.get("stop_reason")
         if stop == "refusal":
@@ -74,10 +90,12 @@ def gesprek(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout
     raise ClaudeFout("Het antwoord paste niet in de beschikbare ruimte. Stel de vraag wat korter of specifieker.")
 
 
-def _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, inspanning):
+def _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, inspanning, hulpmiddelen=None):
     body = {"model": model, "max_tokens": ruimte,
             "system": [{"type": "text", "text": systeem, "cache_control": {"type": "ephemeral"}}],
             "messages": berichten}
+    if hulpmiddelen:
+        body["tools"] = hulpmiddelen
     if inspanning:
         body["output_config"] = {"effort": inspanning}
     verzoek = urllib.request.Request(API, data=json.dumps(body).encode(), headers={
@@ -87,7 +105,7 @@ def _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, inspanning
     except urllib.error.HTTPError as e:
         fout = e.read()[:300].decode(errors="replace")
         if inspanning and e.code == 400 and "output_config" in fout:  # model kent inspanning niet: zonder opnieuw
-            return _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, None)
+            return _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, None, hulpmiddelen)
         raise ClaudeFout(f"Claude gaf fout {e.code}: {fout}") from e
     gebruik = antwoord.get("usage", {})
     invoer = gebruik.get("input_tokens", 0) + gebruik.get("cache_creation_input_tokens", 0)

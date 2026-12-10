@@ -149,7 +149,7 @@ def synchroniseer(c, k, forceer=False, nu=None):
         meldingen.melden(c, "belangrijk", "clara", f"Agenda {k['naam']} wordt niet bijgewerkt", str(e), "/clara/koppelingen",
                          sleutel=f"clara-koppeling-{k['id']}-{nu:%Y-%m-%d}")
         return f"{k['naam']}: {e}"
-    c.execute("UPDATE agenda_koppelingen SET laatst = %s, fout = NULL WHERE id = %s", (nu, k["id"]))
+    c.execute("UPDATE agenda_koppelingen SET laatst = %s, gelukt = %s, fout = NULL WHERE id = %s", (nu, nu, k["id"]))
     return f"{k['naam']}: {len(items)} afspraken" + (f", {weg} weg" if weg else "")
 
 

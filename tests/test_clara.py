@@ -367,7 +367,7 @@ def test_iris_ziet_de_agenda(klant):
     from app.kern import db  # pylint: disable=import-outside-toplevel
     with db.pool.connection() as c:
         tekst = iris.context(c)
-    assert "Agenda vandaag (van Clara)" in tekst or "Agenda: nog geen" in tekst
+    assert "Agenda's (van Clara; jij kunt ze alleen lezen" in tekst or "Agenda: nog geen" in tekst
     from app.clara import gesprek as g  # pylint: disable=import-outside-toplevel
     with db.pool.connection() as c:
         ctx = g.context(c)

@@ -768,6 +768,9 @@ MIGRATIES = [
         afgerond timestamptz,
         gemeld timestamptz,
         aangemaakt timestamptz NOT NULL DEFAULT now())""",
+    # Wanneer Clara een agenda voor het laatst met succes ophaalde ('laatst' is de laatste poging, ook als die mislukte).
+    "ALTER TABLE agenda_koppelingen ADD COLUMN IF NOT EXISTS gelukt timestamptz",
+    "UPDATE agenda_koppelingen SET gelukt = laatst WHERE gelukt IS NULL AND fout IS NULL AND laatst IS NOT NULL",
     # Feedback uit de standup die Iris wil onthouden: pas een les (iris_lessen) na Martijns klik.
     """CREATE TABLE IF NOT EXISTS standup_lessen (
         id serial PRIMARY KEY,
