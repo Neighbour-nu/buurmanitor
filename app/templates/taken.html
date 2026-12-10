@@ -142,7 +142,7 @@
 </section>
 {% endif %}
 
-{% if later %}<p class="noot reekslater">🔁 {{ later }} {{ 'taken' if later != 1 else 'taak' }} uit herhalende taken {{ 'staan' if later != 1 else 'staat' }} later gepland. Die staan al wel in je agenda en komen een week vooraf op het bord.</p>{% endif %}
+{% if later %}<p class="noot reekslater">🔁 {{ later }} {{ 'taken' if later != 1 else 'taak' }} uit herhalende taken {{ 'staan' if later != 1 else 'staat' }} later gepland. Ze komen een week vooraf op het bord (gewone herhalende taken staan dan al in je agenda, doorlopende niet).</p>{% endif %}
 <form method="post" action="/taken/volgorde" id="verplaats-form" hidden></form>
 <div class="kanban" id="kanban">
   {% for s, naam, lijst in kolommen %}
