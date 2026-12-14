@@ -782,4 +782,14 @@ MIGRATIES = [
     # een gemiste keer blijft als één taak te laat staan. Zulke taken komen niet in de agenda (zonder_agenda).
     "ALTER TABLE takenreeksen ADD COLUMN IF NOT EXISTS doorlopend boolean NOT NULL DEFAULT false",
     "ALTER TABLE takenbord ADD COLUMN IF NOT EXISTS zonder_agenda boolean NOT NULL DEFAULT false",
+    # Bijlagen die Martijn zelf bij een taak opslaat (zie taken/bijlagen.py); ze gaan met de taak mee als die verdwijnt.
+    """CREATE TABLE IF NOT EXISTS taak_bestanden (
+        id serial PRIMARY KEY,
+        taak_id integer NOT NULL REFERENCES takenbord(id) ON DELETE CASCADE,
+        naam text NOT NULL,
+        type text NOT NULL,
+        grootte integer NOT NULL,
+        inhoud bytea NOT NULL,
+        aangemaakt timestamptz NOT NULL DEFAULT now())""",
+    "CREATE INDEX IF NOT EXISTS taak_bestanden_taak ON taak_bestanden (taak_id)",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])

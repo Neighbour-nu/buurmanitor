@@ -78,11 +78,19 @@
   <h2>{{ 'Taak bewerken' if formulier.id else 'Nieuwe taak' }}</h2>
   {% if mail %}<p class="noot">Uit de mail <a href="/bram/bericht/{{ mail.id }}">{{ mail.onderwerp }}</a>{% if mail.van_naam %} van {{ mail.van_naam }}{% endif %}.</p>{% endif %}
   {% if formulier.agenda_fout %}<p class="item urgent">{{ 'Google Taken' if vorm == 'google_taken' else 'Agenda' }}: {{ formulier.agenda_fout }}</p>{% endif %}
-  <form method="post" action="/taken/{{ formulier.id if formulier.id else 'nieuw' }}" class="velden">
+  <form method="post" action="/taken/{{ formulier.id if formulier.id else 'nieuw' }}" class="velden" enctype="multipart/form-data">
     {% if not formulier.id and formulier.bericht_id %}<input type="hidden" name="bericht_id" value="{{ formulier.bericht_id }}">{% endif %}
     <label class="breed">Korte titel <input type="text" name="titel" value="{{ formulier.titel }}" maxlength="160" required {{ 'autofocus' if not wacht }}></label>
     <label class="breed">Beschrijving <textarea name="beschrijving" rows="5">{{ formulier.beschrijving }}</textarea></label>
-    {% if formulier.bijlagen %}<p class="noot breed">Bijlagen: {% for x in formulier.bijlagen %}📎 <a href="{{ x.url }}" target="_blank" rel="noopener">{{ x.naam }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% if formulier.bijlagen %}<p class="noot breed">Bijlagen uit de mail: {% for x in formulier.bijlagen %}📎 <a href="{{ x.url }}" target="_blank" rel="noopener">{{ x.naam }}</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    <div class="breed taakbijlagen">
+      {% for x in formulier.bestanden or [] %}<div class="bijlageregel">📎 <a href="/taken/bijlage/{{ x.id }}/{{ x.naam | urlencode }}" target="_blank" rel="noopener">{{ x.naam }}</a>
+        <span class="noot">{{ grootte(x.grootte) }}</span>
+        <button class="knop klein" type="submit" formaction="/taken/bijlage/{{ x.id }}/weg" formnovalidate
+          onclick="return confirm({{ ('Bijlage \'' ~ x.naam ~ '\' verwijderen?') | tojson }})" aria-label="Bijlage {{ x.naam }} verwijderen">Verwijderen</button></div>{% endfor %}
+      <label>📎 Bijlagen toevoegen <input type="file" name="bijlage" multiple></label>
+      <span class="noot">Bijvoorbeeld een offerte, brief of foto; hooguit 25 MB per bestand. Ze worden opgeslagen als je op Opslaan drukt.</span>
+    </div>
     <label class="breed">Betaallink <input type="url" name="betaallink" value="{{ formulier.betaallink or '' }}" placeholder="https://… (optioneel: wordt een knop Betalen op de taak)"></label>
     <label>Prioriteit <select name="prio">{% for w, n in prios %}<option value="{{ w }}" {{ 'selected' if formulier.prio == w }}>{{ n }}</option>{% endfor %}</select></label>
     <label>Kolom <select name="status" id="status-keuze">{% for w, n in statussen %}<option value="{{ w }}" {{ 'selected' if formulier.status == w }}>{{ n }}</option>{% endfor %}</select></label>
@@ -177,6 +185,7 @@
       {% if t.status == 'wachtend' %}<div class="noot wacht">Wacht op: {% if t.wacht_op %}<b>{{ t.wacht_op }}</b>{% else %}<a href="/taken?bewerk={{ t.id }}&wacht=1#formulier">invullen</a>{% endif %}</div>{% endif %}
       {% if t.bericht_id %}<div class="noot">✉ <a href="/bram/bericht/{{ t.bericht_id }}">{{ t.mail_onderwerp or 'mail' }}</a></div>{% endif %}
       {% for x in t.bijlagen or [] %}<div class="noot">📎 <a href="{{ x.url }}" target="_blank" rel="noopener">{{ x.naam }}</a></div>{% endfor %}
+      {% for x in t.bestanden or [] %}<div class="noot">📎 <a href="/taken/bijlage/{{ x.id }}/{{ x.naam | urlencode }}" target="_blank" rel="noopener">{{ x.naam }}</a></div>{% endfor %}
       {% if t.betaallink %}<div><a class="knop klein vol betaalknop" href="{{ t.betaallink }}" target="_blank" rel="noopener noreferrer"
         title="Opent de betaalpagina van de afzender">💳 Betalen</a></div>{% endif %}
       {% if t.project %}<div class="noot">📁 <a href="/crm/project/{{ t.project_id }}">{{ t.project }}</a></div>{% elif t.kans_id %}<div class="noot">💼 <a href="/crm/kans/{{ t.kans_id }}">kans</a></div>{% endif %}

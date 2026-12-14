@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from ..clara import bronnen as agenda_bronnen, kluis, sync as agenda_sync, web as clara_web
 from ..kern import bestanden, claude, config, db, planner
 from ..kern.web import DAGEN, controleer_herkomst, ctx, templates
-from . import google, noor, reeksen
+from . import bijlagen, google, noor, reeksen
 
 router = APIRouter()
 STATUSSEN = (("nieuw", "Nieuw"), ("triage", "Triage"), ("gepland", "Gepland"), ("actief", "Actief"),
@@ -330,7 +330,7 @@ def bord(request: Request, bewerk: int = 0, nieuw_: int = 0, bericht: int = 0, w
     nieuw_ = nieuw_ or int(request.query_params.get("nieuw") or 0)
     vandaag = dt.datetime.now(config.TZ).date()
     with db.pool.connection() as c:
-        taken = c.execute("""SELECT t.*, b.onderwerp AS mail_onderwerp, b.van_naam AS mail_van, p.titel AS project FROM takenbord t
+        taken = c.execute("""SELECT t.*, b.onderwerp AS mail_onderwerp, b.van_naam AS mail_van, p.titel AS project, """ + bijlagen.SUBQUERY + """ FROM takenbord t
                              LEFT JOIN post_berichten b ON b.id = t.bericht_id LEFT JOIN crm_projecten p ON p.id = t.project_id
                              WHERE t.gearchiveerd IS NULL AND (%(p)s = 0 OR t.project_id = %(p)s)
                              ORDER BY """ + VOLGORDE, {"p": project}).fetchall()
@@ -341,7 +341,7 @@ def bord(request: Request, bewerk: int = 0, nieuw_: int = 0, bericht: int = 0, w
         inst = google.instellingen(c)
         formulier = None
         if bewerk:
-            formulier = c.execute("SELECT * FROM takenbord WHERE id = %s", (bewerk,)).fetchone()
+            formulier = c.execute("SELECT t.*, " + bijlagen.SUBQUERY + " FROM takenbord t WHERE t.id = %s", (bewerk,)).fetchone()
             if not formulier:
                 raise HTTPException(404)
         elif nieuw_:
@@ -385,7 +385,7 @@ def bord(request: Request, bewerk: int = 0, nieuw_: int = 0, bericht: int = 0, w
         doelen=doelen, vandaag=vandaag, DAGEN=DAGEN, melding=melding, fout=fout, wacht=wacht, mail=mail, in_archief=in_archief, tz=config.TZ,
         afgerond_dagen=AFGEROND_DAGEN, praat=praat, paneel=paneel, sleutel_ok=bool(config.ANTHROPIC_API_KEY),
         reeksen=lijst_reeksen, reeksform=reeksform, vorm=inst["taken_vorm"], tijd_afspraak=inst["taken_tijd_afspraak"] == "1", later=len(later), dagcodes=reeksen.DAGCODES, projecten=projecten,
-        project=next((p for p in projecten if p["id"] == project), None), dubbelen=dubbelen, statusnamen=STATUS_NAMEN))
+        project=next((p for p in projecten if p["id"] == project), None), dubbelen=dubbelen, statusnamen=STATUS_NAMEN, grootte=bijlagen.grootte_tekst))
 
 
 @router.post("/taken/nieuw")
@@ -396,18 +396,22 @@ async def taak_nieuw(request: Request):
     if not velden["titel"]:
         return _terug(_terug_adres(f, "/taken?nieuw=1"), fout="Geef de taak een korte titel.")
     bericht_id = int(f.get("bericht_id")) if str(f.get("bericht_id") or "").isdigit() else None
+    nieuwe, overgeslagen = await bijlagen.lees(f)
 
     def doe():
         with db.pool.connection() as c:
             al = c.execute("SELECT id FROM takenbord WHERE bericht_id = %s", (bericht_id,)).fetchone() if bericht_id else None
             if al:  # dubbel geklikt of het formulier nog eens verstuurd
-                return al["id"], None
+                return al["id"], None, 0
             tid = nieuw(c, velden, bericht_id)
-            return tid, agenda_bijwerken(c, tid)
-    tid, agenda = await asyncio.to_thread(doe)
+            n = bijlagen.opslaan(c, tid, nieuwe)
+            return tid, agenda_bijwerken(c, tid), n
+    tid, agenda, n = await asyncio.to_thread(doe)
     if agenda is None:
         return _terug(f"/taken?bewerk={tid}#formulier", melding="Van deze mail stond al een taak; er is geen tweede gemaakt.")
-    return _terug(_terug_adres(f, f"/taken#taak-{tid}"), melding=f"Taak '{velden['titel']}' staat bij {STATUS_NAMEN[velden['status']]}" + (f", {agenda}" if agenda else "") + ".")
+    extra = bijlagen.melding(n, overgeslagen)
+    return _terug(_terug_adres(f, f"/taken#taak-{tid}"), melding=f"Taak '{velden['titel']}' staat bij {STATUS_NAMEN[velden['status']]}"
+                  + (f", {agenda}" if agenda else "") + (f"; {extra}" if extra else "") + ".")
 
 
 @router.post("/taken/{tid:int}")
@@ -417,11 +421,13 @@ async def taak_opslaan(request: Request, tid: int):
     velden = uit_formulier(f)
     if not velden["titel"]:
         return _terug(f"/taken?bewerk={tid}", fout="Geef de taak een korte titel.")
+    nieuwe, overgeslagen = await bijlagen.lees(f)
 
     def doe():
         with db.pool.connection() as c:
             if not c.execute("SELECT 1 FROM takenbord WHERE id = %s", (tid,)).fetchone():
                 raise HTTPException(404)
+            bijlagen.opslaan(c, tid, nieuwe)
             c.execute("""UPDATE takenbord SET titel = %(titel)s, beschrijving = %(beschrijving)s, prio = %(prio)s, wacht_op = %(wacht_op)s,
                          startdatum = %(startdatum)s, starttijd = %(starttijd)s, einddatum = %(einddatum)s, eindtijd = %(eindtijd)s,
                          doel = %(doel)s, project_id = (SELECT id FROM crm_projecten WHERE id = %(project_id)s), betaallink = %(betaallink)s,
@@ -432,7 +438,33 @@ async def taak_opslaan(request: Request, tid: int):
             reeksen.na_afronden(c, tid)
             return uit
     agenda = await asyncio.to_thread(doe)
-    return _terug(f"/taken#taak-{tid}", melding=f"Opgeslagen" + (f", {agenda}" if agenda else "") + ".")
+    extra = bijlagen.melding(len(nieuwe), overgeslagen)
+    if overgeslagen:  # terug naar het formulier, zodat je ziet wat er niet bij kwam
+        return _terug(f"/taken?bewerk={tid}#formulier", melding="Opgeslagen" + (f", {agenda}" if agenda else "") + f"; {extra}.")
+    return _terug(f"/taken#taak-{tid}", melding="Opgeslagen" + (f", {agenda}" if agenda else "") + (f"; {extra}" if extra else "") + ".")
+
+
+@router.get("/taken/bijlage/{bid:int}/{naam}")
+def bijlage_openen(bid: int, naam: str):  # pylint: disable=unused-argument
+    """Een bijlage openen (pdf, afbeelding, tekst) of downloaden (al het andere). De naam in het adres is alleen voor de browser."""
+    with db.pool.connection() as c:
+        b = c.execute("SELECT naam, type, inhoud FROM taak_bestanden WHERE id = %s", (bid,)).fetchone()
+    if not b:
+        raise HTTPException(404, "Deze bijlage bestaat niet (meer).")
+    return Response(bytes(b["inhoud"]), media_type=b["type"], headers=bijlagen.koppen(b["naam"], b["type"]))
+
+
+@router.post("/taken/bijlage/{bid:int}/weg")
+async def bijlage_weg(request: Request, bid: int):
+    controleer_herkomst(request)
+
+    def doe():
+        with db.pool.connection() as c:
+            return c.execute("DELETE FROM taak_bestanden WHERE id = %s RETURNING taak_id, naam", (bid,)).fetchone()
+    b = await asyncio.to_thread(doe)
+    if not b:
+        return _terug("/taken", fout="Deze bijlage was al weg.")
+    return _terug(f"/taken?bewerk={b['taak_id']}#formulier", melding=f"Bijlage '{b['naam']}' verwijderd.")
 
 
 @router.post("/taken/{tid:int}/status")
@@ -646,8 +678,8 @@ def archief(request: Request, q: str = "", pagina: int = 1, melding: str = "", f
     pagina = max(1, pagina)
     zoek = f"%{q}%"
     with db.pool.connection() as c:
-        rijen = c.execute("""SELECT t.*, b.onderwerp AS mail_onderwerp FROM takenbord t LEFT JOIN post_berichten b ON b.id = t.bericht_id
-                             WHERE t.gearchiveerd IS NOT NULL AND (%s = '' OR t.titel ILIKE %s OR t.beschrijving ILIKE %s OR t.wacht_op ILIKE %s)
+        rijen = c.execute("""SELECT t.*, b.onderwerp AS mail_onderwerp, """ + bijlagen.SUBQUERY + """ FROM takenbord t
+                             LEFT JOIN post_berichten b ON b.id = t.bericht_id WHERE t.gearchiveerd IS NOT NULL AND (%s = '' OR t.titel ILIKE %s OR t.beschrijving ILIKE %s OR t.wacht_op ILIKE %s)
                              ORDER BY coalesce(t.afgerond, t.gearchiveerd) DESC, t.id DESC LIMIT %s OFFSET %s""",
                           (q, zoek, zoek, zoek, ARCHIEF_PER_PAGINA + 1, (pagina - 1) * ARCHIEF_PER_PAGINA)).fetchall()
         totaal = c.execute("SELECT count(*) AS n FROM takenbord WHERE gearchiveerd IS NOT NULL").fetchone()["n"]

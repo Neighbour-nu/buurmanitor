@@ -38,10 +38,11 @@ def klant():
     import psycopg  # pylint: disable=import-outside-toplevel
     with psycopg.connect(ZH, autocommit=True) as c:
         c.execute(pathlib.Path(__file__).with_name("zerohero").joinpath("basis_schema.sql").read_text())
+        c.execute("DELETE FROM items WHERE miniflux_id >= 9000")  # achtergelaten door test_keepersnieuws (hogere scores)
         c.execute("""INSERT INTO items (miniflux_id, bron, url, titel, gepubliceerd, sport, keepers, score, samenvatting, status)
                      SELECT g, 'Test', 'https://voorbeeld.nl/' || g, 'Keeper houdt stand ' || g, now() - g * interval '1 hour',
                             'voetbal', ARRAY['Test Keeper'], 40 + g, 'Samenvatting ' || g, 'nieuw'
-                     FROM generate_series(1, 5) g ON CONFLICT (miniflux_id) DO UPDATE SET gepubliceerd = EXCLUDED.gepubliceerd""")
+                     FROM generate_series(1, 5) g ON CONFLICT (miniflux_id) DO UPDATE SET gepubliceerd = EXCLUDED.gepubliceerd, binnen = now(), status = 'nieuw', score = EXCLUDED.score""")
     from fastapi.testclient import TestClient  # pylint: disable=import-outside-toplevel
     from app import main  # pylint: disable=import-outside-toplevel
     assert main.zerohero is not None, "ZEROHERO is niet gekoppeld"

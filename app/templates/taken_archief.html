@@ -26,6 +26,7 @@
           · <span class="label prio {{ t.prio }}">{{ prio_namen[t.prio] }}</span>
           {% if t.bericht_id %} · ✉ <a href="/bram/bericht/{{ t.bericht_id }}">{{ t.mail_onderwerp or 'mail' }}</a>{% endif %}</span>
         {% if t.beschrijving %}<span class="noot archiefbeschrijving">{{ t.beschrijving | truncate(160) }}</span>{% endif %}
+        {% for x in t.bestanden or [] %}<span class="noot">📎 <a href="/taken/bijlage/{{ x.id }}/{{ x.naam | urlencode }}" target="_blank" rel="noopener">{{ x.naam }}</a></span>{% endfor %}
       </div>
       <form method="post" class="knoppenrij">
         <input type="hidden" name="terug" value="/taken/archief">

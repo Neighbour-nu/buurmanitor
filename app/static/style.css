@@ -907,3 +907,5 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
   border-radius: 4px; background: #E3ECFA; color: #1E4E9C; vertical-align: 1px; }
 .bronlabel.bron-whatsapp { background: #E1F5E8; color: #1B6B3A; }
 .bronlabel.bron-teams { background: #ECE8F8; color: #4B3C99; }
+.taakbijlagen { display: flex; flex-direction: column; gap: 4px; }
+.taakbijlagen .bijlageregel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

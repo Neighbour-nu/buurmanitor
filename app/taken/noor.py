@@ -185,6 +185,9 @@ def _taakregel(t, vandaag):
         extra.append(f"wacht op {t['wacht_op'] or '(niet ingevuld)'}")
     if t.get("mail_onderwerp"):
         extra.append(f"uit de mail van {t.get('mail_van') or 'onbekend'}: {t['mail_onderwerp']}")
+    namen = [x["naam"] for x in (t.get("bijlagen") or []) + (t.get("bestanden") or []) if x.get("naam")]
+    if namen:
+        extra.append("bijlagen: " + ", ".join(namen[:5]) + (f" en nog {len(namen) - 5}" if len(namen) > 5 else ""))
     if t["agenda_extern"]:
         extra.append("staat in Google Taken" if t.get("agenda_soort") == "google_taak" else "staat in de agenda")
     regel = f"- [taak {t['id']}] {t['titel']} ({'; '.join(extra)})"
@@ -194,7 +197,8 @@ def _taakregel(t, vandaag):
 
 
 def open_taken(c):
-    return c.execute("""SELECT t.*, b.onderwerp AS mail_onderwerp, b.van_naam AS mail_van FROM takenbord t
+    from .bijlagen import SUBQUERY  # pylint: disable=import-outside-toplevel
+    return c.execute("""SELECT t.*, b.onderwerp AS mail_onderwerp, b.van_naam AS mail_van, """ + SUBQUERY + """ FROM takenbord t
                         LEFT JOIN post_berichten b ON b.id = t.bericht_id
                         WHERE t.status <> 'afgerond' OR (t.gearchiveerd IS NULL AND t.afgerond > now() - interval '14 days')
                         ORDER BY CASE t.prio WHEN 'hoog' THEN 0 WHEN 'middel' THEN 1 ELSE 2 END,
