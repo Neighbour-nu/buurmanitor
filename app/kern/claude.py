@@ -17,6 +17,8 @@ API = "https://api.anthropic.com/v1/messages"
 # Schatting in dollar per miljoen tokens (invoer, uitvoer), omgerekend met KOERS. Bijstellen als de prijzen veranderen.
 PRIJZEN = {"haiku": (1.0, 5.0), "sonnet": (3.0, 15.0), "opus": (15.0, 75.0)}
 KOERS = 0.92
+ZOEKPRIJS = 0.01  # dollar per zoekopdracht op het web (hulpmiddel web_search)
+WEBZOEKEN = {"type": "web_search_20250305", "name": "web_search", "max_uses": 5}
 
 
 class ClaudeFout(Exception):
@@ -64,6 +66,9 @@ def gesprek(c, persona, systeem, berichten, model=None, max_tokens=2000, timeout
         for _ronde in range(5):
             antwoord = _verstuur(c, persona, systeem, gesprek_nu, model, ruimte, timeout, inspanning if met_inspanning else None,
                                  hulpmiddelen)
+            if antwoord.get("stop_reason") == "pause_turn" and _ronde < 4:  # een zoektocht op het web duurde lang: laat hem verder gaan
+                gesprek_nu += [{"role": "assistant", "content": antwoord["content"]}]
+                continue
             gebruik = [b for b in antwoord.get("content", []) if b.get("type") == "tool_use"]
             if antwoord.get("stop_reason") != "tool_use" or not gebruik or not uitvoeren or _ronde == 4:
                 break
@@ -111,6 +116,7 @@ def _verstuur(c, persona, systeem, berichten, model, ruimte, timeout, inspanning
     invoer = gebruik.get("input_tokens", 0) + gebruik.get("cache_creation_input_tokens", 0)
     invoer_cache = gebruik.get("cache_read_input_tokens", 0)
     uitvoer = gebruik.get("output_tokens", 0)
+    zoeken = (gebruik.get("server_tool_use") or {}).get("web_search_requests", 0)  # zoeken op het web: $ 10 per 1000
     c.execute("INSERT INTO claude_gebruik (persona, model, invoer, uitvoer, kosten_eur) VALUES (%s, %s, %s, %s, %s)",
-              (persona, model, invoer + invoer_cache, uitvoer, kosten(model, invoer + invoer_cache / 10, uitvoer)))
+              (persona, model, invoer + invoer_cache, uitvoer, kosten(model, invoer + invoer_cache / 10, uitvoer) + zoeken * ZOEKPRIJS * KOERS))
     return antwoord

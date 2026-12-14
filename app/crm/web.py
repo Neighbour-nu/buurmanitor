@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..kern import claude, config, db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import model, voorstel
+from . import model, verrijken, voorstel
 
 router = APIRouter()
 TABS = (("kansen", "Kansen", "/crm"), ("projecten", "Projecten", "/crm/projecten"), ("relaties", "Relaties", "/crm/relaties"),
@@ -63,6 +63,8 @@ def _contact(c, naam, email, org_id):
         r = contact_voor_adres(c, email, naam)
         if org_id and not r["organisatie_id"]:
             c.execute("UPDATE crm_contacten SET organisatie_id = %s WHERE id = %s", (org_id, r["id"]))
+        elif org_id:  # werkt (ook) bij deze organisatie
+            c.execute("INSERT INTO crm_contact_organisaties (contact_id, organisatie_id) VALUES (%s, %s) ON CONFLICT DO NOTHING", (r["id"], org_id))
         if naam and r["naam"] in ("", email.split("@")[0]):
             c.execute("UPDATE crm_contacten SET naam = %s WHERE id = %s", (naam, r["id"]))
         return r["id"]
@@ -612,37 +614,58 @@ def project_weg(request: Request, pid: int):
 
 # ---------------------------------------------------------------- relaties
 
+ORGS_VAN_CONTACT = """(SELECT coalesce(json_agg(json_build_object('id', o.id, 'naam', o.naam, 'functie', k.functie,
+                          'hoofd', o.id = p.organisatie_id) ORDER BY o.id = p.organisatie_id DESC, o.naam), '[]')
+                      FROM crm_contact_organisaties k JOIN crm_organisaties o ON o.id = k.organisatie_id WHERE k.contact_id = p.id)"""
+
+
 @router.get("/crm/relaties", response_class=HTMLResponse)
-def relaties_scherm(request: Request, q: str = "", activiteit: str = "", verborgen: int = 0, melding: str = "", fout: str = ""):
+def relaties_scherm(request: Request, q: str = "", activiteit: str = "", verborgen: int = 0, soort: str = "contacten",
+                    melding: str = "", fout: str = ""):
     q = q.strip()[:100]
     zoek = f"%{q}%"
+    soort = soort if soort in ("contacten", "organisaties") else "contacten"
     with db.pool.connection() as c:
-        contacten = c.execute("""SELECT p.*, o.naam AS organisatie,
-                                    (SELECT count(*) FROM crm_kansen k WHERE k.contact_id = p.id AND k.gesloten IS NULL) AS kansen
-                                 FROM crm_contacten p LEFT JOIN crm_organisaties o ON o.id = p.organisatie_id
-                                 WHERE p.verborgen = %s AND (%s = '' OR p.naam ILIKE %s OR p.email ILIKE %s OR o.naam ILIKE %s)
-                                   AND (%s = '' OR p.activiteit = %s)
-                                 ORDER BY (SELECT count(*) FROM crm_kansen k WHERE k.contact_id = p.id AND k.gesloten IS NULL) DESC,
-                                          p.laatste_mail DESC NULLS LAST, p.naam LIMIT 200""",
-                              (bool(verborgen), q, zoek, zoek, zoek, activiteit, activiteit)).fetchall()
-        organisaties = c.execute("""SELECT o.*, count(p.id) AS contacten, max(p.laatste_mail) AS laatst FROM crm_organisaties o
-                                    LEFT JOIN crm_contacten p ON p.organisatie_id = o.id AND NOT p.verborgen
-                                    WHERE (%s = '' OR o.naam ILIKE %s OR o.domein ILIKE %s)
-                                    GROUP BY o.id ORDER BY max(p.laatste_mail) DESC NULLS LAST, o.naam LIMIT 60""", (q, zoek, zoek)).fetchall()
+        contacten = organisaties = []
+        if soort == "contacten":
+            contacten = c.execute("""SELECT p.*, """ + ORGS_VAN_CONTACT + """ AS organisaties,
+                                        (SELECT count(*) FROM crm_kansen k WHERE k.contact_id = p.id AND k.gesloten IS NULL) AS kansen,
+                                        (SELECT count(*) FROM crm_verrijkingen v WHERE v.contact_id = p.id AND v.status = 'open') AS gevonden
+                                     FROM crm_contacten p
+                                     WHERE p.verborgen = %s AND (%s = '' OR p.naam ILIKE %s OR p.email ILIKE %s OR p.functie ILIKE %s
+                                           OR EXISTS (SELECT 1 FROM crm_contact_organisaties k JOIN crm_organisaties o ON o.id = k.organisatie_id
+                                                      WHERE k.contact_id = p.id AND o.naam ILIKE %s))
+                                       AND (%s = '' OR p.activiteit = %s)
+                                     ORDER BY (SELECT count(*) FROM crm_kansen k WHERE k.contact_id = p.id AND k.gesloten IS NULL) DESC,
+                                              p.laatste_mail DESC NULLS LAST, p.naam LIMIT 300""",
+                                  (bool(verborgen), q, zoek, zoek, zoek, zoek, activiteit, activiteit)).fetchall()
+        else:
+            organisaties = c.execute("""SELECT o.*, count(p.id) AS contacten, max(p.laatste_mail) AS laatst,
+                                           (SELECT count(*) FROM crm_kansen k WHERE k.organisatie_id = o.id AND k.gesloten IS NULL) AS kansen,
+                                           (SELECT count(*) FROM crm_verrijkingen v WHERE v.organisatie_id = o.id AND v.status = 'open') AS gevonden
+                                        FROM crm_organisaties o
+                                        LEFT JOIN crm_contact_organisaties k ON k.organisatie_id = o.id
+                                        LEFT JOIN crm_contacten p ON p.id = k.contact_id AND NOT p.verborgen
+                                        WHERE (%s = '' OR o.naam ILIKE %s OR o.domein ILIKE %s OR o.plaats ILIKE %s OR o.sector ILIKE %s)
+                                        GROUP BY o.id ORDER BY max(p.laatste_mail) DESC NULLS LAST, o.naam LIMIT 300""",
+                                     (q, zoek, zoek, zoek, zoek)).fetchall()
         acts = model.activiteiten(c)
         totaal = c.execute("SELECT count(*) AS n FROM crm_contacten WHERE NOT verborgen").fetchone()["n"]
+        totaal_org = c.execute("SELECT count(*) AS n FROM crm_organisaties").fetchone()["n"]
     return templates.TemplateResponse("crm_relaties.html", _ctx(
         request, "relaties", contacten=contacten, organisaties=organisaties, q=q, activiteit=activiteit, verborgen=verborgen,
-        acts=acts, totaal=totaal, melding=melding, fout=fout))
+        soort=soort, acts=acts, totaal=totaal, totaal_org=totaal_org, profielnamen=verrijken.PROFIELEN, melding=melding, fout=fout))
 
 
 @router.get("/crm/contact/{cid:int}", response_class=HTMLResponse)
 def contact_scherm(request: Request, cid: int, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
-        p = c.execute("""SELECT p.*, o.naam AS organisatie FROM crm_contacten p LEFT JOIN crm_organisaties o ON o.id = p.organisatie_id
-                         WHERE p.id = %s""", (cid,)).fetchone()
+        p = c.execute("""SELECT p.*, o.naam AS organisatie, """ + ORGS_VAN_CONTACT + """ AS organisaties FROM crm_contacten p
+                         LEFT JOIN crm_organisaties o ON o.id = p.organisatie_id WHERE p.id = %s""", (cid,)).fetchone()
         if not p:
             raise HTTPException(404)
+        gevonden = verrijken.open_voorstellen(c, "contact", cid)
+        alle_orgs = c.execute("SELECT naam FROM crm_organisaties ORDER BY naam LIMIT 1000").fetchall()
         mails = c.execute("""SELECT b.id, b.onderwerp, b.ontvangen, b.status, k.naam AS koppeling FROM post_berichten b
                              JOIN post_koppelingen k ON k.id = b.koppeling_id WHERE %s <> '' AND lower(b.van_adres) = lower(%s)
                              ORDER BY b.ontvangen DESC LIMIT 15""", (p["email"], p["email"])).fetchall()
@@ -650,7 +673,8 @@ def contact_scherm(request: Request, cid: int, melding: str = "", fout: str = ""
         projecten = _projecten(c, "p.contact_id = %s", (cid,))
         acts = model.activiteiten(c)
     return templates.TemplateResponse("crm_contact.html", _ctx(
-        request, "relaties", p=p, mails=mails, kansen=kansen, projecten=projecten, acts=acts, melding=melding, fout=fout))
+        request, "relaties", p=p, mails=mails, kansen=kansen, projecten=projecten, acts=acts, gevonden=gevonden, alle_orgs=alle_orgs,
+        profielnamen=verrijken.PROFIELEN, veldnamen=verrijken.VELDNAMEN, melding=melding, fout=fout))
 
 
 @router.post("/crm/contact/{cid:int}")
@@ -667,7 +691,7 @@ async def contact_opslaan(request: Request, cid: int):
                  "functie": str(f.get("functie") or "").strip()[:200], "telefoon": str(f.get("telefoon") or "").strip()[:60],
                  "notitie": str(f.get("notitie") or "").strip()[:4000], "org": _organisatie(c, f.get("organisatie")),
                  "activiteit": str(f.get("activiteit") or "") if str(f.get("activiteit") or "") in acts else "",
-                 "verborgen": f.get("verborgen") == "1"}
+                 "verborgen": f.get("verborgen") == "1", "profielen": _profielen(f, verrijken.VELDEN_CONTACT)}
             if not v["naam"] and not v["email"]:
                 return cid, "Geef een naam of mailadres."
             if v["email"]:
@@ -676,7 +700,8 @@ async def contact_opslaan(request: Request, cid: int):
                     return cid, "Er is al een contact met dit mailadres."
             if cid:
                 r = c.execute("""UPDATE crm_contacten SET naam = %(naam)s, email = %(email)s, functie = %(functie)s, telefoon = %(telefoon)s,
-                                    notitie = %(notitie)s, organisatie_id = %(org)s, activiteit = %(activiteit)s, verborgen = %(verborgen)s
+                                    notitie = %(notitie)s, organisatie_id = coalesce(%(org)s, organisatie_id), activiteit = %(activiteit)s,
+                                    verborgen = %(verborgen)s, profielen = %(profielen)s
                                  WHERE id = %(id)s RETURNING id""", v | {"id": cid}).fetchone()
                 if not r:
                     raise HTTPException(404)
@@ -691,16 +716,41 @@ async def contact_opslaan(request: Request, cid: int):
 
 
 @router.get("/crm/organisatie/{oid:int}", response_class=HTMLResponse)
-def organisatie_scherm(request: Request, oid: int, melding: str = ""):
+def organisatie_scherm(request: Request, oid: int, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
         o = c.execute("SELECT * FROM crm_organisaties WHERE id = %s", (oid,)).fetchone()
         if not o:
             raise HTTPException(404)
-        contacten = c.execute("SELECT * FROM crm_contacten WHERE organisatie_id = %s ORDER BY laatste_mail DESC NULLS LAST", (oid,)).fetchall()
+        contacten = c.execute("""SELECT p.*, k.functie AS rol, p.organisatie_id = %s AS hoofd FROM crm_contact_organisaties k
+                                 JOIN crm_contacten p ON p.id = k.contact_id WHERE k.organisatie_id = %s
+                                 ORDER BY p.verborgen, p.laatste_mail DESC NULLS LAST, p.naam""", (oid, oid)).fetchall()
         kansen = _kansen(c, "k.organisatie_id = %s", (oid,))
         projecten = _projecten(c, "p.organisatie_id = %s", (oid,))
+        gevonden = verrijken.open_voorstellen(c, "organisatie", oid)
+        alle_contacten = c.execute("SELECT naam, email FROM crm_contacten WHERE NOT verborgen AND naam <> '' ORDER BY naam LIMIT 2000").fetchall()
     return templates.TemplateResponse("crm_organisatie.html", _ctx(
-        request, "relaties", o=o, contacten=contacten, kansen=kansen, projecten=projecten, melding=melding))
+        request, "relaties", o=o, contacten=contacten, kansen=kansen, projecten=projecten, gevonden=gevonden, alle_contacten=alle_contacten,
+        profielnamen=verrijken.PROFIELEN, veldnamen=verrijken.VELDNAMEN, melding=melding, fout=fout))
+
+
+@router.post("/crm/organisatie/nieuw")
+async def organisatie_nieuw(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    naam = str(f.get("naam") or "").strip()[:200]
+    website = str(f.get("website") or "").strip()[:300]
+    if website and not website.startswith(("http://", "https://")):
+        website = "https://" + website
+    if not naam:
+        return _terug("/crm/relaties?soort=organisaties", fout="Geef een naam.")
+
+    def doe():
+        with db.pool.connection() as c:
+            oid = _organisatie(c, naam)
+            if website:
+                c.execute("UPDATE crm_organisaties SET website = %s WHERE id = %s AND website = ''", (website, oid))
+            return oid
+    return _terug(f"/crm/organisatie/{await asyncio.to_thread(doe)}", melding="Organisatie toegevoegd.")
 
 
 @router.post("/crm/organisatie/{oid:int}")
@@ -716,11 +766,138 @@ async def organisatie_opslaan(request: Request, oid: int):
         with db.pool.connection() as c:
             if not naam:
                 return "Geef een naam."
-            if not c.execute("UPDATE crm_organisaties SET naam = %s, website = %s, notitie = %s WHERE id = %s RETURNING id",
-                             (naam, website, str(f.get("notitie") or "")[:4000], oid)).fetchone():
+            if not c.execute("""UPDATE crm_organisaties SET naam = %s, website = %s, notitie = %s, omschrijving = %s, plaats = %s, sector = %s,
+                                   profielen = %s WHERE id = %s RETURNING id""",
+                             (naam, website, str(f.get("notitie") or "")[:4000], str(f.get("omschrijving") or "").strip()[:600],
+                              str(f.get("plaats") or "").strip()[:120], str(f.get("sector") or "").strip()[:120],
+                              _profielen(f, verrijken.VELDEN_ORG - {"website"}), oid)).fetchone():
                 raise HTTPException(404)
             return "Opgeslagen."
     return _terug(f"/crm/organisatie/{oid}", melding=await asyncio.to_thread(doe))
+
+
+def _profielen(f, velden):
+    """De profiellinks uit een formulier (veld profiel_linkedin enzovoort), alleen geldige https-links. Als jsonb-tekst."""
+    uit = {}
+    for veld in sorted(set(verrijken.PROFIELEN) & set(velden)):
+        url = str(f.get(f"profiel_{veld}") or "").strip()
+        if url and not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        url = verrijken.canoniek(veld, url)
+        if url and (not verrijken.PROFIELEN[veld][1] or verrijken.gelijk(veld, url, url) and "www." + verrijken.PROFIELEN[veld][1][0] in url):
+            uit[veld] = url
+    return model.json_dump(uit)
+
+
+@router.post("/crm/contact/{cid:int}/organisatie")
+async def contact_organisatie_erbij(request: Request, cid: int):
+    """Een contactpersoon (ook) aan een organisatie koppelen; bestaat die nog niet, dan wordt hij gemaakt."""
+    controleer_herkomst(request)
+    f = await request.form()
+
+    def doe():
+        with db.pool.connection() as c:
+            if not c.execute("SELECT 1 FROM crm_contacten WHERE id = %s", (cid,)).fetchone():
+                raise HTTPException(404)
+            oid = _organisatie(c, str(f.get("organisatie") or ""))
+            if not oid:
+                return "", "Geef de naam van de organisatie."
+            c.execute("""INSERT INTO crm_contact_organisaties (contact_id, organisatie_id, functie) VALUES (%s, %s, %s)
+                         ON CONFLICT (contact_id, organisatie_id) DO UPDATE SET functie = EXCLUDED.functie""",
+                      (cid, oid, str(f.get("functie") or "").strip()[:200]))
+            c.execute("UPDATE crm_contacten SET organisatie_id = %s WHERE id = %s AND (organisatie_id IS NULL OR %s)",
+                      (oid, cid, f.get("hoofd") == "1"))
+            return "Gekoppeld.", ""
+    melding, fout = await asyncio.to_thread(doe)
+    return _terug(f"/crm/contact/{cid}#organisaties", melding=melding, fout=fout)
+
+
+@router.post("/crm/contact/{cid:int}/organisatie/{oid:int}/weg")
+def contact_organisatie_weg(request: Request, cid: int, oid: int):
+    """De koppeling weghalen (de organisatie en het contact blijven bestaan). Was het de hoofdorganisatie, dan wordt een
+    andere gekoppelde organisatie de hoofdorganisatie."""
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM crm_contact_organisaties WHERE contact_id = %s AND organisatie_id = %s", (cid, oid))
+        c.execute("""UPDATE crm_contacten SET organisatie_id = (SELECT organisatie_id FROM crm_contact_organisaties
+                                                                 WHERE contact_id = %s ORDER BY aangemaakt LIMIT 1)
+                     WHERE id = %s AND organisatie_id = %s""", (cid, cid, oid))
+    terug = request.query_params.get("terug") == "organisatie"
+    return _terug(f"/crm/organisatie/{oid}#contacten" if terug else f"/crm/contact/{cid}#organisaties", melding="Koppeling verwijderd.")
+
+
+@router.post("/crm/organisatie/{oid:int}/contact")
+async def organisatie_contact_erbij(request: Request, oid: int):
+    """Een contactpersoon aan deze organisatie koppelen: op mailadres of naam een bestaand contact, anders een nieuw."""
+    controleer_herkomst(request)
+    f = await request.form()
+    wie = str(f.get("contact") or "").strip()[:200]
+    email = wie if "@" in wie else str(f.get("email") or "").strip()[:200]
+    naam = "" if "@" in wie else wie
+
+    def doe():
+        with db.pool.connection() as c:
+            if not c.execute("SELECT 1 FROM crm_organisaties WHERE id = %s", (oid,)).fetchone():
+                raise HTTPException(404)
+            if not naam and not email:
+                return "", "Geef een naam of mailadres."
+            bestaand = c.execute("SELECT id FROM crm_contacten WHERE %s <> '' AND lower(email) = lower(%s)", (email, email)).fetchone()
+            if email and not bestaand:  # nieuw contact: meteen bij deze organisatie (geen tweede organisatie uit het maildomein)
+                from .relaties import organisatie_domein  # pylint: disable=import-outside-toplevel
+                cid = c.execute("INSERT INTO crm_contacten (naam, email, organisatie_id) VALUES (%s, %s, %s) RETURNING id",
+                                (naam or str(f.get("naam") or "").strip()[:200], email.lower(), oid)).fetchone()["id"]
+                domein = organisatie_domein(email)
+                if domein and not c.execute("SELECT 1 FROM crm_organisaties WHERE lower(domein) = %s", (domein,)).fetchone():
+                    c.execute("UPDATE crm_organisaties SET domein = %s WHERE id = %s AND domein = ''", (domein, oid))
+            else:
+                cid = _contact(c, naam, email, oid)
+            c.execute("""INSERT INTO crm_contact_organisaties (contact_id, organisatie_id, functie) VALUES (%s, %s, %s)
+                         ON CONFLICT (contact_id, organisatie_id) DO UPDATE SET functie = EXCLUDED.functie""",
+                      (cid, oid, str(f.get("functie") or "").strip()[:200]))
+            c.execute("UPDATE crm_contacten SET organisatie_id = %s WHERE id = %s AND organisatie_id IS NULL", (oid, cid))
+            return "Contactpersoon gekoppeld.", ""
+    melding, fout = await asyncio.to_thread(doe)
+    return _terug(f"/crm/organisatie/{oid}#contacten", melding=melding, fout=fout)
+
+
+@router.post("/crm/verrijk/{soort}/{rid:int}")
+def verrijk_nu(request: Request, soort: str, rid: int):
+    """Knop 'Zoek online': op de achtergrond zoeken naar profielen en gegevens; wat gevonden wordt komt als voorstel."""
+    controleer_herkomst(request)
+    if soort not in ("contact", "organisatie"):
+        raise HTTPException(404)
+    verrijken.op_achtergrond(db.achtergrond, soort, rid)
+    return _terug(f"/crm/{soort}/{rid}", melding="Buurmanitor zoekt online. Ververs over een minuut; wat hij vindt staat onder 'Gevonden online'.")
+
+
+@router.post("/crm/verrijking/{vid:int}/{actie}")
+def verrijking_afhandelen(request: Request, vid: int, actie: str):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        if actie == "overnemen":
+            pad, melding = verrijken.overnemen(c, vid)
+        elif actie == "afwijzen":
+            pad, melding = verrijken.afwijzen(c, vid), "Niet overgenomen; dit wordt niet opnieuw voorgesteld."
+        else:
+            raise HTTPException(404)
+    return _terug(pad + "#gevonden", melding=melding)
+
+
+@router.post("/crm/verrijken/instellen")
+async def verrijken_instellen(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    try:
+        n = max(0, min(50, int(str(f.get("per_dag") or "0"))))
+    except ValueError:
+        n = verrijken.PER_DAG
+
+    def doe():
+        with db.pool.connection() as c:
+            c.execute("""INSERT INTO instellingen (sleutel, waarde) VALUES ('crm_verrijken_per_dag', %s)
+                         ON CONFLICT (sleutel) DO UPDATE SET waarde = EXCLUDED.waarde""", (str(n),))
+    await asyncio.to_thread(doe)
+    return _terug("/crm/instellingen#verrijken", melding="Automatisch verrijken staat uit." if not n else f"Automatisch verrijken: hooguit {n} per dag.")
 
 
 # ---------------------------------------------------------------- instellingen
@@ -731,9 +908,12 @@ def instellingen_scherm(request: Request, bewerk: int = 0, melding: str = "", fo
         acts = model.activiteiten(c, alleen_actief=False)
         sjablonen = c.execute("SELECT * FROM crm_sjablonen ORDER BY naam").fetchall()
         stand = c.execute("SELECT laatst, resultaat FROM taken WHERE naam = 'relaties'").fetchone()
+        verrijk_stand = c.execute("SELECT laatst, resultaat FROM taken WHERE naam = 'crm_verrijken'").fetchone()
+        per_dag = verrijken.per_dag(c)
     bewerkt = next((s for s in sjablonen if s["id"] == bewerk), None)
     return templates.TemplateResponse("crm_instellingen.html", _ctx(
-        request, "instellingen", acts=acts, sjablonen=sjablonen, bewerkt=bewerkt, melding=melding, fout=fout, stand=stand))
+        request, "instellingen", acts=acts, sjablonen=sjablonen, bewerkt=bewerkt, melding=melding, fout=fout, stand=stand,
+        verrijk_stand=verrijk_stand, per_dag=per_dag))
 
 
 @router.post("/crm/activiteiten")

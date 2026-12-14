@@ -47,5 +47,18 @@
       {% if bewerkt %}<a class="klein" href="/crm/instellingen#sjablonen">annuleren</a>{% endif %}</div>
   </form>
 </section>
+<section class="kaart" id="verrijken">
+  <h2>Relaties verrijken</h2>
+  <p class="noot">Buurmanitor zoekt elk uur een paar relaties online op (LinkedIn, Instagram, X, Facebook, website, functie, organisaties;
+    bij organisaties ook omschrijving, plaats en sector). Wat hij vindt komt als voorstel bij de relatie; pas als jij het overneemt
+    staat het in het profiel. Automatisch alleen organisaties en contacten met een zakelijk mailadres of een kans of project;
+    contacten met alleen een privémailadres alleen als je zelf op 'Zoek online' klikt. Nooit privézaken zoals een huisadres.
+    Kosten: ongeveer 5 tot 10 cent per relatie.</p>
+  <form method="post" action="/crm/verrijken/instellen" class="velden">
+    <label>Hooguit per dag <input type="number" name="per_dag" min="0" max="50" value="{{ per_dag }}"> <span class="noot">0 = automatisch uit</span></label>
+    <div class="knoppenrij"><button class="knop" type="submit">Opslaan</button></div>
+  </form>
+  <p class="noot">{% if verrijk_stand and verrijk_stand.laatst %}Laatst {{ geleden(verrijk_stand.laatst) }}: {{ verrijk_stand.resultaat }}{% else %}Nog niet gedraaid.{% endif %}</p>
+</section>
 <p class="noot">Relaties uit de mail: {% if stand and stand.laatst %}laatst bijgewerkt {{ geleden(stand.laatst) }} ({{ stand.resultaat }}){% else %}nog niet bijgewerkt{% endif %}; elk half uur.</p>
 {% endblock %}

@@ -5,7 +5,8 @@
 <section class="kopregel">
   <div>
     <h1>{{ p.naam or p.email }}</h1>
-    <p class="motto">{{ p.functie ~ ' · ' if p.functie }}{{ p.organisatie or '' }}{% if p.email %} · {{ p.email }}{% endif %}</p>
+    <p class="motto">{{ p.functie ~ ' · ' if p.functie }}{{ p.organisaties | map(attribute='naam') | join(', ') }}{% if p.email %} · {{ p.email }}{% endif %}</p>
+    {% if p.profielen %}<p class="profiellinks">{% for veld, (naam, _d) in profielnamen.items() if p.profielen.get(veld) %}<a class="label" href="{{ p.profielen[veld] }}" target="_blank" rel="noopener noreferrer">{{ naam }}</a> {% endfor %}</p>{% endif %}
   </div>
   <div class="knoppen">{% if p.email %}<a class="knop" href="mailto:{{ p.email }}">Mailen</a>{% endif %}
     <a class="knop" href="/crm/nieuw?wat=kans&contact_naam={{ p.naam|urlencode }}&contact_email={{ p.email|urlencode }}&organisatie={{ (p.organisatie or '')|urlencode }}{{ '&activiteit=' ~ p.activiteit if p.activiteit }}">+ Kans</a></div>
@@ -17,14 +18,34 @@
   <form method="post" action="/crm/contact/{{ p.id }}" class="velden">
     <label>Naam <input type="text" name="naam" value="{{ p.naam }}"></label>
     <label>Mailadres <input type="text" name="email" value="{{ p.email }}"></label>
-    <label>Organisatie <input type="text" name="organisatie" value="{{ p.organisatie or '' }}"></label>
+    <label>Hoofdorganisatie <input type="text" name="organisatie" value="{{ p.organisatie or '' }}" list="orgnamen"></label>
     <label>Functie <input type="text" name="functie" value="{{ p.functie }}"></label>
     <label>Telefoon <input type="text" name="telefoon" value="{{ p.telefoon }}"></label>
     <label>Activiteit <select name="activiteit"><option value="">—</option>{% for a in acts %}<option value="{{ a.code }}" {{ 'selected' if a.code == p.activiteit }}>{{ a.naam }}</option>{% endfor %}</select></label>
+    {% for veld, (naam, _d) in profielnamen.items() if veld not in ('youtube', 'tiktok') %}<label>{{ naam }} <input type="url" name="profiel_{{ veld }}" value="{{ p.profielen.get(veld, '') }}" placeholder="https://"></label>{% endfor %}
     <label class="breed">Notitie <textarea name="notitie" rows="3">{{ p.notitie }}</textarea></label>
     <label class="vink breed"><input type="checkbox" name="verborgen" value="1" {{ 'checked' if p.verborgen }}> Verbergen (geen echte relatie, bijvoorbeeld een automatische afzender)</label>
     <div class="knoppenrij breed"><button class="knop vol" type="submit">Opslaan</button></div>
   </form>
+  <datalist id="orgnamen">{% for o in alle_orgs %}<option value="{{ o.naam }}">{% endfor %}</datalist>
+
+  <h2 id="organisaties">Organisaties</h2>
+  {% for o in p.organisaties %}<form method="post" action="/crm/contact/{{ p.id }}/organisatie/{{ o.id }}/weg" class="koppelregel">
+    <a href="/crm/organisatie/{{ o.id }}">{{ o.naam }}</a>{% if o.functie %} <span class="noot">{{ o.functie }}</span>{% endif %}{% if o.hoofd %} <span class="label">hoofd</span>{% endif %}
+    <button class="knop klein" type="submit" aria-label="Koppeling met {{ o.naam }} weghalen">Ontkoppelen</button></form>
+  {% else %}<p class="noot">Nog niet gekoppeld aan een organisatie.</p>{% endfor %}
+  <form method="post" action="/crm/contact/{{ p.id }}/organisatie" class="velden">
+    <label>Organisatie <input type="text" name="organisatie" list="orgnamen" placeholder="bestaande of nieuwe" required></label>
+    <label>Rol of functie daar <input type="text" name="functie"></label>
+    <label class="vink"><input type="checkbox" name="hoofd" value="1"> Hoofdorganisatie</label>
+    <div class="knoppenrij"><button class="knop" type="submit">Koppelen</button></div>
+  </form>
+
+  <h2 id="gevonden">Gevonden online</h2>
+  {% include "crm_gevonden.html" %}
+  <form method="post" action="/crm/verrijk/contact/{{ p.id }}" class="inline"><button class="knop" type="submit">🔎 Zoek online</button>
+    <span class="noot">{% if p.verrijkt %}Laatst gezocht {{ geleden(p.verrijkt) }}.{% else %}Nog niet gezocht.{% endif %}
+    {% if p.verrijk_fout %}<span class="rood">{{ p.verrijk_fout }}</span>{% endif %}</span></form>
 </section>
 <section class="kaart">
   <h2>Kansen en projecten</h2>

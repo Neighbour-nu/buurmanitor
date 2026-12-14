@@ -1,0 +1,8 @@
+{% for v in gevonden %}<form method="post" action="/crm/verrijking/{{ v.id }}/overnemen" class="voorstel gevonden">
+  <span><b>{{ veldnamen.get(v.veld, v.veld) }}</b>:
+    {% if v.waarde.startswith('https://') %}<a href="{{ v.waarde }}" target="_blank" rel="noopener noreferrer">{{ v.waarde }}</a>{% else %}{{ v.waarde }}{% endif %}
+    <span class="noot">{{ 'zeker' if v.zekerheid == 'hoog' else 'waarschijnlijk' }}{% if v.toelichting %} · {{ v.toelichting }}{% endif %}{% if v.bron %} · <a href="{{ v.bron }}" target="_blank" rel="noopener noreferrer">bron</a>{% endif %}</span></span>
+  <span class="knoppenrij"><button class="knop klein vol" type="submit">Overnemen</button>
+    <button class="knop klein" type="submit" formaction="/crm/verrijking/{{ v.id }}/afwijzen">Klopt niet</button></span>
+</form>
+{% else %}<p class="noot">Geen open voorstellen. Wat Buurmanitor online vindt (profielen, functie, organisaties) komt hier eerst als voorstel; pas als jij het overneemt staat het in het profiel.</p>{% endfor %}

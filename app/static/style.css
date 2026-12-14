@@ -909,3 +909,8 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
 .bronlabel.bron-teams { background: #ECE8F8; color: #4B3C99; }
 .taakbijlagen { display: flex; flex-direction: column; gap: 4px; }
 .taakbijlagen .bijlageregel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.filterknoppen { display: flex; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.koppelregel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.koppelregel .knop { margin-left: auto; }
+.profiellinks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.voorstel.gevonden a { overflow-wrap: anywhere; }

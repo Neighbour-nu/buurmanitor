@@ -792,4 +792,50 @@ MIGRATIES = [
         inhoud bytea NOT NULL,
         aangemaakt timestamptz NOT NULL DEFAULT now())""",
     "CREATE INDEX IF NOT EXISTS taak_bestanden_taak ON taak_bestanden (taak_id)",
+    # CRM: een contactpersoon kan bij meerdere organisaties horen en een organisatie heeft meerdere contactpersonen.
+    # crm_contacten.organisatie_id blijft de hoofdorganisatie (voor kansen, projecten en de mail); een trigger zorgt dat
+    # die altijd ook in de koppeltabel staat.
+    """CREATE TABLE IF NOT EXISTS crm_contact_organisaties (
+        contact_id int NOT NULL REFERENCES crm_contacten(id) ON DELETE CASCADE,
+        organisatie_id int NOT NULL REFERENCES crm_organisaties(id) ON DELETE CASCADE,
+        functie text NOT NULL DEFAULT '',
+        aangemaakt timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (contact_id, organisatie_id))""",
+    "CREATE INDEX IF NOT EXISTS crm_contact_organisaties_org ON crm_contact_organisaties (organisatie_id)",
+    """INSERT INTO crm_contact_organisaties (contact_id, organisatie_id, functie)
+       SELECT id, organisatie_id, functie FROM crm_contacten WHERE organisatie_id IS NOT NULL ON CONFLICT DO NOTHING""",
+    """CREATE OR REPLACE FUNCTION crm_hoofdorganisatie_koppelen() RETURNS trigger LANGUAGE plpgsql AS $$
+       BEGIN
+         IF NEW.organisatie_id IS NOT NULL THEN
+           INSERT INTO crm_contact_organisaties (contact_id, organisatie_id) VALUES (NEW.id, NEW.organisatie_id) ON CONFLICT DO NOTHING;
+         END IF;
+         RETURN NEW;
+       END $$""",
+    "DROP TRIGGER IF EXISTS crm_hoofdorganisatie ON crm_contacten",
+    """CREATE TRIGGER crm_hoofdorganisatie AFTER INSERT OR UPDATE OF organisatie_id ON crm_contacten
+       FOR EACH ROW EXECUTE FUNCTION crm_hoofdorganisatie_koppelen()""",
+    # Verrijken: profielen (LinkedIn, Instagram, website ...) en wat Buurmanitor online vond als voorstel, tot Martijn het overneemt.
+    "ALTER TABLE crm_contacten ADD COLUMN IF NOT EXISTS profielen jsonb NOT NULL DEFAULT '{}'",
+    "ALTER TABLE crm_contacten ADD COLUMN IF NOT EXISTS verrijkt timestamptz",
+    "ALTER TABLE crm_contacten ADD COLUMN IF NOT EXISTS verrijk_fout text NOT NULL DEFAULT ''",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS profielen jsonb NOT NULL DEFAULT '{}'",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS omschrijving text NOT NULL DEFAULT ''",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS plaats text NOT NULL DEFAULT ''",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS sector text NOT NULL DEFAULT ''",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS verrijkt timestamptz",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS verrijk_fout text NOT NULL DEFAULT ''",
+    """CREATE TABLE IF NOT EXISTS crm_verrijkingen (
+        id serial PRIMARY KEY,
+        contact_id int REFERENCES crm_contacten(id) ON DELETE CASCADE,
+        organisatie_id int REFERENCES crm_organisaties(id) ON DELETE CASCADE,
+        veld text NOT NULL,
+        waarde text NOT NULL,
+        bron text NOT NULL DEFAULT '',
+        toelichting text NOT NULL DEFAULT '',
+        zekerheid text NOT NULL DEFAULT 'middel' CHECK (zekerheid IN ('hoog', 'middel')),
+        status text NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'overgenomen', 'afgewezen')),
+        aangemaakt timestamptz NOT NULL DEFAULT now(),
+        CHECK ((contact_id IS NULL) <> (organisatie_id IS NULL)))""",
+    "CREATE INDEX IF NOT EXISTS crm_verrijkingen_contact ON crm_verrijkingen (contact_id) WHERE contact_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS crm_verrijkingen_org ON crm_verrijkingen (organisatie_id) WHERE organisatie_id IS NOT NULL",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])
