@@ -42,6 +42,15 @@
   <form method="post" action="/crm/verrijk/organisatie/{{ o.id }}" class="inline"><button class="knop" type="submit">🔎 Zoek online</button>
     <span class="noot">{% if o.verrijkt %}Laatst gezocht {{ geleden(o.verrijkt) }}.{% else %}Nog niet gezocht.{% endif %}
     {% if o.verrijk_fout %}<span class="rood">{{ o.verrijk_fout }}</span>{% endif %}</span></form>
+
+  <h2 id="samenvoegen">Samenvoegen</h2>
+  <form method="get" action="/crm/samenvoegen" class="velden">
+    <input type="hidden" name="soort" value="organisatie"><input type="hidden" name="houden" value="{{ o.id }}">
+    <label class="breed">Is dit dezelfde organisatie als … <input type="text" name="met" list="andereorgs" placeholder="kies uit de lijst" required></label>
+    <div class="knoppenrij"><button class="knop" type="submit">Bekijken</button></div>
+  </form>
+  <datalist id="andereorgs">{% for x in anderen %}<option value="{{ x.naam }}{{ ' (' ~ x.domein ~ ')' if x.domein }} #{{ x.id }}">{% endfor %}</datalist>
+  {% if o.andere_domeinen %}<p class="noot">Ook bekend onder: {{ o.andere_domeinen | join(', ') }}</p>{% endif %}
 </section>
 <section class="kaart">
   <h2>Kansen en projecten</h2>

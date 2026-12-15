@@ -46,6 +46,15 @@
   <form method="post" action="/crm/verrijk/contact/{{ p.id }}" class="inline"><button class="knop" type="submit">🔎 Zoek online</button>
     <span class="noot">{% if p.verrijkt %}Laatst gezocht {{ geleden(p.verrijkt) }}.{% else %}Nog niet gezocht.{% endif %}
     {% if p.verrijk_fout %}<span class="rood">{{ p.verrijk_fout }}</span>{% endif %}</span></form>
+
+  <h2 id="samenvoegen">Samenvoegen</h2>
+  <form method="get" action="/crm/samenvoegen" class="velden">
+    <input type="hidden" name="soort" value="contact"><input type="hidden" name="houden" value="{{ p.id }}">
+    <label class="breed">Is dit dezelfde persoon als … <input type="text" name="met" list="anderecontacten" placeholder="kies uit de lijst" required></label>
+    <div class="knoppenrij"><button class="knop" type="submit">Bekijken</button></div>
+  </form>
+  <datalist id="anderecontacten">{% for x in anderen %}<option value="{{ x.naam or x.email }}{{ ' <' ~ x.email ~ '>' if x.email and x.naam }} #{{ x.id }}">{% endfor %}</datalist>
+  {% if p.andere_emails %}<p class="noot">Ook bekend onder: {{ p.andere_emails | join(', ') }}</p>{% endif %}
 </section>
 <section class="kaart">
   <h2>Kansen en projecten</h2>

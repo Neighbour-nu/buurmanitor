@@ -49,6 +49,18 @@
   {% endif %}
 </section>
 
+{% if dubbelen %}
+<section class="kaart" id="dubbel">
+  <h2>Mogelijk dubbel <span class="aantal">{{ dubbelen | length }}</span></h2>
+  <p class="noot">Zelfde of bijna dezelfde naam{{ ' of domein' if soort == 'organisaties' }}. Klik op 'Samenvoegen' om eerst te zien wat er gebeurt; er verandert pas iets als je daar bevestigt.</p>
+  {% for g in dubbelen %}<p class="koppelregel">
+    {% for r in g %}<a href="/crm/{{ 'contact' if soort == 'contacten' else 'organisatie' }}/{{ r.id }}">{{ r.naam }}</a>
+      <span class="noot">{{ r.email if soort == 'contacten' else r.domein }}</span>{{ ' · ' if not loop.last }}{% endfor %}
+    <a class="knop klein" href="/crm/samenvoegen?soort={{ 'contact' if soort == 'contacten' else 'organisatie' }}&houden={{ g[0].id }}&weg={{ g[1].id }}">Samenvoegen</a></p>
+  {% endfor %}
+</section>
+{% endif %}
+
 <div class="raster tweekolom">
 <section class="kaart">
   <h2>Nieuwe organisatie</h2>

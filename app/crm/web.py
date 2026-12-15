@@ -10,7 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..kern import claude, config, db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import model, verrijken, voorstel
+from . import model, samenvoegen, verrijken, voorstel
 
 router = APIRouter()
 TABS = (("kansen", "Kansen", "/crm"), ("projecten", "Projecten", "/crm/projecten"), ("relaties", "Relaties", "/crm/relaties"),
@@ -652,9 +652,11 @@ def relaties_scherm(request: Request, q: str = "", activiteit: str = "", verborg
         acts = model.activiteiten(c)
         totaal = c.execute("SELECT count(*) AS n FROM crm_contacten WHERE NOT verborgen").fetchone()["n"]
         totaal_org = c.execute("SELECT count(*) AS n FROM crm_organisaties").fetchone()["n"]
+        dubbelen = samenvoegen.mogelijke_dubbelen(c)["organisaties" if soort == "organisaties" else "contacten"] if not q else []
     return templates.TemplateResponse("crm_relaties.html", _ctx(
         request, "relaties", contacten=contacten, organisaties=organisaties, q=q, activiteit=activiteit, verborgen=verborgen,
-        soort=soort, acts=acts, totaal=totaal, totaal_org=totaal_org, profielnamen=verrijken.PROFIELEN, melding=melding, fout=fout))
+        soort=soort, acts=acts, totaal=totaal, totaal_org=totaal_org, profielnamen=verrijken.PROFIELEN, dubbelen=dubbelen,
+        melding=melding, fout=fout))
 
 
 @router.get("/crm/contact/{cid:int}", response_class=HTMLResponse)
@@ -666,6 +668,8 @@ def contact_scherm(request: Request, cid: int, melding: str = "", fout: str = ""
             raise HTTPException(404)
         gevonden = verrijken.open_voorstellen(c, "contact", cid)
         alle_orgs = c.execute("SELECT naam FROM crm_organisaties ORDER BY naam LIMIT 1000").fetchall()
+        anderen = c.execute("""SELECT id, naam, email FROM crm_contacten WHERE id <> %s
+                               ORDER BY (lower(naam) = lower(%s)) DESC, naam LIMIT 3000""", (cid, p["naam"])).fetchall()
         mails = c.execute("""SELECT b.id, b.onderwerp, b.ontvangen, b.status, k.naam AS koppeling FROM post_berichten b
                              JOIN post_koppelingen k ON k.id = b.koppeling_id WHERE %s <> '' AND lower(b.van_adres) = lower(%s)
                              ORDER BY b.ontvangen DESC LIMIT 15""", (p["email"], p["email"])).fetchall()
@@ -673,7 +677,7 @@ def contact_scherm(request: Request, cid: int, melding: str = "", fout: str = ""
         projecten = _projecten(c, "p.contact_id = %s", (cid,))
         acts = model.activiteiten(c)
     return templates.TemplateResponse("crm_contact.html", _ctx(
-        request, "relaties", p=p, mails=mails, kansen=kansen, projecten=projecten, acts=acts, gevonden=gevonden, alle_orgs=alle_orgs,
+        request, "relaties", p=p, mails=mails, kansen=kansen, projecten=projecten, acts=acts, gevonden=gevonden, alle_orgs=alle_orgs, anderen=anderen,
         profielnamen=verrijken.PROFIELEN, veldnamen=verrijken.VELDNAMEN, melding=melding, fout=fout))
 
 
@@ -695,9 +699,10 @@ async def contact_opslaan(request: Request, cid: int):
             if not v["naam"] and not v["email"]:
                 return cid, "Geef een naam of mailadres."
             if v["email"]:
-                dubbel = c.execute("SELECT id FROM crm_contacten WHERE lower(email) = %s AND id <> %s", (v["email"], cid)).fetchone()
+                dubbel = c.execute("SELECT id FROM crm_contacten WHERE (lower(email) = %s OR %s = ANY (andere_emails)) AND id <> %s",
+                                   (v["email"], v["email"], cid)).fetchone()
                 if dubbel:
-                    return cid, "Er is al een contact met dit mailadres."
+                    return cid, "Er is al een contact met dit mailadres. Zijn het dezelfde persoon, gebruik dan 'Samenvoegen'."
             if cid:
                 r = c.execute("""UPDATE crm_contacten SET naam = %(naam)s, email = %(email)s, functie = %(functie)s, telefoon = %(telefoon)s,
                                     notitie = %(notitie)s, organisatie_id = coalesce(%(org)s, organisatie_id), activiteit = %(activiteit)s,
@@ -728,8 +733,10 @@ def organisatie_scherm(request: Request, oid: int, melding: str = "", fout: str 
         projecten = _projecten(c, "p.organisatie_id = %s", (oid,))
         gevonden = verrijken.open_voorstellen(c, "organisatie", oid)
         alle_contacten = c.execute("SELECT naam, email FROM crm_contacten WHERE NOT verborgen AND naam <> '' ORDER BY naam LIMIT 2000").fetchall()
+        anderen = c.execute("SELECT id, naam, domein FROM crm_organisaties WHERE id <> %s ORDER BY naam LIMIT 3000", (oid,)).fetchall()
     return templates.TemplateResponse("crm_organisatie.html", _ctx(
         request, "relaties", o=o, contacten=contacten, kansen=kansen, projecten=projecten, gevonden=gevonden, alle_contacten=alle_contacten,
+        anderen=anderen,
         profielnamen=verrijken.PROFIELEN, veldnamen=verrijken.VELDNAMEN, melding=melding, fout=fout))
 
 
@@ -841,7 +848,8 @@ async def organisatie_contact_erbij(request: Request, oid: int):
                 raise HTTPException(404)
             if not naam and not email:
                 return "", "Geef een naam of mailadres."
-            bestaand = c.execute("SELECT id FROM crm_contacten WHERE %s <> '' AND lower(email) = lower(%s)", (email, email)).fetchone()
+            from .relaties import contact_bij_adres  # pylint: disable=import-outside-toplevel
+            bestaand = contact_bij_adres(c, email)
             if email and not bestaand:  # nieuw contact: meteen bij deze organisatie (geen tweede organisatie uit het maildomein)
                 from .relaties import organisatie_domein  # pylint: disable=import-outside-toplevel
                 cid = c.execute("INSERT INTO crm_contacten (naam, email, organisatie_id) VALUES (%s, %s, %s) RETURNING id",
@@ -858,6 +866,50 @@ async def organisatie_contact_erbij(request: Request, oid: int):
             return "Contactpersoon gekoppeld.", ""
     melding, fout = await asyncio.to_thread(doe)
     return _terug(f"/crm/organisatie/{oid}#contacten", melding=melding, fout=fout)
+
+
+def _id_uit(tekst):
+    """Het nummer uit 'Jan Jansen <jan@x.nl> #12' (de keuzelijst bij samenvoegen), of uit '12'. Pure functie."""
+    import re  # pylint: disable=import-outside-toplevel
+    m = re.search(r"#(\d+)\s*$", str(tekst or "")) or re.fullmatch(r"\s*(\d+)\s*", str(tekst or ""))
+    return int(m.group(1)) if m else None
+
+
+@router.get("/crm/samenvoegen", response_class=HTMLResponse)
+def samenvoegen_scherm(request: Request, soort: str = "contact", houden: int = 0, weg: int = 0, met: str = "", fout: str = ""):
+    """Eerst laten zien wat er gebeurt: welke relatie je houdt, wat er meegaat; met 'Omdraaien' en 'Samenvoegen'."""
+    if soort not in ("contact", "organisatie"):
+        raise HTTPException(404)
+    weg = weg or _id_uit(met) or 0
+    terug = f"/crm/{soort}/{houden}" if houden else "/crm/relaties"
+    if not weg:
+        return _terug(terug, fout="Kies uit de lijst met wie je wilt samenvoegen.")
+    if weg == houden:
+        return _terug(terug, fout="Dat is dezelfde relatie.")
+    with db.pool.connection() as c:
+        h, w = samenvoegen.voorbeeld(c, soort, houden), samenvoegen.voorbeeld(c, soort, weg)
+    if not h or not w:
+        return _terug(terug, fout="Die relatie bestaat niet (meer).")
+    return templates.TemplateResponse("crm_samenvoegen.html", _ctx(request, "relaties", soort=soort, h=h, w=w, fout=fout))
+
+
+@router.post("/crm/samenvoegen")
+async def samenvoegen_doen(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    soort = str(f.get("soort") or "")
+    houden, weg = _id_uit(f.get("houden")), _id_uit(f.get("weg"))
+    if soort not in ("contact", "organisatie") or not houden or not weg:
+        raise HTTPException(400)
+
+    def doe():
+        with db.pool.connection() as c:
+            return (samenvoegen.contacten if soort == "contact" else samenvoegen.organisaties)(c, houden, weg)
+    try:
+        melding = await asyncio.to_thread(doe)
+    except ValueError as e:
+        return _terug("/crm/relaties", fout=str(e))
+    return _terug(f"/crm/{soort}/{houden}", melding=melding)
 
 
 @router.post("/crm/verrijk/{soort}/{rid:int}")

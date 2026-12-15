@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block titel %}Samenvoegen · CRM · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>{{ 'Contactpersonen' if soort == 'contact' else 'Organisaties' }} samenvoegen</h1>
+    <p class="motto">Links houd je, rechts gaat erin op. Alles wat aan de rechter hangt, gaat mee; lege velden links worden aangevuld.</p>
+  </div>
+</section>
+{% include "crm_tabs.html" %}
+
+{% macro kaart(r, kop) %}
+<section class="kaart">
+  <h2>{{ kop }}</h2>
+  {% if soort == 'contact' %}
+  <p><b>{{ r.naam or '(geen naam)' }}</b><br><span class="noot">{{ r.email }}{% for a in r.andere_emails %}, {{ a }}{% endfor %}</span></p>
+  <p class="noot">{{ r.functie ~ ' · ' if r.functie }}{{ r.organisaties | join(', ') or 'geen organisatie' }}<br>
+    {{ r.mails }} mails{% if r.laatste_mail %}, laatst {{ geleden(r.laatste_mail) }}{% endif %} · {{ r.kansen }} kansen · {{ r.projecten }} projecten
+    {% if r.profielen %}<br>Profielen: {{ r.profielen.keys() | join(', ') }}{% endif %}{% if r.verborgen %}<br>verborgen{% endif %}</p>
+  {% else %}
+  <p><b>{{ r.naam }}</b><br><span class="noot">{{ r.domein }}{% for d in r.andere_domeinen %}, {{ d }}{% endfor %}{% if r.website %} · {{ r.website }}{% endif %}</span></p>
+  <p class="noot">{{ r.contacten | length }} contactpersonen{% if r.contacten %}: {{ r.contacten[:8] | join(', ') }}{{ ' …' if r.contacten | length > 8 }}{% endif %}<br>
+    {{ r.kansen }} kansen · {{ r.projecten }} projecten{% if r.plaats %} · {{ r.plaats }}{% endif %}
+    {% if r.profielen %}<br>Profielen: {{ r.profielen.keys() | join(', ') }}{% endif %}</p>
+  {% endif %}
+  {% if r.notitie %}<p class="noot">Notitie: {{ r.notitie | truncate(200) }}</p>{% endif %}
+</section>
+{% endmacro %}
+
+<div class="raster tweekolom">
+  {{ kaart(h, 'Houden') }}
+  {{ kaart(w, 'Gaat erin op (verdwijnt)') }}
+</div>
+<section class="kaart">
+  <form method="post" action="/crm/samenvoegen" class="knoppenrij">
+    <input type="hidden" name="soort" value="{{ soort }}"><input type="hidden" name="houden" value="{{ h.id }}"><input type="hidden" name="weg" value="{{ w.id }}">
+    <button class="knop vol" type="submit">Samenvoegen</button>
+    <a class="knop" href="/crm/samenvoegen?soort={{ soort }}&houden={{ w.id }}&weg={{ h.id }}">Omdraaien (rechts houden)</a>
+    <a class="klein" href="/crm/{{ soort }}/{{ h.id }}">annuleren</a>
+  </form>
+  <p class="noot">Dit kun je niet ongedaan maken.{% if soort == 'contact' %} Het mailadres van rechts blijft bewaard als extra adres, zodat nieuwe mail daarvan bij links komt.{% else %} Het domein van rechts blijft bewaard als extra domein, zodat nieuwe mail daarvan bij links komt.{% endif %}</p>
+</section>
+{% endblock %}

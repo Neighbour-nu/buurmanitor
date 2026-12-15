@@ -213,3 +213,81 @@ def test_automatisch_alleen_zakelijk(klant, monkeypatch):
     r = klant.post(f"/crm/verrijk/contact/{prive}", headers=FORM, follow_redirects=False)
     assert gestart == [("contact", prive)] and "zoekt online" in _loc(r)
     assert klant.post(f"/crm/verrijk/iets/{prive}", headers=FORM).status_code == 404
+
+
+# ---------------------------------------------------------------- samenvoegen
+
+def test_sleutel():
+    from app.crm import samenvoegen  # pylint: disable=import-outside-toplevel
+    assert samenvoegen.sleutel("Upper Spire B.V.") == samenvoegen.sleutel("upperspire") == "upperspire"
+    assert samenvoegen.sleutel("Stichting Keepersschool Zuid") == "keepersschoolzuid"
+    assert samenvoegen.sleutel("José  Müller") == "josemuller"
+
+
+def test_contacten_samenvoegen(klant):
+    from app.crm import relaties  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        us = c.execute("INSERT INTO crm_organisaties (naam, domein) VALUES ('Spire Test', 'spiretest.nl') RETURNING id").fetchone()["id"]
+        bond = c.execute("INSERT INTO crm_organisaties (naam) VALUES ('Bond Test') RETURNING id").fetchone()["id"]
+        a = c.execute("""INSERT INTO crm_contacten (naam, email, organisatie_id, mails, profielen, notitie)
+                         VALUES ('Karel de Groot', 'karel@spiretest.nl', %s, 5, '{"linkedin": "https://www.linkedin.com/in/karel"}', 'Eerste')
+                         RETURNING id""", (us,)).fetchone()["id"]
+        b = c.execute("""INSERT INTO crm_contacten (naam, email, organisatie_id, mails, functie, profielen, notitie)
+                         VALUES ('Karel de  Groot', 'karel.groot@gmail.com', %s, 3, 'Trainer',
+                                 '{"linkedin": "https://www.linkedin.com/in/ander", "instagram": "https://www.instagram.com/karel"}', 'Tweede')
+                         RETURNING id""", (bond,)).fetchone()["id"]
+        c.execute("UPDATE crm_contact_organisaties SET functie = 'Keeperstrainer' WHERE contact_id = %s", (b,))
+        act = c.execute("SELECT code FROM crm_activiteiten LIMIT 1").fetchone()["code"]
+        kans = c.execute("INSERT INTO crm_kansen (titel, activiteit, fase, contact_id) VALUES ('Clinic', %s, %s, %s) RETURNING id",
+                         (act, __import__("app.crm.model", fromlist=["x"]).eerste_fase(act), b)).fetchone()["id"]
+        c.execute("INSERT INTO crm_verrijkingen (contact_id, veld, waarde) VALUES (%s, 'x', 'https://www.x.com/karel')", (b,))
+    lijst = klant.get("/crm/relaties", headers=KOP).text
+    assert "Mogelijk dubbel" in lijst and f"/crm/samenvoegen?soort=contact&houden={a}&weg={b}" in lijst.replace("&amp;", "&")
+    pagina = klant.get(f"/crm/contact/{a}", headers=KOP).text
+    assert f"Karel de  Groot &lt;karel.groot@gmail.com&gt; #{b}" in pagina
+    voorbeeld = klant.get(f"/crm/samenvoegen?soort=contact&houden={a}&met=Karel+de+Groot+%23{b}", headers=KOP).text
+    assert "Gaat erin op" in voorbeeld and "karel.groot@gmail.com" in voorbeeld and "1 kansen" in voorbeeld and "Omdraaien" in voorbeeld
+    r = klant.post("/crm/samenvoegen", headers=FORM, follow_redirects=False, data={"soort": "contact", "houden": str(a), "weg": str(b)})
+    assert r.headers["location"].startswith(f"/crm/contact/{a}") and "is samengevoegd met" in _loc(r)
+    with _c() as c:
+        assert not c.execute("SELECT 1 FROM crm_contacten WHERE id = %s", (b,)).fetchone()
+        p = c.execute("SELECT * FROM crm_contacten WHERE id = %s", (a,)).fetchone()
+        assert p["functie"] == "Trainer" and p["mails"] == 8 and p["andere_emails"] == ["karel.groot@gmail.com"]
+        assert p["profielen"] == {"linkedin": "https://www.linkedin.com/in/karel", "instagram": "https://www.instagram.com/karel"}
+        assert p["notitie"] == "Eerste\n\nTweede" and p["organisatie_id"] == us
+        assert {(r["organisatie_id"], r["functie"]) for r in c.execute(
+            "SELECT organisatie_id, functie FROM crm_contact_organisaties WHERE contact_id = %s", (a,)).fetchall()} == {(us, ""), (bond, "Keeperstrainer")}
+        assert c.execute("SELECT contact_id FROM crm_kansen WHERE id = %s", (kans,)).fetchone()["contact_id"] == a
+        assert c.execute("SELECT count(*) AS n FROM crm_verrijkingen WHERE contact_id = %s", (a,)).fetchone()["n"] == 1
+        # Nieuwe mail van het oude adres komt bij het contact dat je hield.
+        assert relaties.contact_voor_adres(c, "Karel.Groot@gmail.com")["id"] == a
+    assert klant.post("/crm/samenvoegen", headers=FORM, follow_redirects=False,
+                      data={"soort": "contact", "houden": str(a), "weg": str(a)}).headers["location"].startswith("/crm/relaties?fout=")
+    assert "Kies uit de lijst" in _loc(klant.get(f"/crm/samenvoegen?soort=contact&houden={a}&met=Karel", headers=KOP, follow_redirects=False))
+
+
+def test_organisaties_samenvoegen(klant):
+    from app.crm import relaties  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        h = c.execute("INSERT INTO crm_organisaties (naam, domein) VALUES ('Doelpunt Test', 'doelpunttest.nl') RETURNING id").fetchone()["id"]
+        w = c.execute("""INSERT INTO crm_organisaties (naam, domein, plaats, omschrijving, profielen)
+                         VALUES ('DoelpuntTest B.V.', 'doelpunt-test.com', 'Eindhoven', 'Keepershandschoenen',
+                                 '{"instagram": "https://www.instagram.com/doelpunt"}') RETURNING id""").fetchone()["id"]
+        p1 = c.execute("INSERT INTO crm_contacten (naam, email, organisatie_id) VALUES ('Ans Doel', 'ans@doelpunttest.nl', %s) RETURNING id", (h,)).fetchone()["id"]
+        p2 = c.execute("INSERT INTO crm_contacten (naam, email, organisatie_id) VALUES ('Bas Doel', 'bas@doelpunt-test.com', %s) RETURNING id", (w,)).fetchone()["id"]
+        c.execute("INSERT INTO crm_contact_organisaties (contact_id, organisatie_id) VALUES (%s, %s)", (p1, w))  # Ans bij beide
+    orgs = klant.get("/crm/relaties?soort=organisaties", headers=KOP).text
+    assert f"/crm/samenvoegen?soort=organisatie&houden={h}&weg={w}" in orgs.replace("&amp;", "&")
+    klant.post("/crm/samenvoegen", headers=FORM, data={"soort": "organisatie", "houden": str(h), "weg": str(w)})
+    with _c() as c:
+        assert not c.execute("SELECT 1 FROM crm_organisaties WHERE id = %s", (w,)).fetchone()
+        o = c.execute("SELECT * FROM crm_organisaties WHERE id = %s", (h,)).fetchone()
+        assert (o["plaats"], o["omschrijving"], o["andere_domeinen"]) == ("Eindhoven", "Keepershandschoenen", ["doelpunt-test.com"])
+        assert o["profielen"] == {"instagram": "https://www.instagram.com/doelpunt"}
+        assert c.execute("SELECT organisatie_id FROM crm_contacten WHERE id = %s", (p2,)).fetchone()["organisatie_id"] == h
+        assert sorted(r["contact_id"] for r in c.execute("SELECT contact_id FROM crm_contact_organisaties WHERE organisatie_id = %s",
+                                                         (h,)).fetchall()) == sorted([p1, p2])
+        # Een nieuw adres op het oude domein komt bij de organisatie die je hield.
+        assert relaties.contact_voor_adres(c, "cees@doelpunt-test.com")["organisatie_id"] == h
+    pagina = klant.get(f"/crm/organisatie/{h}", headers=KOP).text
+    assert "Ook bekend onder: doelpunt-test.com" in pagina and "Is dit dezelfde organisatie als" in pagina

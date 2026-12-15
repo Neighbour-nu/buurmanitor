@@ -48,6 +48,11 @@ def organisatie_naam(domein):
     return kern[:1].upper() + kern[1:]
 
 
+def _lijst_adressen(p):
+    """Alle mailadressen van een contact (hoofdadres en extra adressen na samenvoegen), in kleine letters."""
+    return [a for a in dict.fromkeys([(p["email"] or "").lower()] + list(p.get("andere_emails") or [])) if a]
+
+
 def bijwerken(c, sinds=None):
     """Contacten en organisaties bijwerken uit de mail die Bram heeft gezien. Geeft (nieuwe contacten, bijgewerkt)."""
     eigen = {r["a"] for r in c.execute("SELECT lower(account) AS a FROM post_koppelingen WHERE account <> ''").fetchall()}
@@ -65,13 +70,14 @@ def bijwerken(c, sinds=None):
         org_id = None
         domein = organisatie_domein(r["adres"])
         if domein:
-            org = c.execute("SELECT id FROM crm_organisaties WHERE lower(domein) = %s", (domein,)).fetchone()
+            org = organisatie_bij_domein(c, domein)
             org_id = org["id"] if org else c.execute(
                 "INSERT INTO crm_organisaties (naam, domein, website) VALUES (%s, %s, %s) RETURNING id",
                 (organisatie_naam(domein), domein, f"https://{domein}")).fetchone()["id"]
-        totaal = c.execute("SELECT count(*) AS n, max(ontvangen) AS m FROM post_berichten WHERE lower(van_adres) = %s",
-                           (r["adres"],)).fetchone()
-        bestaand = c.execute("SELECT id FROM crm_contacten WHERE lower(email) = %s", (r["adres"],)).fetchone()
+        bestaand = contact_bij_adres(c, r["adres"])
+        adressen = _lijst_adressen(bestaand) if bestaand else [r["adres"]]
+        totaal = c.execute("SELECT count(*) AS n, max(ontvangen) AS m FROM post_berichten WHERE lower(van_adres) = ANY (%s)",
+                           (adressen,)).fetchone()
         if bestaand:
             c.execute("""UPDATE crm_contacten SET mails = %s, laatste_mail = %s, naam = CASE WHEN naam = '' THEN %s ELSE naam END,
                             organisatie_id = coalesce(organisatie_id, %s) WHERE id = %s""",
@@ -86,19 +92,33 @@ def bijwerken(c, sinds=None):
     return nieuw, bij
 
 
+def contact_bij_adres(c, adres):
+    """Het contact met dit mailadres, ook als het een extra adres is (na samenvoegen). None als er geen is."""
+    adres = (adres or "").strip().lower()
+    return c.execute("SELECT * FROM crm_contacten WHERE lower(email) = %s OR %s = ANY (andere_emails) ORDER BY lower(email) = %s DESC LIMIT 1",
+                     (adres, adres, adres)).fetchone() if adres else None
+
+
+def organisatie_bij_domein(c, domein):
+    """De organisatie met dit domein, ook als het een extra domein is (na samenvoegen). None als er geen is."""
+    domein = (domein or "").strip().lower()
+    return c.execute("""SELECT * FROM crm_organisaties WHERE lower(domein) = %s OR %s = ANY (andere_domeinen)
+                        ORDER BY lower(domein) = %s DESC LIMIT 1""", (domein, domein, domein)).fetchone() if domein else None
+
+
 def contact_voor_adres(c, adres, naam=""):
     """Het contact bij een mailadres; maakt het aan als het er nog niet is (ook voor automatische afzenders, als je er
     zelf een kans van maakt). Geeft de rij."""
     adres = (adres or "").strip().lower()
     if not adres or "@" not in adres:
         return None
-    r = c.execute("SELECT * FROM crm_contacten WHERE lower(email) = %s", (adres,)).fetchone()
+    r = contact_bij_adres(c, adres)
     if r:
         return r
     domein = organisatie_domein(adres)
     org_id = None
     if domein:
-        org = c.execute("SELECT id FROM crm_organisaties WHERE lower(domein) = %s", (domein,)).fetchone()
+        org = organisatie_bij_domein(c, domein)
         org_id = org["id"] if org else c.execute("INSERT INTO crm_organisaties (naam, domein, website) VALUES (%s, %s, %s) RETURNING id",
                                                  (organisatie_naam(domein), domein, f"https://{domein}")).fetchone()["id"]
     return c.execute("""INSERT INTO crm_contacten (naam, email, organisatie_id, bron) VALUES (%s, %s, %s, 'mail') RETURNING *""",

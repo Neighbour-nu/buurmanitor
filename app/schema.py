@@ -838,4 +838,10 @@ MIGRATIES = [
         CHECK ((contact_id IS NULL) <> (organisatie_id IS NULL)))""",
     "CREATE INDEX IF NOT EXISTS crm_verrijkingen_contact ON crm_verrijkingen (contact_id) WHERE contact_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS crm_verrijkingen_org ON crm_verrijkingen (organisatie_id) WHERE organisatie_id IS NOT NULL",
+    # Samenvoegen: de mailadressen en domeinen van een weggevoegd dubbel record blijven bij het record dat je houdt,
+    # zodat nieuwe mail van dat adres bij de goede relatie komt (in kleine letters).
+    "ALTER TABLE crm_contacten ADD COLUMN IF NOT EXISTS andere_emails text[] NOT NULL DEFAULT '{}'",
+    "ALTER TABLE crm_organisaties ADD COLUMN IF NOT EXISTS andere_domeinen text[] NOT NULL DEFAULT '{}'",
+    "CREATE INDEX IF NOT EXISTS crm_contacten_andere_emails ON crm_contacten USING gin (andere_emails)",
+    "CREATE INDEX IF NOT EXISTS crm_organisaties_andere_domeinen ON crm_organisaties USING gin (andere_domeinen)",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])
