@@ -642,3 +642,10 @@ def test_drive_nul_tekens():
     assert df.schoon("Kollenburg\x00 Design\x01\n") == "Kollenburg Design\n"
     kop, bedragen, _ = df.lees_bestand("x.xml", "application/xml", ubl_factuur(naam="Kollenburg\x00Design"))
     assert "\x00" not in kop and "121.00" in bedragen
+
+
+def test_pdf_met_bom():
+    assert uitlezen.pdf_schoon(b"\xef\xbb\xbf%PDF-1.4\n...") == b"%PDF-1.4\n..."
+    assert uitlezen.pdf_schoon(b"%PDF-1.7") == b"%PDF-1.7"
+    with pytest.raises(uitlezen.LeesFout):
+        uitlezen.pdf_schoon(b"<html>geen pdf</html>")

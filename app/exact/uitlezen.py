@@ -127,7 +127,18 @@ Bedragen als getallen met een punt als decimaalteken. Verzin niets: wat niet op 
 Als het bedrag zonder btw en de btw niet apart vermeld staan (een bonnetje), reken ze uit met het tarief dat erop staat."""
 
 
+def pdf_schoon(data):
+    """Een pdf die met iets anders begint dan %PDF (zoals een BOM: de facturen van NS) begint voor Claude bij %PDF.
+    Pdf-lezers slaan zulke voorloopbytes (tot 1024) zelf over; de API van Claude niet. Pure functie."""
+    begin = data.find(b"%PDF", 0, 1024)
+    if begin < 0:
+        raise LeesFout("Dit bestand is geen geldige pdf (het begint niet met %PDF).")
+    return data[begin:]
+
+
 def _blok(mime, data):
+    if mime == "application/pdf":
+        data = pdf_schoon(data)
     b64 = base64.standard_b64encode(data).decode()
     if mime == "application/pdf":
         return {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": b64}}
