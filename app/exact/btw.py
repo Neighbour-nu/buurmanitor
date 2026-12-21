@@ -29,7 +29,11 @@ def _int(w, standaard=0):
 
 
 def stam(c, soort):
-    return {r["sleutel"]: r["gegevens"] for r in c.execute("SELECT sleutel, gegevens FROM exact_stam WHERE soort = %s", (soort,))}
+    return {r["sleutel"].strip(): r["gegevens"] for r in c.execute("SELECT sleutel, gegevens FROM exact_stam WHERE soort = %s", (soort,))}
+
+
+def _code(w):
+    return str(w or "").strip()
 
 
 def rubriek_van(code, info, zijde, overschrijven=None):
@@ -69,10 +73,10 @@ def berekenen(c, jaar):
     """Per maand: grondslag en btw per rubriek, voorbelasting, saldo. Plus de voorbelasting volgens het grootboek."""
     codes, rekeningen, dagboeken = stam(c, "btwcode"), stam(c, "rekening"), stam(c, "dagboek")
     overschrijven = {r["btw_code"]: r["rubriek"] for r in c.execute("SELECT btw_code, rubriek FROM exact_btw_rubriek")}
-    btw_rekeningen = {str(i.get("GLToClaimCode") or "") for i in codes.values()} | {str(i.get("GLToPayCode") or "") for i in codes.values()}
+    btw_rekeningen = {_code(i.get("GLToClaimCode")) for i in codes.values()} | {_code(i.get("GLToPayCode")) for i in codes.values()}
     btw_rekeningen |= {k for k, i in rekeningen.items() if _int(i.get("Type")) == 24}
     btw_rekeningen.discard("")
-    te_vorderen = {str(i.get("GLToClaimCode") or "") for i in codes.values()} - {""}
+    te_vorderen = {_code(i.get("GLToClaimCode")) for i in codes.values()} - {""}
     maanden = defaultdict(lambda: {"grondslag": defaultdict(lambda: NUL), "btw": defaultdict(lambda: NUL),
                                    "voorbelasting": NUL, "voorbelasting_grootboek": NUL, "regels": 0, "onbekend": set()})
     for r in c.execute("""SELECT periode, dagboek, rekening, bedrag, btw_bedrag, btw_code, soort FROM exact_regels
@@ -83,7 +87,7 @@ def berekenen(c, jaar):
             m["voorbelasting_grootboek"] += bedrag
         if not r["btw_code"] or r["rekening"] in btw_rekeningen or _int((rekeningen.get(r["rekening"]) or {}).get("Type")) in NIET_KOSTEN:
             continue
-        info = codes.get(r["btw_code"])
+        info = codes.get(_code(r["btw_code"]))
         if info is None:
             m["onbekend"].add(r["btw_code"])
         dagboektype = _int((dagboeken.get(r["dagboek"]) or {}).get("Type"))

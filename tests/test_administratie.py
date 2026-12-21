@@ -108,9 +108,9 @@ def _r(d):
 def _tl(i, ts, entry, regel, dagboek, rekening, bedrag, btw_code="", btw_bedrag=None, relatie=("", ""), oms="", periode=3, nr=1):
     return {"ID": f"00000000-0000-0000-0000-{i:012d}", "EntryID": f"00000000-0000-0000-0001-{entry:012d}", "Timestamp": ts,
             "Date": "/Date(1772409600000)/", "FinancialYear": 2026, "FinancialPeriod": periode, "JournalCode": dagboek,
-            "EntryNumber": nr, "LineNumber": regel, "Type": 20, "GLAccountCode": rekening, "GLAccountDescription": f"rek {rekening}",
+            "EntryNumber": nr, "LineNumber": regel, "Type": 20, "GLAccountCode": f"  {rekening}", "GLAccountDescription": f"rek {rekening}",
             "AccountCode": relatie[0], "AccountName": relatie[1], "Description": oms, "AmountDC": bedrag, "AmountVATBaseFC": None,
-            "AmountVATFC": btw_bedrag, "VATCode": btw_code, "VATPercentage": None, "InvoiceNumber": None, "YourRef": "",
+            "AmountVATFC": btw_bedrag, "VATCode": f"  {btw_code}" if btw_code else "", "VATPercentage": None, "InvoiceNumber": None, "YourRef": "",
             "PaymentReference": "", "Document": None, "Status": 20, "Currency": "EUR"}
 
 
@@ -132,15 +132,15 @@ STAM = {
     "financial/GLAccounts": [{"ID": "g1", "Code": c, "Description": d, "Type": t} for c, d, t in [
         ("8000", "Omzet", 110), ("4500", "Telefoon", 120), ("1300", "Debiteuren", 20), ("1600", "Crediteuren", 22),
         ("1500", "Btw te vorderen", 24), ("1510", "Btw af te dragen", 24), ("1100", "SNS", 12), ("2299", "Tussenrekening", 90)]],
-    "vat/VATCodes": [{"ID": "v1", "Code": "2", "Description": "BTW hoog verkoop", "Percentage": 0.21, "VATTransactionType": "S",
+    "vat/VATCodes": [{"ID": "v1", "Code": "  2", "Description": "BTW hoog verkoop", "Percentage": 0.21, "VATTransactionType": "S",
                       "GLToPayCode": "1510", "Type": "E"},
-                     {"ID": "v2", "Code": "3", "Description": "BTW laag verkoop", "Percentage": 0.09, "VATTransactionType": "S",
+                     {"ID": "v2", "Code": "  3", "Description": "BTW laag verkoop", "Percentage": 0.09, "VATTransactionType": "S",
                       "GLToPayCode": "1510", "Type": "E"},
-                     {"ID": "v3", "Code": "5", "Description": "BTW hoog inkoop", "Percentage": 0.21, "VATTransactionType": "P",
-                      "GLToClaimCode": "1500", "Type": "E"}],
+                     {"ID": "v3", "Code": "  5", "Description": "BTW hoog inkoop", "Percentage": 0.21, "VATTransactionType": "P",
+                      "GLToClaimCode": "  1500", "Type": "E"}],
     "financial/Journals": [{"ID": "j1", "Code": "70", "Description": "Verkoopboek", "Type": 20},
                            {"ID": "j2", "Code": "60", "Description": "Inkoopboek", "Type": 22},
-                           {"ID": "j3", "Code": "24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "2299"},
+                           {"ID": "j3", "Code": "  24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "  2299"},
                            {"ID": "j4", "Code": "90", "Description": "Memoriaal", "Type": 30}],
     "bulk/CRM/Accounts": [{"ID": "a1", "Code": "  100", "Name": "KPN B.V.", "IsSupplier": True}],
     "read/financial/Returns": [],

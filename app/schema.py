@@ -924,4 +924,11 @@ MIGRATIES = [
         sleutel text NOT NULL,
         bedrag numeric(14,2),
         PRIMARY KEY (jaar, maand, sleutel))""",
+    # Exact zet codes rechts uitgelijnd met spaties ervoor ("  2"): zonder spaties bewaren, zodat ze op elkaar passen.
+    """UPDATE exact_regels SET rekening = btrim(rekening), dagboek = btrim(dagboek), btw_code = btrim(btw_code),
+         relatie_code = btrim(relatie_code)
+       WHERE rekening <> btrim(rekening) OR dagboek <> btrim(dagboek) OR btw_code <> btrim(btw_code)
+          OR relatie_code <> btrim(relatie_code)""",
+    "DELETE FROM exact_stam WHERE sleutel <> btrim(sleutel)",
+    "UPDATE exact_btw_rubriek SET btw_code = btrim(btw_code) WHERE btw_code <> btrim(btw_code)",
 ] + tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])

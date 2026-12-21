@@ -65,7 +65,9 @@ def stamgegevens(c):
         gezien = []
         for r in rijen:
             r.pop("__metadata", None)
-            k = str(r.get(sleutel) or "")
+            # Exact zet codes rechts uitgelijnd met spaties ervoor ("  2", "  100"): overal zonder spaties bewaren.
+            r = {veld: (w.strip() if isinstance(w, str) else w) for veld, w in r.items()}
+            k = str(r.get(sleutel) or "").strip()
             if not k:
                 continue
             gezien.append(k)
@@ -102,8 +104,8 @@ def _sync_lezen(c, pad, velden, stand):
 
 def regel_waarden(r):
     return (r["ID"], r.get("EntryID"), int(r.get("Timestamp") or 0), (api.datum(r.get("Date")) or dt.datetime(1900, 1, 1, tzinfo=dt.timezone.utc)).date(),
-            r.get("FinancialYear"), r.get("FinancialPeriod"), r.get("JournalCode") or "", r.get("EntryNumber"),
-            r.get("LineNumber") or 0, r.get("Type"), r.get("GLAccountCode") or "", r.get("GLAccountDescription") or "",
+            r.get("FinancialYear"), r.get("FinancialPeriod"), (r.get("JournalCode") or "").strip(), r.get("EntryNumber"),
+            r.get("LineNumber") or 0, r.get("Type"), (r.get("GLAccountCode") or "").strip(), r.get("GLAccountDescription") or "",
             (r.get("AccountCode") or "").strip(), r.get("AccountName") or "", r.get("Description") or "", _getal(r.get("AmountDC")),
             _getal(r.get("AmountVATBaseFC")), _getal(r.get("AmountVATFC")), (r.get("VATCode") or "").strip(), _getal(r.get("VATPercentage")),
             r.get("InvoiceNumber"), r.get("YourRef") or "", r.get("PaymentReference") or "", r.get("Document"), r.get("Status"),
@@ -163,7 +165,7 @@ def bank_open(c):
     return c.execute("""SELECT r.*, s.gegevens->>'Description' AS dagboek_naam FROM exact_regels r
                         JOIN exact_stam s ON s.soort = 'dagboek' AND s.sleutel = r.dagboek
                         WHERE (s.gegevens->>'Type') IN ('12', '16') AND r.regel > 0
-                          AND r.rekening <> '' AND r.rekening = s.gegevens->>'GLAccountCode'
+                          AND r.rekening <> '' AND r.rekening = btrim(s.gegevens->>'GLAccountCode')
                         ORDER BY r.datum DESC, r.boekstuk DESC""").fetchall()
 
 
