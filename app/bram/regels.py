@@ -13,6 +13,8 @@ Acties: gelezen markeren, een label (Gmail) of categorie (Outlook) zetten, verpl
 verwijderen (naar de prullenbak of Verwijderde items: nog 30 dagen terug te halen, nooit definitief).
 Met de bijlagen: opslaan in een map in Google Drive (met {jaar}, {maand} of {afzender} in het pad, en desgewenst de
 datum en afzender voor de bestandsnaam), en/of doorsturen naar een vast adres (zoals de inbox van je boekhouding).
+Of naar Administratie: de bijlagen (pdf, e-factuur, foto) gaan naar de inbox Administratie van Buurmanitor, die ze
+uitleest en een boekingsvoorstel voor Exact maakt.
 Eventueel alleen bijlagen waarvan de naam iets bevat ('.pdf, factuur'). De bijlagen gaan eerst; lukt dat niet, dan
 blijft de mail in de inbox staan en zie je het in het logboek.
 Een taak maken: met een eigen titel ({afzender}, {onderwerp}, {bedrag}, {nummer}), prioriteit en deadline. Bij een
@@ -65,7 +67,8 @@ def uit_formulier(f):
          "taak_prio": str(f.get("taak_prio") or "") if str(f.get("taak_prio") or "") in ("laag", "hoog") else "",
          "taak_dagen": int(f.get("taak_dagen")) if str(f.get("taak_dagen") or "").isdigit() and 0 < int(f.get("taak_dagen")) <= 365 else 0,
          "taak_betaling": str(f.get("taak_betaling") or "") == "1",
-         "whatsapp": str(f.get("whatsapp") or "") == "1"}
+         "whatsapp": str(f.get("whatsapp") or "") == "1",
+         "administratie": str(f.get("administratie") or "") == "1"}
     if a["verwijderen"]:  # naar de prullenbak: verplaatsen, archiveren en een label hebben dan geen zin meer
         a.update(map="", archiveren=False, label="", maken=False)
     if a["map"]:
@@ -83,9 +86,9 @@ def uit_formulier(f):
     if not a.get("taak"):
         for k in ("taak_titel", "taak_prio", "taak_dagen", "taak_betaling"):
             a.pop(k, None)
-    if not ({"gelezen", "archiveren", "map", "label", "drive", "doorsturen", "verwijderen", "taak", "whatsapp"} & set(a)):
+    if not ({"gelezen", "archiveren", "map", "label", "drive", "doorsturen", "verwijderen", "taak", "whatsapp", "administratie"} & set(a)):
         return v, a, "Kies minstens één actie."
-    if not ({"drive", "doorsturen"} & set(a)):
+    if not ({"drive", "doorsturen", "administratie"} & set(a)):
         for k in ("bestandsnaam", "bijlage_filter"):
             a.pop(k, None)
     return v, a, ""
@@ -121,6 +124,8 @@ def beschrijf(v, a):
     if a.get("taak"):
         dan.append("taak maken" + (f' "{a["taak_titel"]}"' if a.get("taak_titel") else "")
                    + (" (betaling: bedrag, vervaldatum en betaallink zoeken)" if a.get("taak_betaling") else ""))
+    if a.get("administratie"):
+        dan.append(f'{welke if not (a.get("drive") or a.get("doorsturen")) else "bijlagen"} naar Administratie (boekingsvoorstel voor Exact)')
     if a.get("whatsapp"):
         dan.append("WhatsApp-export inlezen (Post > Chats)")
     if a.get("verwijderen"):
@@ -134,7 +139,7 @@ def actieve(c, koppeling_id=None):
 
 
 def heeft_bijlage_acties(a):
-    return bool((a or {}).get("drive") or (a or {}).get("doorsturen") or (a or {}).get("whatsapp"))
+    return bool((a or {}).get("drive") or (a or {}).get("doorsturen") or (a or {}).get("whatsapp") or (a or {}).get("administratie"))
 
 
 def heeft_bijlagen_nodig(regel):
@@ -306,7 +311,7 @@ def bijlagen_verwerken(c, k, tok, b, regel):
     a = regel["acties"] or {}
     alle = bronnen.gmail_bijlagen_data(tok, b["extern_id"]) if k["soort"] == "google" else bronnen.ms_bijlagen_data(tok, b["extern_id"])
     wa = whatsapp_inlezen(c, alle) if a.get("whatsapp") else ""
-    if not (a.get("drive") or a.get("doorsturen")):
+    if not (a.get("drive") or a.get("doorsturen") or a.get("administratie")):
         return wa, "", []
     gekozen = kies_bijlagen(alle, a.get("bijlage_filter"))
     te_groot = [x["naam"] for x in gekozen if x["data"] is None]
@@ -315,6 +320,8 @@ def bijlagen_verwerken(c, k, tok, b, regel):
         gedaan = "geen bijlagen om te verwerken" if not te_groot else f"bijlage te groot: {', '.join(te_groot)}"
         return ", ".join(x for x in (wa, gedaan) if x), "", []
     gedaan, link, bestanden = ([wa] if wa else []), "", []
+    if a.get("administratie"):
+        gedaan.append(naar_administratie(c, b, gekozen))
     if a.get("drive"):
         dk = c.execute("SELECT * FROM post_koppelingen WHERE id = %s", (a["drive"],)).fetchone()
         if not dk or dk["soort"] != "google":
@@ -354,6 +361,27 @@ def bijlagen_verwerken(c, k, tok, b, regel):
     if te_groot:
         gedaan.append(f"overgeslagen (te groot): {', '.join(te_groot)}")
     return ", ".join(gedaan), link, bestanden
+
+
+def naar_administratie(c, b, bijlagen):
+    """De bijlagen die Buurmanitor kan uitlezen (pdf, e-factuur, foto) in de inbox Administratie."""
+    from ..exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    nieuw = al = 0
+    for x in bijlagen:
+        if not stukken.bruikbaar(x["naam"], x.get("soort") or ""):
+            continue
+        try:
+            _, is_nieuw = stukken.toevoegen(c, "mail", x["naam"], x.get("soort") or "", x["data"], ref=f"mail:{b['id']}:{x['naam']}"[:300],
+                                            notitie=f"Mail van {afzender(b)}: {b.get('onderwerp') or ''}"[:300])
+        except stukken.StukFout:
+            continue
+        nieuw += is_nieuw
+        al += not is_nieuw
+    if not nieuw and not al:
+        raise RegelFout("Geen pdf, e-factuur of foto bij deze mail voor de administratie.")
+    if nieuw:
+        verwerken.op_achtergrond()
+    return f"{nieuw} naar Administratie" + (f" ({al} stond(en) er al)" if al else "")
 
 
 def whatsapp_inlezen(c, bijlagen):

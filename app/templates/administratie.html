@@ -4,12 +4,21 @@
 <section class="kopregel">
   <div>
     <h1>Administratie</h1>
-    <p class="motto">Fase 1: Buurmanitor leest Exact en Mollie en rekent de btw na. Er wordt niets in Exact geschreven.
+    <p class="motto">Buurmanitor leest Exact en Mollie en rekent de btw na. Facturen en bonnetjes lever je aan bij <a href="/administratie/stukken">Stukken</a>;
+      Buurmanitor boekt ze in Exact na jouw akkoord.
       {% if alles %}Je ziet heel {{ jaar }}.{% else %}Je ziet de boekingen en betalingen vanaf {{ start.strftime('%d-%m-%Y') }}.{% endif %}</p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+<section class="kaart" id="stukken">
+  <h2>Stukken: aanleveren en boeken</h2>
+  <p>{% for k, n in stuk_tellers.items() | sort %}{% if k in ('nieuw', 'vraag', 'klaar', 'fout', 'controle', 'boeken') %}<span class="label{% if k in ('vraag', 'fout') %} rood{% endif %}">{{ stuk_status.get(k, k) }}: {{ n }}</span> {% endif %}{% endfor %}
+    <a class="knop vol" href="/administratie/stukken">Naar de stukken</a></p>
+  <p class="noot">Upload een factuur, stuur een foto of pdf naar de Telegram-bot, laat Bram facturen uit je mail doorzetten, of laat de digitale postbus van Exact ophalen.
+    Vragen krijg je in Telegram en op het scherm; geboekt wordt pas na jouw akkoord.</p>
+</section>
 
 <div class="raster">
   <section class="kaart" id="koppeling">

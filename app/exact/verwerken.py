@@ -1,0 +1,361 @@
+"""De stroom van aangeleverde stukken: uitlezen, voorstel, vragen via Telegram en het scherm, en boeken na akkoord.
+
+- Elke twee minuten leest de planner nieuwe stukken uit (hooguit PER_RONDE per keer) en kijkt hij elk half uur in de
+  digitale postbus van Exact naar inkoopfacturen die nog niet geboekt zijn.
+- Heeft Buurmanitor een vraag, dan komt die in Telegram (met knoppen) en op het scherm. Staat het voorstel klaar,
+  dan krijg je in Telegram het voorstel met 'Boeken' en 'Niet boeken'. Eén bericht per stuk, dat wordt bijgewerkt.
+- Een foto of pdf die je naar de bot van Buurmanitor stuurt, wordt een stuk. Wat je erbij typt, leest Claude mee.
+- Voor een relatie waarvoor je 'automatisch boeken' aanzet, boekt Buurmanitor zonder klik als er geen vraag en geen
+  waarschuwing is. Je ziet het dan achteraf in Telegram en in het logboek.
+"""
+import datetime as dt
+import threading
+import traceback
+
+from ..kern import claude, config, db, planner, telegram
+from . import api, boeken, stukken, uitlezen
+from . import voorstel as vs
+
+PER_RONDE = 8
+POSTBUS_ELKE = dt.timedelta(minutes=30)
+POSTBUS_DAGEN = 365
+POSTBUS_PER_RONDE = 10
+
+
+# ---------------------------------------------------------------- uitlezen en voorstel
+
+def uitlezen_en_voorstellen(c, sid, gg=None):
+    stuk = stukken.haal(c, sid, met_data=True)
+    gg = gg or vs.Gegevens(c)
+    schema = "Kosten:\n" + gg.rekeningschema("inkoop") + "\n\nOmzet:\n" + gg.rekeningschema("verkoop")
+    try:
+        g, controles = uitlezen.lezen(c, stuk, schema)
+    except (uitlezen.LeesFout, claude.ClaudeFout) as e:
+        stukken.bewaar(c, sid, status="fout", fout=str(e)[:500])
+        stukken.log(c, sid, f"uitlezen lukte niet: {e}")
+        melden(c, sid)
+        return "fout"
+    stukken.bewaar(c, sid, gelezen=g, waarschuwingen=controles, fout="")
+    stukken.log(c, sid, f"uitgelezen ({g.get('bron')}): {g['tegenpartij'].get('naam')} {g.get('factuurnummer')} {g.get('totaal')}")
+    return herzien(c, sid, gg=gg)
+
+
+def herzien(c, sid, antwoorden=None, gg=None, telegram_melden=True):
+    """Het voorstel opnieuw opbouwen (na uitlezen, een antwoord of een wijziging op het scherm) en de status zetten."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] in ("boeken", "geboekt", "controle") or not stuk["gelezen"]:
+        return stuk["status"]
+    g = uitlezen.normaliseer(stuk["gelezen"])
+    a = antwoorden if antwoorden is not None else ((stuk["voorstel"] or {}).get("antwoorden") or {})
+    v, vragen = vs.maken(c, sid, g, a, stuk["waarschuwingen"] or [], gg)
+    fout = ""
+    if v.get("negeren"):
+        status = "genegeerd"
+    elif v.get("dubbel"):
+        status = "dubbel"
+        d = v["dubbel"]
+        fout = ("Staat al in Exact" + (f" als boekstuk {d['boekstuk']}" if d.get("boekstuk") else "")
+                + (f" (ook aangeleverd als stuk {d['stuk']})" if d.get("stuk") else "") + ".")
+    elif vragen:
+        status = "vraag"
+    else:
+        status = "klaar"
+    stukken.bewaar(c, sid, voorstel=v, vragen=vragen, status=status, fout=fout)
+    if status == "klaar" and v.get("automatisch") and not stuk["waarschuwingen"] and stukken.claim(c, sid, "klaar", "boeken"):
+        stukken.log(c, sid, "automatisch boeken (ingesteld voor deze relatie)")
+        try:
+            boeken.boeken(c, sid, "automatisch")
+        except api.ExactFout:
+            traceback.print_exc()
+        status = stukken.haal(c, sid)["status"]
+    if telegram_melden:
+        melden(c, sid)
+    return status
+
+
+def antwoord(c, sid, vraag_id, waarde, door="martijn"):
+    """Een antwoord op een vraag (waarde uit de opties, of een eigen keuze op het scherm). Geeft de nieuwe status."""
+    stuk = stukken.haal(c, sid)
+    if not stuk or stuk["status"] in ("boeken", "geboekt", "controle"):
+        return None
+    a = dict((stuk["voorstel"] or {}).get("antwoorden") or {})
+    a[vraag_id] = waarde
+    stukken.log(c, sid, f"antwoord op '{vraag_id}': {waarde}", door)
+    return herzien(c, sid, a, telegram_melden=False)
+
+
+def handmatig(c, sid, wijzigingen, door="martijn"):
+    """Wijzigingen op het scherm (relatie, rekening, btw-codes, bedragen): gaan voor alles wat Buurmanitor koos."""
+    stuk = stukken.haal(c, sid)
+    a = dict((stuk["voorstel"] or {}).get("antwoorden") or {})
+    hand = dict(a.get("handmatig") or {})
+    hand.update({k: w for k, w in wijzigingen.items() if w not in (None, "")})
+    for k in [k for k, w in wijzigingen.items() if w == ""]:
+        hand.pop(k, None)
+    a["handmatig"] = hand
+    for k in ("relatie", "rekening"):  # een keuze op het scherm beantwoordt ook de vraag
+        if hand.get(k):
+            a[k] = hand[k]
+    if hand.get("regels"):
+        a.setdefault("controle", "toch")
+        a.setdefault("bedragen", "ingevuld")
+    stukken.log(c, sid, "voorstel aangepast op het scherm", door, wijzigingen=wijzigingen)
+    if stuk["status"] in ("genegeerd", "dubbel", "fout"):
+        stukken.bewaar(c, sid, status="klaar")
+    return herzien(c, sid, a)
+
+
+def negeren(c, sid, door="martijn"):
+    if not stukken.claim(c, sid, ("nieuw", "vraag", "klaar", "dubbel", "fout"), "genegeerd"):
+        return False
+    stukken.log(c, sid, "niet boeken", door)
+    return True
+
+
+def terugzetten(c, sid, door="martijn"):
+    """Een genegeerd of dubbel stuk toch weer in behandeling (bij dubbel: 'toch boeken')."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] not in ("genegeerd", "dubbel", "fout"):
+        return stuk["status"]
+    a = dict((stuk["voorstel"] or {}).get("antwoorden") or {})
+    for k in [k for k, w in a.items() if w == "negeren"]:
+        a.pop(k)
+    if stuk["status"] == "dubbel":
+        a["dubbel"] = "toch"
+    stukken.bewaar(c, sid, status="klaar", fout="")
+    stukken.log(c, sid, "weer in behandeling", door)
+    if not stuk["gelezen"]:
+        stukken.bewaar(c, sid, status="nieuw")
+        return "nieuw"
+    return herzien(c, sid, a)
+
+
+def boek(c, sid, door="martijn"):
+    """Akkoord: boeken. Geeft de uitslag als tekst."""
+    if not stukken.claim(c, sid, "klaar", "boeken"):
+        stuk = stukken.haal(c, sid)
+        return f"Niet geboekt: dit stuk staat op '{stukken.STATUS.get(stuk['status'], stuk['status'])}'."
+    stukken.log(c, sid, "akkoord gegeven", door)
+    try:
+        uit = boeken.boeken(c, sid, door)
+    except api.ExactFout as e:
+        uit = f"Exact gaf een fout: {e}"
+    melden(c, sid)
+    return uit
+
+
+# ---------------------------------------------------------------- Telegram
+
+def _euro(w):
+    try:
+        return f"€ {float(w):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    except (TypeError, ValueError):
+        return "€ ?"
+
+
+def samenvatting(stuk):
+    """De tekst voor Telegram (HTML). Pure functie op het stuk."""
+    e = telegram.e
+    g = stuk["gelezen"] or {}
+    v = stuk["voorstel"] or {}
+    rel = (v.get("relatie") or {}).get("naam") or (g.get("tegenpartij") or {}).get("naam") or stuk["naam"]
+    soort = {"inkoop": "inkoop", "verkoop": "verkoop"}.get(v.get("soort") or g.get("soort"), "stuk")
+    regels = [f"🧾 <b>{e(rel)}</b> · {soort}" + (f" · {_euro(g.get('totaal'))}" if g.get("totaal") not in (None, "") else ""),
+              e(" · ".join(x for x in (f"factuur {g.get('factuurnummer')}" if g.get("factuurnummer") else "", g.get("factuurdatum") or "",
+                                       g.get("omschrijving") or "") if x))]
+    if v.get("rekening"):
+        regels.append(f"Rekening {e(v['rekening'])} {e(v.get('rekening_naam'))}")
+        for r in v.get("regels") or []:
+            regels.append(f"· btw {e(r.get('code'))} {e(r.get('code_naam'))}: {_euro(r.get('grondslag'))} + {_euro(r.get('btw'))}"
+                          + (f" ({e(r['rubriek'])})" if r.get("rubriek") else ""))
+    if (v.get("relatie") or {}).get("nieuw"):
+        regels.append("Nieuwe relatie: wordt aangemaakt in Exact.")
+    status = stuk["status"]
+    if status == "vraag" and stuk["vragen"]:
+        regels.append(f"\n❓ {e(stuk['vragen'][0]['vraag'])}")
+        if len(stuk["vragen"]) > 1:
+            regels.append(f"<i>(nog {len(stuk['vragen']) - 1} vraag erna)</i>")
+    elif status == "klaar":
+        regels.append("\nKlopt dit? Dan boek ik het in Exact.")
+    elif status in ("geboekt", "controle"):
+        regels.append(f"\n✅ Geboekt in Exact, boekstuk {stuk['exact_boekstuk'] or '?'}." + (f"\n⚠️ Nakijken: {e(stuk['fout'])}" if status == "controle" else ""))
+    elif status == "dubbel":
+        regels.append(f"\n↩️ Niet geboekt: {e(stuk['fout'] or 'staat al in Exact')}")
+    elif status == "genegeerd":
+        regels.append("\n🗑 Niet geboekt.")
+    elif status == "fout":
+        regels.append(f"\n⚠️ {e(stuk['fout'])}")
+    return "\n".join(r for r in regels if r)
+
+
+def knoppen(stuk):
+    """De knoppen bij het bericht: opties van de eerste vraag, of Boeken en Niet boeken. Pure functie (op de status van de bot)."""
+    link = stukken.link(stuk["id"])
+    tik = not telegram.BOTS.get(telegram.STANDAARD.token, telegram.STANDAARD).status.get("conflict")
+    if stuk["status"] == "vraag" and stuk["vragen"]:
+        vraag = stuk["vragen"][0]
+        rijen = []
+        if tik:
+            rijen = [[(o["label"][:60], f"adm:{stuk['id']}:{vraag['id']}:{i}")] for i, o in enumerate(vraag.get("opties") or [])]
+        return rijen + [[("📄 Bekijken en zelf kiezen", link)]]
+    if stuk["status"] == "klaar":
+        if tik:
+            return [[("✅ Boeken", f"adm:{stuk['id']}:boek"), ("🗑 Niet boeken", f"adm:{stuk['id']}:neg")], [("✏️ Aanpassen", link)]]
+        return [[("Bekijken en boeken", link)]]
+    if stuk["status"] in ("fout", "controle", "dubbel"):
+        return [[("📄 Bekijken", link)]]
+    return []
+
+
+def melden(c, sid):
+    """Het Telegram-bericht bij dit stuk sturen of bijwerken. Alleen bij een vraag, een voorstel of een uitkomst."""
+    bot = telegram.STANDAARD
+    if not bot.actief():
+        return
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] == "nieuw" or (not stuk["telegram_bericht"] and stuk["status"] not in ("vraag", "klaar", "fout", "controle")):
+        return
+    try:
+        if stuk["telegram_bericht"]:
+            bot.bewerk(stuk["telegram_bericht"], samenvatting(stuk), knoppen(stuk))
+        else:
+            m = bot.stuur(samenvatting(stuk), knoppen(stuk))
+            stukken.bewaar(c, sid, telegram_bericht=m["message_id"])
+    except telegram.TelegramFout as e:
+        if "not modified" not in str(e):
+            stukken.log(c, sid, f"Telegram lukte niet: {e}")
+
+
+def op_knop(data, _bericht):
+    """Een tik op een knop in Telegram: 'adm:<stuk>:boek', 'adm:<stuk>:neg' of 'adm:<stuk>:<vraag>:<optie>'."""
+    delen = data.split(":")
+    sid = int(delen[1])
+    with db.achtergrond.connection() as c:
+        stuk = stukken.haal(c, sid)
+        if not stuk:
+            return {"toast": "Dit stuk bestaat niet meer.", "knoppen": []}
+        if delen[2] == "boek":
+            toast = boek(c, sid, "telegram")
+        elif delen[2] == "neg":
+            toast = "Niet geboekt." if negeren(c, sid, "telegram") else "Dat kan niet meer."
+        else:
+            vraag = next((v for v in stuk["vragen"] or [] if v["id"] == delen[2]), None)
+            if not vraag or int(delen[3]) >= len(vraag.get("opties") or []):
+                toast = "Deze vraag is al beantwoord."
+            else:
+                optie = vraag["opties"][int(delen[3])]
+                antwoord(c, sid, vraag["id"], optie["waarde"], "telegram")
+                toast = f"Genoteerd: {optie['label'][:80]}"
+        stuk = stukken.haal(c, sid)
+        return {"toast": toast, "tekst": samenvatting(stuk), "knoppen": knoppen(stuk)}
+
+
+def op_bestand(bot, bericht):
+    """Een foto of bestand naar de bot van Buurmanitor: wordt een stuk in de administratie."""
+    if bot.token != telegram.STANDAARD.token:
+        return None
+    if bericht.get("photo"):
+        foto = bericht["photo"][-1]
+        file_id, naam, mime, uniek = foto["file_id"], f"telegram-{dt.datetime.now(config.TZ):%Y%m%d-%H%M%S}.jpg", "image/jpeg", foto.get("file_unique_id")
+    elif bericht.get("document"):
+        d = bericht["document"]
+        file_id, naam, mime, uniek = d["file_id"], d.get("file_name") or "bestand", d.get("mime_type") or "", d.get("file_unique_id")
+    else:
+        return None
+    if not stukken.bruikbaar(naam, mime):
+        return "Dit soort bestand kan ik niet uitlezen. Stuur een pdf, een e-factuur (xml) of een foto."
+    try:
+        data = bot.bestand(file_id)
+    except (telegram.TelegramFout, OSError) as e:
+        return f"Ik kon het bestand niet ophalen: {e}"
+    with db.achtergrond.connection() as c:
+        try:
+            sid, nieuw = stukken.toevoegen(c, "telegram", naam, mime, data, ref=f"telegram:{uniek or file_id}"[:300],
+                                           notitie=bericht.get("caption") or "")
+        except stukken.StukFout as e:
+            return str(e)
+    if not nieuw:
+        return f"Dit bestand had ik al (stuk {sid}). Zie {stukken.link(sid)}"
+    op_achtergrond()
+    return "📥 Ontvangen. Ik lees hem uit en kom terug met een voorstel of een vraag."
+
+
+telegram.HANDLERS["adm"] = op_knop
+telegram.BESTANDEN.append(op_bestand)
+telegram.registreer(telegram.STANDAARD)
+
+
+# ---------------------------------------------------------------- digitale postbus van Exact
+
+def postbus(c, nu=None):
+    """Inkoopfacturen uit de digitale postbus die nog niet geboekt zijn, als stuk ophalen. Geeft een korte uitslag."""
+    nu = nu or dt.datetime.now(dt.timezone.utc)
+    d = api.divisie(c)
+    soort = boeken.documenttype(c, "inkoop")
+    vanaf = (nu - dt.timedelta(days=POSTBUS_DAGEN)).strftime("%Y-%m-%dT00:00:00")
+    docs = api.alles(c, f"/{d}/documents/Documents", {"$select": "ID,Subject,DocumentDate,FinancialTransactionEntryID,AccountName",
+                                                      "$filter": f"Type eq {int(soort)} and Created gt datetime'{vanaf}'"})
+    open_ = {str(x["ID"]).lower(): x for x in docs if not x.get("FinancialTransactionEntryID")}
+    geboekt = {str(x["ID"]).lower() for x in docs if x.get("FinancialTransactionEntryID")}
+    # stukken uit de postbus die intussen door iemand anders geboekt zijn
+    weg = 0
+    for s in c.execute("""SELECT id, exact_document FROM adm_stukken WHERE bron = 'postbus' AND status IN ('nieuw', 'vraag', 'klaar', 'fout')
+                          AND exact_document IS NOT NULL""").fetchall():
+        if str(s["exact_document"]).lower() in geboekt:
+            stukken.bewaar(c, s["id"], status="dubbel", fout="Intussen in Exact geboekt (vanuit de postbus).")
+            stukken.log(c, s["id"], "intussen in Exact geboekt")
+            melden(c, s["id"])
+            weg += 1
+    bekend = {r["ref"] for r in c.execute("SELECT ref FROM adm_stukken WHERE bron = 'postbus'")}
+    nieuw = 0
+    for did, doc in open_.items():
+        if f"postbus:{did}" in bekend or nieuw >= POSTBUS_PER_RONDE:
+            continue
+        bijlagen = api.alles(c, f"/{d}/documents/DocumentAttachments", {"$select": "ID,FileName,Url", "$filter": f"Document eq {api.guid(did)}"})
+        bijlage = next((b for b in bijlagen if stukken.bruikbaar(b.get("FileName") or "")), None)
+        if not bijlage or not bijlage.get("Url"):
+            continue
+        url = bijlage["Url"] + ("&" if "?" in bijlage["Url"] else "?") + "Download=1"
+        data = api.download(c, url)
+        try:
+            _, is_nieuw = stukken.toevoegen(c, "postbus", bijlage["FileName"], "", data, ref=f"postbus:{did}",
+                                            notitie=doc.get("Subject") or "", exact_document=did)
+        except stukken.StukFout:
+            continue
+        nieuw += is_nieuw
+    return f"postbus: {len(open_)} ongeboekt, {nieuw} nieuw opgehaald" + (f", {weg} intussen geboekt" if weg else "")
+
+
+# ---------------------------------------------------------------- planner
+
+def _postbus_aan_de_beurt(c, nu):
+    r = c.execute("SELECT waarde FROM instellingen WHERE sleutel = 'adm_postbus_laatst'").fetchone()
+    try:
+        laatst = dt.datetime.fromisoformat(r["waarde"]) if r else None
+    except ValueError:
+        laatst = None
+    return laatst is None or nu - laatst >= POSTBUS_ELKE
+
+
+@planner.taak("administratie_stukken", elke=dt.timedelta(minutes=2))
+def ronde(c):
+    nu = dt.datetime.now(dt.timezone.utc)
+    uit = []
+    if api.koppeling(c) and _postbus_aan_de_beurt(c, nu):
+        c.execute("""INSERT INTO instellingen (sleutel, waarde) VALUES ('adm_postbus_laatst', %s)
+                     ON CONFLICT (sleutel) DO UPDATE SET waarde = EXCLUDED.waarde""", (nu.isoformat(),))
+        try:
+            uit.append(postbus(c, nu))
+        except api.ExactFout as e:
+            uit.append(f"postbus: {e}")
+    nieuw = [r["id"] for r in c.execute("SELECT id FROM adm_stukken WHERE status = 'nieuw' ORDER BY id LIMIT %s", (PER_RONDE,))]
+    if nieuw:
+        gg = vs.Gegevens(c)
+        statussen = [uitlezen_en_voorstellen(c, sid, gg) for sid in nieuw]
+        uit.append(f"{len(nieuw)} uitgelezen: " + ", ".join(f"{statussen.count(s)} {stukken.STATUS.get(s, s)}" for s in sorted(set(statussen))))
+    return "; ".join(uit) or "niets te doen"
+
+
+def op_achtergrond():
+    threading.Thread(target=lambda: planner.draai(db.achtergrond, "administratie_stukken", forceer=True), daemon=True,
+                     name="administratie-stukken").start()

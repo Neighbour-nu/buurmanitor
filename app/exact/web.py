@@ -1,4 +1,4 @@
-"""De pagina Administratie en het koppelen met Exact (fase 1: alleen lezen)."""
+"""De pagina Administratie en het koppelen met Exact. De stukken (aanleveren en boeken) staan in web_stukken."""
 import asyncio
 import datetime as dt
 import secrets
@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ..clara import kluis
 from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, btw, ophalen
+from . import api, btw, ophalen, stukken
 
 router = APIRouter()
 MAX_EXCEL = 5 * 1024 * 1024
@@ -71,12 +71,13 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
         dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access
         leveranciers = btw.leveranciers(c, jaar)
         codes = btw.codes_overzicht(c)
+        stuk_tellers = stukken.tellers(c)
     return templates.TemplateResponse(request, "administratie.html", ctx(
         request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, alles=alles, start=start, maanden=maanden,
         vergelijking=vergelijking, petra_bestand=petra_bestand, bank=bank[:60], bank_aantal=len(bank),
         bank_ouder=len(bank_alle) - len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
         ingesteld=api.ingesteld(), kluis_actief=kluis.actief(), mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(),
-        rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout))
+        rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout, stuk_tellers=stuk_tellers, stuk_status=stukken.STATUS))
 
 
 @router.get("/administratie/btw/{jaar}/{maand}", response_class=HTMLResponse)

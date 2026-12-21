@@ -168,10 +168,10 @@ Koppel daarna de accounts bij Post › Instellingen. Bram bewaart alleen afzende
 oordeel. Staat "Claude mag de inhoud lezen" aan, dan gaat de tekst van elk nieuw bericht (hooguit 4000 tekens) één keer
 naar Claude (licht model); het verbruik telt mee in het maandplafond.
 
-## Administratie: Exact Online en Mollie (fase 1, alleen lezen)
+## Administratie: Exact Online en Mollie
 
 Buurmanitor leest de administratie van Neighbour Holding in Exact Online en de details van Mollie, en rekent de btw
-per maand na (vergelijking met Petra's Excel). In fase 1 schrijft Buurmanitor niets in Exact.
+per maand na (vergelijking met Petra's Excel). Aangeleverde facturen boekt hij in Exact na akkoord (zie hieronder).
 
 1. In Exact: Import/Export > Overige > App-registraties > Nieuw. Applicatie naam `Buurmanitor`, Redirect URI
    `https://buurmanitor.neighbour.nu/exact/terug`. Na Opslaan toont Exact de Client ID en het Client secret.
@@ -184,6 +184,27 @@ per maand na (vergelijking met Petra's Excel). In fase 1 schrijft Buurmanitor ni
 Tokens staan versleuteld in de database (kluis). Ophalen gaat via het sync-endpoint van Exact (alleen wat nieuw of
 gewijzigd is). Bankregels die nog op de tussenrekening van hun dagboek staan, zijn de regels die nog verwerkt moeten
 worden.
+
+### Stukken aanleveren en boeken (fase 2 en 3)
+
+Facturen en bonnetjes komen binnen via Administratie > Stukken (upload), een foto of pdf naar de Telegram-bot van
+Buurmanitor, een mailregel bij Post > Regels met de actie "naar Administratie", en de digitale postbus van Exact
+(elk half uur, inkoopfacturen die nog niet geboekt zijn). Elke twee minuten leest Buurmanitor nieuwe stukken uit:
+een e-factuur (UBL) precies, een pdf of foto via Claude. Dan volgt het voorstel: relatie (op btw-nummer of naam),
+rekening en btw-code (eerst wat Martijn eerder voor die relatie koos, dan hoe de relatie in Exact geboekt is, anders
+een vraag met de rekeningen die Claude voorstelt). Bij twijfel komt er een vraag in Telegram en op het scherm:
+nieuwe relatie, buitenland (verlegd 4a/4b), representatie of privé, bedragen die niet kloppen, een mogelijk dubbele
+factuur.
+
+Boeken gebeurt pas na akkoord (knop in Telegram of op het scherm), of zonder klik voor een relatie waarvoor
+automatisch boeken aanstaat. Vlak voor het boeken kijkt Buurmanitor in Exact of de factuur er al staat (zelfde relatie
+en factuurnummer, of het postbusdocument is al geboekt), want Petra boekt ook nog. Daarna: relatie aanmaken als dat
+moet, pdf als document, de boeking (PurchaseEntries of SalesEntries), en de boeking teruglezen ter controle. Er gaat
+alleen POST naar Exact; Buurmanitor wijzigt en verwijdert niets. Valt de verbinding weg tijdens het boeken, dan wordt
+er niet opnieuw verstuurd. Alles staat in het logboek (tabel `adm_log`).
+
+Voor boeken heeft de app-registratie in Exact schrijfrechten nodig op Financieel (boekingen), Documenten en CRM
+(relaties). Na het aanpassen van de rechten: Administratie > Koppeling verwijderen en opnieuw koppelen.
 
 ## Overstap van Promonitor naar /politiek
 

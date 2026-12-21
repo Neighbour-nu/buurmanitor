@@ -7,7 +7,9 @@ Regels van Exact waar deze module zich aan houdt:
   de schermen en de planner hetzelfde token gebruiken.
 - Maximaal 60 aanroepen per minuut per administratie: wij houden 50 aan. Bij 429 wachten we tot de limiet vrij is.
 - Tussen 04.00 en 04.30 uur is er onderhoud; de planner haalt daarna op.
-- Fase 1: Buurmanitor leest alleen. Deze module kent geen POST, PUT of DELETE naar de administratie.
+- Schrijven (fase 3) kan alleen met schrijf(): een POST die iets toevoegt. Er is geen PUT of DELETE: Buurmanitor
+  wijzigt en verwijdert nooit iets in Exact. Een POST wordt nooit blind herhaald: valt de verbinding weg, dan geeft
+  schrijf() een Onzeker-fout en kijkt de aanroeper eerst of de boeking er al staat.
 """
 import collections
 import datetime as dt
@@ -41,6 +43,10 @@ class OpnieuwKoppelen(ExactFout):
 
 class NietGekoppeld(ExactFout):
     pass
+
+
+class Onzeker(ExactFout):
+    """Een POST is verstuurd maar er kwam geen antwoord: misschien staat hij er, misschien niet. Eerst kijken."""
 
 
 def ingesteld():
@@ -82,9 +88,13 @@ def _open(verzoek, timeout):
         return r.status, dict(r.headers), r.read()
 
 
-def _http(url, data=None, headers=None, timeout=60, pogingen=3):
+def _http(url, data=None, headers=None, timeout=60, pogingen=3, json_data=None):
     kop = {"User-Agent": AGENT, "Accept": "application/json", **(headers or {})}
-    if isinstance(data, dict):
+    schrijven = json_data is not None
+    if schrijven:
+        data = json.dumps(json_data).encode()
+        kop["Content-Type"] = "application/json"
+    elif isinstance(data, dict):
         data = urllib.parse.urlencode(data).encode()
         kop["Content-Type"] = "application/x-www-form-urlencoded"
     for poging in range(pogingen):
@@ -102,11 +112,15 @@ def _http(url, data=None, headers=None, timeout=60, pogingen=3):
                     wacht = 30.0
                 time.sleep(wacht)
                 continue
-            if e.code in (502, 503, 504) and poging < pogingen - 1:
+            if e.code in (502, 503, 504) and not schrijven and poging < pogingen - 1:
                 time.sleep(5 * (poging + 1))
                 continue
+            if e.code in (502, 503, 504) and schrijven:
+                raise Onzeker(f"Exact gaf fout {e.code} tijdens het boeken; misschien staat de boeking er toch.") from e
             _fout(e.code, tekst)
         except (urllib.error.URLError, TimeoutError) as e:
+            if schrijven:  # nooit blind opnieuw versturen: misschien is hij wel aangekomen
+                raise Onzeker(f"Geen antwoord van Exact tijdens het boeken ({getattr(e, 'reason', e)}).") from e
             if poging < pogingen - 1:
                 time.sleep(5 * (poging + 1))
                 continue
@@ -214,6 +228,40 @@ def lees(c, pad, params=None):
     """Eén GET. Geeft de inhoud van 'd' terug (een record of {'results': [...], '__next': ...})."""
     j = _http(_url(pad, params), headers={"Authorization": "Bearer " + toegang(c)})
     return j.get("d", j) if isinstance(j, dict) else j
+
+
+def schrijf(c, pad, gegevens):
+    """Eén POST (iets toevoegen). Geeft het nieuwe record terug. Bij 429 wacht hij en probeert opnieuw (dat verzoek is
+    door Exact geweigerd, dus niet aangekomen); bij een netwerkfout of 5xx een Onzeker-fout."""
+    j = _http(_url(pad), headers={"Authorization": "Bearer " + toegang(c)}, json_data=gegevens, timeout=90)
+    return j.get("d", j) if isinstance(j, dict) else j
+
+
+def download(c, url):
+    """Een bestand van Exact (bijvoorbeeld een bijlage uit de digitale postbus) als bytes."""
+    if not url.startswith(START + "/"):
+        raise ExactFout("Dat is geen adres van Exact.")
+    _wacht_op_beurt()
+    try:
+        _, _koppen, ruw = _open(urllib.request.Request(url, headers={"User-Agent": AGENT, "Authorization": "Bearer " + toegang(c)}), 120)
+    except urllib.error.HTTPError as e:
+        _fout(e.code, e.read()[:2000].decode("utf-8", "replace"))
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise ExactFout(f"Exact is nu niet bereikbaar ({getattr(e, 'reason', e)}).") from e
+    return ruw
+
+
+def guid(waarde):
+    """Een GUID voor een OData-filter, gecontroleerd (er komt nooit iets anders in de URL)."""
+    w = str(waarde or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", w):
+        raise ExactFout(f"Ongeldige verwijzing naar Exact: {w[:40]}")
+    return f"guid'{w}'"
+
+
+def tekst_filter(waarde):
+    """Tekst in een OData-filter: enkele aanhalingstekens verdubbeld."""
+    return "'" + str(waarde or "").replace("'", "''") + "'"
 
 
 def alles(c, pad, params=None, maximum=200):

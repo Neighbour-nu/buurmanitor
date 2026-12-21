@@ -1,0 +1,226 @@
+"""Schermen voor de stukken: aanleveren, voorstel bekijken en aanpassen, vragen beantwoorden, boeken na akkoord."""
+import asyncio
+from urllib.parse import quote, urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+from ..kern import db
+from ..kern.web import controleer_herkomst, ctx, templates
+from . import api, stukken, uitlezen, verwerken
+from . import voorstel as vs
+
+router = APIRouter()
+MAX_BESTANDEN = 20
+
+
+def _naar(pad, **melding):
+    return RedirectResponse(pad + ("?" + urlencode({k: v for k, v in melding.items() if v}) if melding else ""), status_code=303)
+
+
+def _stuk_of_404(c, sid):
+    s = stukken.haal(c, sid)
+    if not s:
+        raise HTTPException(404)
+    return s
+
+
+@router.get("/administratie/stukken", response_class=HTMLResponse)
+def lijst(request: Request, welke: str = "open", melding: str = "", fout: str = ""):
+    welke = "alles" if welke == "alles" else "open"
+    with db.pool.connection() as c:
+        rijen = stukken.lijst(c, welke)
+        tellers = stukken.tellers(c)
+        log = stukken.logboek(c, aantal=40)
+        regels = c.execute("SELECT * FROM adm_regels ORDER BY naam").fetchall()
+        gekoppeld = api.koppeling(c) is not None
+    return templates.TemplateResponse(request, "administratie_stukken.html", ctx(
+        request, "administratie", rijen=rijen, tellers=tellers, log=log, welke=welke, status=stukken.STATUS, regels=regels,
+        gekoppeld=gekoppeld, melding=melding, fout=fout))
+
+
+@router.post("/administratie/stukken")
+async def uploaden(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    bestanden = [b for b in f.getlist("bestanden") if getattr(b, "filename", "")][:MAX_BESTANDEN]
+    if not bestanden:
+        return _naar("/administratie/stukken", fout="Kies een of meer bestanden.")
+    notitie = str(f.get("notitie") or "")[:300]
+    nieuw, al, fouten = 0, 0, []
+    with db.pool.connection() as c:
+        for b in bestanden:
+            data = await b.read()
+            try:
+                _, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"upload:{b.filename}", notitie=notitie)
+            except stukken.StukFout as e:
+                fouten.append(str(e))
+                continue
+            nieuw += is_nieuw
+            al += not is_nieuw
+    if nieuw:
+        verwerken.op_achtergrond()
+    melding = f"{nieuw} {'stuk' if nieuw == 1 else 'stukken'} ontvangen; Buurmanitor leest ze nu uit." if nieuw else ""
+    if al:
+        melding += f" {al} had ik al."
+    return _naar("/administratie/stukken", melding=melding.strip(), fout=" ".join(fouten))
+
+
+@router.get("/administratie/stuk/{sid}", response_class=HTMLResponse)
+def stuk(request: Request, sid: int, melding: str = "", fout: str = ""):
+    with db.pool.connection() as c:
+        s = _stuk_of_404(c, sid)
+        gg = vs.Gegevens(c)
+        soort = (s["voorstel"] or {}).get("soort") or "inkoop"
+        relaties = sorted(({"id": k, "code": str(i.get("Code") or "").strip(), "naam": i.get("Name") or ""} for k, i in gg.relaties.items()),
+                          key=lambda r: r["naam"].casefold())
+        rekeningen = [{"code": k, "naam": i.get("Description") or "", "balans": i.get("BalanceType") == "B"}
+                      for k, i in sorted(gg.rekeningen.items()) if gg.is_resultaat(k) or i.get("BalanceType") == "B" and not i.get("IsBlocked")]
+        codes = [{"code": k, "naam": i.get("Description") or "", "rubriek": gg.rubriek(k, soort)} for k, i in sorted(gg.codes.items())
+                 if not i.get("IsBlocked")]
+        rel_id = ((s["voorstel"] or {}).get("relatie") or {}).get("id")
+        regel = c.execute("SELECT * FROM adm_regels WHERE relatie = %s", (rel_id,)).fetchone() if rel_id else None
+        log = stukken.logboek(c, sid, 50)
+    return templates.TemplateResponse(request, "administratie_stuk.html", ctx(
+        request, "administratie", s=s, g=s["gelezen"] or {}, v=s["voorstel"] or {}, relaties=relaties, rekeningen=rekeningen, codes=codes,
+        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout))
+
+
+@router.get("/administratie/stuk/{sid}/bestand")
+def bestand(sid: int):
+    with db.pool.connection() as c:
+        s = c.execute("SELECT naam, mime, data FROM adm_stukken WHERE id = %s", (sid,)).fetchone()
+    if not s or s["data"] is None:
+        raise HTTPException(404)
+    inline = s["mime"] == "application/pdf" or s["mime"].startswith("image/")
+    return Response(bytes(s["data"]), media_type=s["mime"] if inline else "application/octet-stream",
+                    headers={"Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(s['naam'])}",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/administratie/stuk/{sid}/antwoord")
+async def antwoord(request: Request, sid: int):
+    controleer_herkomst(request)
+    f = await request.form()
+    vraag_id, keuze = str(f.get("vraag") or ""), str(f.get("keuze") or "")
+    with db.pool.connection() as c:
+        s = _stuk_of_404(c, sid)
+        vraag = next((v for v in s["vragen"] or [] if v["id"] == vraag_id), None)
+        if not vraag or not keuze.isdigit() or int(keuze) >= len(vraag.get("opties") or []):
+            return _naar(f"/administratie/stuk/{sid}", fout="Deze vraag is al beantwoord of bestaat niet.")
+        verwerken.antwoord(c, sid, vraag_id, vraag["opties"][int(keuze)]["waarde"], "scherm")
+        verwerken.melden(c, sid)
+    return _naar(f"/administratie/stuk/{sid}", melding="Genoteerd.")
+
+
+@router.post("/administratie/stuk/{sid}/aanpassen")
+async def aanpassen(request: Request, sid: int):
+    controleer_herkomst(request)
+    f = await request.form()
+    with db.pool.connection() as c:
+        s = _stuk_of_404(c, sid)
+        if s["status"] in ("boeken", "geboekt", "controle") or not s["gelezen"]:
+            return _naar(f"/administratie/stuk/{sid}", fout="Dit stuk kan niet meer aangepast worden.")
+        gg = vs.Gegevens(c)
+        w = {}
+        relatie = str(f.get("relatie") or "")
+        if relatie == "nieuw" or relatie in gg.relaties:
+            w["relatie"] = relatie
+        rekening = str(f.get("rekening") or "")
+        if rekening in gg.rekeningen:
+            w["rekening"] = rekening
+        soort = str(f.get("soort") or "")
+        codes = {}
+        regels = []
+        i = 0
+        while f.get(f"tarief_{i}") is not None and i < 10:
+            code = str(f.get(f"code_{i}") or "")
+            if code in gg.codes:
+                codes[str(i)] = code
+            grond, btw_ = uitlezen.bedrag(f.get(f"grondslag_{i}")), uitlezen.bedrag(f.get(f"btw_{i}"))
+            try:
+                tarief = int(str(f.get(f"tarief_{i}") or "0"))
+            except ValueError:
+                tarief = 0
+            if grond is not None:
+                regels.append({"tarief": tarief, "grondslag": str(grond), "btw": str(btw_ or 0)})
+            i += 1
+        if codes:
+            w["codes"] = codes
+        gelezen = uitlezen.normaliseer(s["gelezen"])
+        oud = [{"tarief": r["tarief"], "grondslag": str(r["grondslag"]), "btw": str(r["btw"])} for r in gelezen["btw_regels"]]
+        if regels and regels != oud:
+            w["regels"] = regels
+        if soort in ("inkoop", "verkoop"):
+            verwerken.antwoord(c, sid, "soort", soort, "scherm")
+        verwerken.handmatig(c, sid, w, "scherm")
+        verwerken.melden(c, sid)
+    return _naar(f"/administratie/stuk/{sid}", melding="Voorstel aangepast.")
+
+
+@router.post("/administratie/stuk/{sid}/boeken")
+async def boeken_(request: Request, sid: int):
+    controleer_herkomst(request)
+
+    def doe():
+        with db.pool.connection() as c:
+            _stuk_of_404(c, sid)
+            return verwerken.boek(c, sid, "scherm")
+    uit = await asyncio.to_thread(doe)
+    goed = uit.startswith("geboekt")
+    return _naar(f"/administratie/stuk/{sid}", **({"melding": uit} if goed else {"fout": uit}))
+
+
+@router.post("/administratie/stuk/{sid}/negeren")
+async def negeren(request: Request, sid: int):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        _stuk_of_404(c, sid)
+        gelukt = verwerken.negeren(c, sid, "scherm")
+        verwerken.melden(c, sid)
+    return _naar(f"/administratie/stuk/{sid}", **({"melding": "Dit stuk wordt niet geboekt."} if gelukt else {"fout": "Dat kan niet meer."}))
+
+
+@router.post("/administratie/stuk/{sid}/terug")
+async def terug(request: Request, sid: int):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        _stuk_of_404(c, sid)
+        status = verwerken.terugzetten(c, sid, "scherm")
+        verwerken.melden(c, sid)
+    if status == "nieuw":
+        verwerken.op_achtergrond()
+    return _naar(f"/administratie/stuk/{sid}", melding=f"Weer in behandeling: {stukken.STATUS.get(status, status)}.")
+
+
+@router.post("/administratie/stuk/{sid}/opnieuw")
+async def opnieuw(request: Request, sid: int):
+    """Opnieuw uitlezen (bijvoorbeeld als Claude iets verkeerd las). Antwoorden en aanpassingen vervallen."""
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        s = _stuk_of_404(c, sid)
+        if s["status"] in ("boeken", "geboekt", "controle"):
+            return _naar(f"/administratie/stuk/{sid}", fout="Dit stuk is al geboekt.")
+        stukken.bewaar(c, sid, status="nieuw", gelezen=None, voorstel=None, vragen=[], waarschuwingen=[], fout="")
+        stukken.log(c, sid, "opnieuw uitlezen", "scherm")
+    verwerken.op_achtergrond()
+    return _naar(f"/administratie/stuk/{sid}", melding="Buurmanitor leest het stuk opnieuw uit. Ververs over een minuut.")
+
+
+@router.post("/administratie/regel/{relatie}")
+async def regel(request: Request, relatie: str):
+    """Automatisch boeken aan of uit voor een relatie, of wat Buurmanitor onthield vergeten."""
+    controleer_herkomst(request)
+    f = await request.form()
+    terug_naar = str(f.get("terug") or "/administratie/stukken")
+    if not terug_naar.startswith("/administratie/"):
+        terug_naar = "/administratie/stukken"
+    with db.pool.connection() as c:
+        if f.get("actie") == "vergeten":
+            c.execute("DELETE FROM adm_regels WHERE relatie::text = %s", (relatie,))
+            stukken.log(c, None, f"keuzes voor relatie {relatie} vergeten", "scherm")
+        else:
+            aan = f.get("automatisch") == "1"
+            c.execute("UPDATE adm_regels SET automatisch = %s, bijgewerkt = now() WHERE relatie::text = %s", (aan, relatie))
+            stukken.log(c, None, f"automatisch boeken {'aan' if aan else 'uit'} voor relatie {relatie}", "scherm")
+    return _naar(terug_naar, melding="Bijgewerkt.")

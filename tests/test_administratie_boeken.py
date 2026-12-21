@@ -1,0 +1,451 @@
+"""Administratie fase 2 en 3: stukken aanleveren, uitlezen, voorstel met vragen, boeken in Exact na akkoord.
+Exact, Claude en Telegram zijn nagebootst. De databasetests draaien alleen met TEST_DATABASE_URL.
+Draaien in een eigen proces: python -m pytest tests/test_administratie_boeken.py (zie tests/alles.sh).
+"""
+import datetime as dt
+import json
+import os
+import urllib.error
+import urllib.parse
+from decimal import Decimal
+
+os.environ.setdefault("DATABASE_URL", os.environ.get("TEST_DATABASE_URL", "postgresql://niemand@localhost/niets"))
+os.environ.pop("POLITIEK_DATABASE_URL", None)
+os.environ.pop("ZEROHERO_DATABASE_URL", None)
+os.environ["PROXY_GEHEIM"] = "test-geheim"
+os.environ["BUURMANITOR_PLANNER"] = "0"
+os.environ["PORTAL_HOST"] = "buurmanitor.neighbour.nu"
+os.environ["KLUIS_SLEUTEL"] = "x5uAUzkCJN3hNJmsXBi9zLvb2Bw7l2X1z0hYwW9U6Ck="
+os.environ["EXACT_CLIENT_ID"] = "11111111-2222-3333-4444-555555555555"
+os.environ["EXACT_CLIENT_SECRET"] = "geheim-van-exact"
+os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test")
+
+import pytest
+
+from app.exact import api, uitlezen
+from app.exact import voorstel as vs
+
+DB = bool(os.environ.get("TEST_DATABASE_URL"))
+KOP = {"Remote-User": "martijn", "X-Proxy-Geheim": "test-geheim"}
+FORM = KOP | {"Origin": "https://buurmanitor.neighbour.nu"}
+D = 252499
+KPN_ID = "aaaaaaaa-0000-0000-0000-000000000001"
+REK = {c: f"bbbbbbbb-0000-0000-0000-{i:012d}" for i, c in enumerate(["4500", "4600", "45300", "8000", "1600", "1300", "1500", "1510", "17200"])}
+
+
+def ubl_factuur(nummer="F2026-001", btw_nummer="NL009292056B01", naam="KPN B.V.", land="NL", grondslag="100.00", btw="21.00"):
+    totaal = f"{Decimal(grondslag) + Decimal(btw):.2f}"
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+ xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
+ xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
+ <cbc:ID>{nummer}</cbc:ID><cbc:IssueDate>2026-12-01</cbc:IssueDate><cbc:DueDate>2026-12-15</cbc:DueDate>
+ <cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
+ <cac:AccountingSupplierParty><cac:Party><cac:PartyName><cbc:Name>{naam}</cbc:Name></cac:PartyName>
+  <cac:PostalAddress><cbc:StreetName>Wilhelminakade 123</cbc:StreetName><cbc:CityName>Rotterdam</cbc:CityName><cbc:PostalZone>3072 AP</cbc:PostalZone>
+   <cac:Country><cbc:IdentificationCode>{land}</cbc:IdentificationCode></cac:Country></cac:PostalAddress>
+  <cac:PartyTaxScheme><cbc:CompanyID>{btw_nummer}</cbc:CompanyID></cac:PartyTaxScheme>
+  <cac:PartyLegalEntity><cbc:RegistrationName>{naam}</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty>
+ <cac:AccountingCustomerParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>Neighbour Holding B.V.</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingCustomerParty>
+ <cac:PaymentMeans><cbc:PaymentID>1234 5678 9012 3456</cbc:PaymentID><cac:PayeeFinancialAccount><cbc:ID>NL00BANK0123456789</cbc:ID></cac:PayeeFinancialAccount></cac:PaymentMeans>
+ <cac:TaxTotal><cbc:TaxAmount currencyID="EUR">{btw}</cbc:TaxAmount>
+  <cac:TaxSubtotal><cbc:TaxableAmount currencyID="EUR">{grondslag}</cbc:TaxableAmount><cbc:TaxAmount currencyID="EUR">{btw}</cbc:TaxAmount>
+   <cac:TaxCategory><cbc:Percent>21</cbc:Percent></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>
+ <cac:LegalMonetaryTotal><cbc:TaxInclusiveAmount currencyID="EUR">{totaal}</cbc:TaxInclusiveAmount><cbc:PayableAmount currencyID="EUR">{totaal}</cbc:PayableAmount></cac:LegalMonetaryTotal>
+ <cac:InvoiceLine><cac:Item><cbc:Name>Zakelijk mobiel december</cbc:Name></cac:Item></cac:InvoiceLine>
+</Invoice>""".encode()
+
+
+# ---------------------------------------------------------------- zonder database
+
+def test_ubl_en_controles():
+    g = uitlezen.normaliseer(uitlezen.ubl(ubl_factuur()))
+    assert g["soort"] == "inkoop" and g["factuurnummer"] == "F2026-001" and g["factuurdatum"] == "2026-12-01"
+    assert g["tegenpartij"]["naam"] == "KPN B.V." and g["tegenpartij"]["btw_nummer"] == "NL009292056B01" and g["tegenpartij"]["land"] == "NL"
+    assert g["totaal"] == Decimal("121.00") and g["btw_regels"] == [{"tarief": 21, "grondslag": Decimal("100.00"), "btw": Decimal("21.00")}]
+    assert g["betaalkenmerk"] == "1234 5678 9012 3456" and g["tegenpartij"]["iban"] == "NL00BANK0123456789"
+    assert uitlezen.controleren(g) == []
+    # verkeerde btw en een totaal dat niet optelt
+    g2 = uitlezen.normaliseer(dict(g, totaal="130", btw_regels=[{"tarief": 21, "grondslag": "100", "btw": "25"}]))
+    w = " ".join(uitlezen.controleren(g2))
+    assert "tellen niet op" in w and "klopt niet" in w
+    # op naam van iemand anders, in dollars
+    g3 = uitlezen.normaliseer(dict(g, op_naam_van="Jan Jansen", valuta="usd"))
+    w = " ".join(uitlezen.controleren(g3))
+    assert "op naam van Jan Jansen" in w and "USD" in w
+    # een bonnetje zonder uitsplitsing: alles op 0%
+    g4 = uitlezen.normaliseer({"soort": "inkoop", "totaal": "12,50", "tegenpartij": {"naam": "Bakker"}})
+    assert g4["btw_regels"] == [{"tarief": 0, "grondslag": Decimal("12.50"), "btw": Decimal("0.00")}]
+    # een verdacht xml-bestand wordt geweigerd
+    with pytest.raises(uitlezen.LeesFout):
+        uitlezen.ubl(b'<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><Invoice>&a;</Invoice>')
+
+
+def test_bedrag_en_json():
+    assert uitlezen.bedrag("1.234,50") == Decimal("1234.50") and uitlezen.bedrag("1,234.50") == Decimal("1234.50")
+    assert uitlezen.bedrag("€ 82,87") == Decimal("82.87") and uitlezen.bedrag("x") is None
+    assert uitlezen.json_uit('Hier: {"soort": "inkoop"} klaar')["soort"] == "inkoop"
+    with pytest.raises(uitlezen.LeesFout):
+        uitlezen.json_uit("geen json")
+
+
+def test_naam_sleutel():
+    assert vs.naam_sleutel("KPN B.V.") == "kpn" == vs.naam_sleutel("kpn bv")
+    assert vs.naam_sleutel("TransIP BV") == "transip"
+    assert vs.btw_sleutel("nl 0092.92.056 b01") == "NL009292056B01"
+
+
+def test_guid_en_filter():
+    assert api.guid(KPN_ID) == f"guid'{KPN_ID}'"
+    with pytest.raises(api.ExactFout):
+        api.guid("x' or 1 eq 1")
+    assert api.tekst_filter("O'Brien") == "'O''Brien'"
+
+
+# ---------------------------------------------------------------- nagebootst Exact
+
+STAM = {
+    "rekening": [{"ID": REK[c], "Code": c, "Description": d, "Type": t, "BalanceType": b} for c, d, t, b in [
+        ("4500", "Telefoonkosten", 120, "W"), ("4600", "Software", 120, "W"), ("45300", "Representatie", 120, "W"), ("8000", "Omzet", 110, "W"),
+        ("1600", "Crediteuren", 22, "B"), ("1300", "Debiteuren", 20, "B"), ("1500", "Btw te vorderen", 24, "B"),
+        ("1510", "Btw af te dragen", 24, "B"), ("17200", "R/c M.J.H. Buurman", 90, "B")]],
+    "btwcode": [{"ID": "v1", "Code": "2", "Description": "BTW 21% exclusief", "Percentage": 0.21, "Type": "E", "VATTransactionType": "B"},
+                {"ID": "v2", "Code": "4", "Description": "BTW 21% inclusief", "Percentage": 0.21, "Type": "I", "VATTransactionType": "B"},
+                {"ID": "v3", "Code": "0", "Description": "Geen BTW", "Percentage": 0, "Type": "N", "VATTransactionType": "B"},
+                {"ID": "v4", "Code": "10", "Description": "Verwerving binnen de EU", "Percentage": 0.21, "Type": "E", "Charged": True,
+                 "VATTransactionType": "P"},
+                {"ID": "v5", "Code": "1", "Description": "BTW 9% exclusief", "Percentage": 0.09, "Type": "E", "VATTransactionType": "B"}],
+    "dagboek": [{"ID": "j1", "Code": "70", "Description": "Verkoopboek", "Type": 20}, {"ID": "j2", "Code": "60", "Description": "Inkoopboek", "Type": 22}],
+    "relatie": [{"ID": KPN_ID, "Code": "100", "Name": "KPN B.V.", "VATNumber": "NL009292056B01", "IsSupplier": True}],
+}
+
+
+class NepExact:
+    """Exact met boeken: houdt bij wat er gepost wordt en geeft terug wat er staat."""
+
+    def __init__(self):
+        self.posts = []
+        self.entries = []  # (YourRef, Supplier, EntryID, EntryNumber, body)
+        self.onzeker = False
+        self.bestaand = {}  # YourRef -> EntryNumber dat er al staat (Petra)
+        self.postbus = []
+
+    def __call__(self, verzoek, timeout):
+        url = urllib.parse.urlsplit(verzoek.full_url)
+        q = urllib.parse.parse_qs(url.query)
+        pad = url.path.removeprefix(f"/api/v1/{D}/")
+        if url.path.startswith("/docs/download"):
+            return 200, {}, b"%PDF-1.4 postbus"
+        if verzoek.get_method() == "POST":
+            body = json.loads(verzoek.data)
+            self.posts.append((pad, body))
+            if pad.endswith("Entries") and self.onzeker:
+                raise urllib.error.URLError("verbinding weg")
+            if pad == "crm/Accounts":
+                return 201, {}, json.dumps({"d": {"ID": "cccccccc-0000-0000-0000-000000000009", "Code": "  999", "Name": body["Name"]}}).encode()
+            if pad == "documents/Documents":
+                return 201, {}, json.dumps({"d": {"ID": "dddddddd-0000-0000-0000-000000000001"}}).encode()
+            if pad.endswith("Entries"):
+                nr = 26600000 + len(self.entries) + 1
+                eid = f"eeeeeeee-0000-0000-0000-{nr:012d}"
+                self.entries.append((body.get("YourRef"), body.get("Supplier") or body.get("Customer"), eid, nr, body))
+                return 201, {}, json.dumps({"d": {"EntryID": eid, "EntryNumber": nr}}).encode()
+            return 201, {}, json.dumps({"d": {"ID": "ffffffff-0000-0000-0000-000000000001"}}).encode()
+        filt = (q.get("$filter") or [""])[0]
+        if pad == "documents/DocumentTypes":
+            return 200, {}, json.dumps({"d": {"results": [{"ID": 20, "Description": "Inkoopfactuur"}, {"ID": 10, "Description": "Verkoopfactuur"}]}}).encode()
+        if pad == "documents/Documents":
+            if filt.startswith("ID eq"):
+                return 200, {}, json.dumps({"d": {"results": [{"ID": "x", "FinancialTransactionEntryID": None}]}}).encode()
+            return 200, {}, json.dumps({"d": {"results": self.postbus}}).encode()
+        if pad == "documents/DocumentAttachments":
+            return 200, {}, json.dumps({"d": {"results": [{"ID": "y", "FileName": "postbus.pdf",
+                                                           "Url": "https://start.exactonline.nl/docs/download?id=1"}]}}).encode()
+        if pad.endswith("Entries"):
+            if "YourRef eq" in filt:
+                ref = filt.split("YourRef eq ")[1].strip("'")
+                rijen = [{"EntryID": e[2], "EntryNumber": e[3]} for e in self.entries if e[0] == ref]
+                if ref in self.bestaand:
+                    rijen.append({"EntryID": "x", "EntryNumber": self.bestaand[ref]})
+                return 200, {}, json.dumps({"d": {"results": rijen}}).encode()
+            if "EntryID eq" in filt:
+                eid = filt.split("guid'")[1].rstrip("'")
+                e = next(x for x in self.entries if x[2] == eid)
+                regels = e[4].get("PurchaseEntryLines") or e[4].get("SalesEntryLines")
+                btw_ = sum(r.get("VATAmountFC") or 0 for r in regels)
+                bedrag = sum(r["AmountFC"] + (0 if r["VATCode"] == "4" else r.get("VATAmountFC") or 0) for r in regels)
+                return 200, {}, json.dumps({"d": {"results": [{"EntryID": eid, "EntryNumber": e[3], "AmountFC": bedrag, "VATAmountFC": btw_}]}}).encode()
+        raise AssertionError(f"onverwacht: {verzoek.get_method()} {url.path} {filt}")
+
+
+# ---------------------------------------------------------------- met database
+
+@pytest.fixture(scope="module")
+def klant():
+    if not DB:
+        pytest.skip("geen TEST_DATABASE_URL")
+    from fastapi.testclient import TestClient  # pylint: disable=import-outside-toplevel
+
+    from app import main  # pylint: disable=import-outside-toplevel
+    with TestClient(main.app) as k:
+        yield k
+
+
+def _c():
+    from app.kern import db  # pylint: disable=import-outside-toplevel
+    return db.pool.connection()
+
+
+@pytest.fixture
+def exact(klant, monkeypatch):
+    nep = NepExact()
+    monkeypatch.setattr(api, "_open", nep)
+    monkeypatch.setattr(api, "_wacht_op_beurt", lambda: None)
+    from app.exact import boeken, verwerken  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(verwerken, "op_achtergrond", lambda: None)
+    boeken._DOCTYPES.clear()  # pylint: disable=protected-access
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    with _c() as c:
+        for t in ("adm_stukken", "adm_regels", "adm_log", "exact_stam", "exact_regels", "exact_koppeling"):
+            c.execute(f"DELETE FROM {t}")
+        c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
+        api.bewaar(c, {"toegang": "toegang-1", "refresh": "ververs-1", "tot": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=9)},
+                   D, "Neighbour Holding B.V.", "Martijn Buurman")
+        for soort, rijen in STAM.items():
+            for r in rijen:
+                c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES (%s, %s, %s)",
+                          (soort, r["ID"] if soort == "relatie" else r["Code"], json.dumps(r)))
+        # zo boekte Petra KPN: twee keer op 4500 met code 2 (21% exclusief)
+        for i, (entry, ref) in enumerate([(1, "F2026-0901"), (2, "F2026-1001")]):
+            eid = f"00000000-0000-0000-0001-{entry:012d}"
+            datum = vandaag - dt.timedelta(days=60 - 30 * i)
+            for regel, (rek, bedrag, code) in enumerate([("1600", -121, ""), ("4500", 100, "2"), ("1500", 21, "")], 1):
+                c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, relatie_code,
+                             relatie_naam, bedrag, btw_code, uw_ref) VALUES (%s, %s, %s, %s, %s, '60', %s, %s, %s, '100', 'KPN B.V.', %s, %s, %s)""",
+                          (f"00000000-0000-0000-0002-{entry * 10 + regel:012d}", eid, datum, datum.year, datum.month, 26600000 + entry, regel,
+                           rek, bedrag, code, ref))
+    yield nep
+
+
+def _stuk(c, sid):
+    from app.exact import stukken  # pylint: disable=import-outside-toplevel
+    return stukken.haal(c, sid)
+
+
+def test_upload_voorstel_en_boeken(klant, exact):
+    from app.exact import verwerken  # pylint: disable=import-outside-toplevel
+    r = klant.post("/administratie/stukken", headers=FORM, follow_redirects=False,
+                   files=[("bestanden", ("kpn.xml", ubl_factuur(), "application/xml"))])
+    assert r.status_code == 303 and "ontvangen" in urllib.parse.unquote_plus(r.headers["location"])
+    with _c() as c:
+        sid = c.execute("SELECT id FROM adm_stukken").fetchone()["id"]
+        verwerken.ronde(c)
+        s = _stuk(c, sid)
+        assert s["status"] == "klaar", (s["status"], s["vragen"], s["fout"])
+        v = s["voorstel"]
+        assert v["relatie"]["id"] == KPN_ID and v["rekening"] == "4500" and v["dagboek"] == "60"
+        assert [x["code"] for x in v["regels"]] == ["2"] and "2 van de 2 keer" in " ".join(v["redenen"])
+    # hetzelfde bestand nog een keer: niet dubbel
+    r = klant.post("/administratie/stukken", headers=FORM, follow_redirects=False,
+                   files=[("bestanden", ("kpn-kopie.xml", ubl_factuur(), "application/xml"))])
+    assert "had ik al" in urllib.parse.unquote_plus(r.headers["location"])
+    assert klant.get(f"/administratie/stuk/{sid}", headers=KOP).status_code == 200
+    assert "KPN B.V." in klant.get("/administratie/stukken", headers=KOP).text
+
+    r = klant.post(f"/administratie/stuk/{sid}/boeken", headers=FORM, follow_redirects=False)
+    assert "geboekt" in urllib.parse.unquote_plus(r.headers["location"]), r.headers["location"]
+    paden = [p for p, _ in exact.posts]
+    assert paden == ["documents/Documents", "documents/DocumentAttachments", "purchaseentry/PurchaseEntries"]
+    body = exact.posts[-1][1]
+    assert body["Journal"] == "60" and body["Supplier"] == KPN_ID and body["YourRef"] == "F2026-001" and body["Type"] == 30
+    assert body["Document"] == "dddddddd-0000-0000-0000-000000000001" and body["PaymentReference"] == "1234 5678 9012 3456"
+    assert body["PurchaseEntryLines"] == [{"GLAccount": REK["4500"], "AmountFC": 100.0, "VATCode": "2", "VATAmountFC": 21.0,
+                                           "Description": "Zakelijk mobiel december"}]
+    with _c() as c:
+        s = _stuk(c, sid)
+        assert s["status"] == "geboekt" and s["exact_boekstuk"] == 26600001
+        regel = c.execute("SELECT * FROM adm_regels WHERE relatie = %s", (KPN_ID,)).fetchone()
+        assert regel["rekening"] == "4500" and regel["codes"] == {"21": "2"} and not regel["automatisch"]
+        assert c.execute("SELECT count(*) AS n FROM adm_log WHERE stuk_id = %s AND wat LIKE 'geboekt%%'", (sid,)).fetchone()["n"] == 1
+    # nog een keer boeken kan niet
+    r = klant.post(f"/administratie/stuk/{sid}/boeken", headers=FORM, follow_redirects=False)
+    assert "Niet geboekt" in urllib.parse.unquote_plus(r.headers["location"]) and len(exact.entries) == 1
+
+
+def test_dubbel_bij_petra(klant, exact):
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        # dit factuurnummer staat al in Exact (door Petra geboekt)
+        sid, _ = stukken.toevoegen(c, "upload", "kpn.xml", "application/xml", ubl_factuur("F2026-1001"))
+        verwerken.ronde(c)
+        s = _stuk(c, sid)
+        assert s["status"] == "dubbel" and "26600002" in s["fout"]
+        # en een factuur die Petra net in Exact zette (nog niet opgehaald): bij het boeken gezien, niet geboekt
+        exact.bestaand["F2026-1201"] = 26600099
+        sid2, _ = stukken.toevoegen(c, "upload", "kpn2.xml", "application/xml", ubl_factuur("F2026-1201", grondslag="50.00", btw="10.50"))
+        verwerken.ronde(c)
+        assert _stuk(c, sid2)["status"] == "klaar"
+        uit = verwerken.boek(c, sid2)
+        assert uit == "staat al in Exact" and _stuk(c, sid2)["status"] == "dubbel" and _stuk(c, sid2)["exact_boekstuk"] == 26600099
+        assert not exact.entries and not exact.posts
+        # toch boeken als Martijn zegt dat het niet dezelfde is
+        verwerken.terugzetten(c, sid)
+        assert _stuk(c, sid)["status"] == "klaar"
+
+
+def test_onzeker_niet_opnieuw(klant, exact):
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    exact.onzeker = True
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "kpn3.xml", "application/xml", ubl_factuur("F2026-1301"))
+        verwerken.ronde(c)
+        uit = verwerken.boek(c, sid)
+        s = _stuk(c, sid)
+        assert uit == "onzeker, kijk in Exact" and s["status"] == "fout" and "Kijk in Exact" in s["fout"]
+        assert [p for p, _ in exact.posts].count("purchaseentry/PurchaseEntries") == 1  # niet nog een keer verstuurd
+
+
+def test_nieuwe_leverancier_via_claude_en_telegram(klant, exact, monkeypatch):
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    from app.exact import uitlezen as ul
+    from app.kern import telegram  # pylint: disable=import-outside-toplevel
+
+    def claude(c, mime, data, schema="", notitie=""):
+        assert mime == "application/pdf" and "4600: Software" in schema and "8000: Omzet" in schema
+        return {"soort": "inkoop", "tegenpartij": {"naam": "Nieuwe Hosting B.V.", "btw_nummer": "NL123456789B01", "land": "NL",
+                                                   "iban": "NL11RABO0123456789"},
+                "op_naam_van": "Neighbour Holding B.V.", "factuurnummer": "NH-77", "factuurdatum": "2026-12-10", "totaal": 60.5,
+                "btw_regels": [{"tarief": 21, "grondslag": 50, "btw": 10.5}], "omschrijving": "Hosting december",
+                "rekeningen": [{"code": "4600", "reden": "hosting is software"}, {"code": "9999", "reden": "bestaat niet"}]}
+    monkeypatch.setattr(ul, "met_claude", claude)
+    # een pdf via Telegram
+    monkeypatch.setattr(telegram.Bot, "bestand", lambda self, file_id: b"%PDF-1.4 factuur")
+    bot = telegram.STANDAARD
+    antwoord = verwerken.op_bestand(bot, {"document": {"file_id": "f1", "file_name": "hosting.pdf", "mime_type": "application/pdf",
+                                                       "file_unique_id": "u1"}, "caption": "hosting"})
+    assert antwoord.startswith("📥 Ontvangen")
+    assert verwerken.op_bestand(bot, {"document": {"file_id": "f2", "file_name": "x.docx", "mime_type": "application/msword"}}).startswith("Dit soort")
+    with _c() as c:
+        sid = c.execute("SELECT id FROM adm_stukken WHERE bron = 'telegram'").fetchone()["id"]
+        assert _stuk(c, sid)["notitie"] == "hosting"
+        verwerken.ronde(c)
+        s = _stuk(c, sid)
+        assert s["status"] == "vraag" and s["vragen"][0]["id"] == "relatie"
+        tekst = verwerken.samenvatting(s)
+        assert "Nieuwe Hosting B.V." in tekst and "staat nog niet" in tekst
+        knoppen = verwerken.knoppen(s)
+        nieuw = next(i for i, o in enumerate(s["vragen"][0]["opties"]) if o["waarde"] == "nieuw")
+        assert knoppen[nieuw][0][1] == f"adm:{sid}:relatie:{nieuw}"
+    # antwoorden via de knoppen in Telegram
+    uit = verwerken.op_knop(f"adm:{sid}:relatie:{nieuw}", {})
+    assert "Genoteerd" in uit["toast"]
+    with _c() as c:
+        s = _stuk(c, sid)
+        assert s["status"] == "vraag" and s["vragen"][0]["id"] == "rekening"
+        assert [o["waarde"] for o in s["vragen"][0]["opties"]] == ["4600"]  # 9999 bestaat niet en valt af
+    assert "al beantwoord" in verwerken.op_knop(f"adm:{sid}:relatie:0", {})["toast"]
+    uit = verwerken.op_knop(f"adm:{sid}:rekening:0", {})
+    assert "Klopt dit" in uit["tekst"] and uit["knoppen"][0][0] == ("✅ Boeken", f"adm:{sid}:boek")
+    uit = verwerken.op_knop(f"adm:{sid}:boek", {})
+    assert uit["toast"].startswith("geboekt"), uit
+    paden = [p for p, _ in exact.posts]
+    assert paden[:2] == ["crm/Accounts", "crm/BankAccounts"] and paden[-1] == "purchaseentry/PurchaseEntries"
+    assert exact.posts[0][1] == {"Name": "Nieuwe Hosting B.V.", "Country": "NL", "VATNumber": "NL123456789B01", "IsSupplier": True}
+    body = exact.posts[-1][1]
+    assert body["Supplier"] == "cccccccc-0000-0000-0000-000000000009" and body["PurchaseEntryLines"][0]["GLAccount"] == REK["4600"]
+    with _c() as c:
+        assert stukken.haal(c, sid)["status"] == "geboekt"
+        assert c.execute("SELECT 1 FROM exact_stam WHERE soort = 'relatie' AND sleutel = 'cccccccc-0000-0000-0000-000000000009'").fetchone()
+        # de volgende factuur van dezelfde leverancier: geen vragen meer
+        sid2, _ = stukken.toevoegen(c, "upload", "hosting2.pdf", "application/pdf", b"%PDF-1.4 tweede")
+    monkeypatch.setattr(ul, "met_claude", lambda *a, **k: dict(claude(*a, **k), factuurnummer="NH-78"))
+    with _c() as c:
+        verwerken.ronde(c)
+        s = _stuk(c, sid2)
+        assert s["status"] == "klaar" and s["voorstel"]["rekening"] == "4600" and "eerder voor deze relatie" in " ".join(s["voorstel"]["redenen"])
+
+
+def test_buitenland_en_representatie(klant, exact, monkeypatch):
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    from app.exact import uitlezen as ul
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "ie.xml", "application/xml",
+                                   ubl_factuur("IE-1", btw_nummer="IE6388047V", naam="Google Ireland Ltd", land="IE", btw="0.00"))
+        verwerken.ronde(c)
+        s = _stuk(c, sid)
+        assert s["status"] == "vraag" and s["vragen"][0]["id"] == "relatie"
+        verwerken.antwoord(c, sid, "relatie", "nieuw")
+        s = _stuk(c, sid)
+        vraag = next(v for v in s["vragen"] if v["id"] == "buitenland")
+        assert "IE" in vraag["vraag"] and vraag["opties"][0]["waarde"] == "10"
+        verwerken.antwoord(c, sid, "buitenland", "10")
+        verwerken.antwoord(c, sid, "rekening", "4600")
+        s = _stuk(c, sid)
+        assert s["status"] == "klaar" and [r["code"] for r in s["voorstel"]["regels"]] == ["10"]
+        assert s["voorstel"]["regels"][0]["btw_exact"] is None  # verlegd: Exact rekent zelf
+    monkeypatch.setattr(ul, "met_claude", lambda *a, **k: {
+        "soort": "inkoop", "tegenpartij": {"naam": "KPN B.V.", "btw_nummer": "NL009292056B01"}, "factuurnummer": "R-1",
+        "factuurdatum": "2026-12-12", "totaal": 54.5, "btw_regels": [{"tarief": 9, "grondslag": 50, "btw": 4.5}], "omschrijving": "Lunch",
+        "bijzonder": "representatie"})
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "bon.jpg", "image/jpeg", b"\xff\xd8 bon")
+        verwerken.ronde(c)
+        s = _stuk(c, sid)
+        assert s["status"] == "vraag" and s["vragen"][0]["id"] == "bijzonder"
+        verwerken.antwoord(c, sid, "bijzonder", "representatie")
+        s = _stuk(c, sid)
+        r = s["voorstel"]["regels"][0]
+        assert s["status"] == "klaar" and s["voorstel"]["rekening"] == "45300" and r["code"] == "0" and Decimal(r["grondslag"]) == Decimal("54.50")
+        # niet boeken
+        verwerken.negeren(c, sid)
+        assert _stuk(c, sid)["status"] == "genegeerd"
+
+
+def test_postbus(klant, exact, monkeypatch):
+    from app.exact import uitlezen as ul  # pylint: disable=import-outside-toplevel
+    from app.exact import verwerken
+    exact.postbus = [{"ID": "dddddddd-0000-0000-0000-0000000000aa", "Subject": "Factuur KPN", "FinancialTransactionEntryID": None},
+                     {"ID": "dddddddd-0000-0000-0000-0000000000bb", "Subject": "Al geboekt", "FinancialTransactionEntryID": "e1"}]
+    monkeypatch.setattr(ul, "met_claude", lambda *a, **k: uitlezen.ubl(ubl_factuur("F2026-1401")))
+    with _c() as c:
+        uit = verwerken.ronde(c)
+        assert "postbus: 1 ongeboekt, 1 nieuw opgehaald" in uit
+        s = c.execute("SELECT * FROM adm_stukken WHERE bron = 'postbus'").fetchone()
+        assert str(s["exact_document"]) == "dddddddd-0000-0000-0000-0000000000aa" and s["status"] == "klaar"
+        # boeken met het bestaande document: geen nieuw document
+        assert verwerken.boek(c, s["id"]).startswith("geboekt")
+        assert [p for p, _ in exact.posts] == ["purchaseentry/PurchaseEntries"]
+        assert exact.posts[0][1]["Document"] == "dddddddd-0000-0000-0000-0000000000aa"
+        # binnen een half uur niet nog eens naar de postbus
+        assert "postbus" not in verwerken.ronde(c)
+
+
+def test_aanpassen_op_scherm(klant, exact):
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "kpn5.xml", "application/xml", ubl_factuur("F2026-1501"))
+        verwerken.ronde(c)
+    r = klant.post(f"/administratie/stuk/{sid}/aanpassen", headers=FORM, follow_redirects=False,
+                   data={"relatie": KPN_ID, "rekening": "4600", "tarief_0": "21", "grondslag_0": "100.00", "btw_0": "21.00", "code_0": "4"})
+    assert r.status_code == 303
+    with _c() as c:
+        v = _stuk(c, sid)["voorstel"]
+        assert v["rekening"] == "4600" and v["regels"][0]["code"] == "4" and Decimal(v["regels"][0]["bedrag_exact"]) == Decimal("121.00")
+    assert klant.get(f"/administratie/stuk/{sid}/bestand", headers=KOP).headers["content-type"] == "application/octet-stream"
+    assert klant.post("/administratie/stuk/999999/negeren", headers=FORM).status_code == 404
+
+
+def test_mailregel_naar_administratie(klant, exact):
+    from app.bram import regels  # pylint: disable=import-outside-toplevel
+    v, a, fout = regels.uit_formulier({"factuur": "1", "administratie": "1", "gelezen": "1"})
+    assert not fout and a["administratie"] and regels.heeft_bijlage_acties(a)
+    assert "naar Administratie" in regels.beschrijf(v, a)[1]
+    with _c() as c:
+        uit = regels.naar_administratie(c, {"id": 77, "van_naam": "KPN", "onderwerp": "Uw factuur"},
+                                        [{"naam": "factuur.pdf", "soort": "application/pdf", "data": b"%PDF-1.4 mail"},
+                                         {"naam": "logo.gif", "soort": "image/gif", "data": b"GIF89a"},
+                                         {"naam": "voorwaarden.docx", "soort": "application/msword", "data": b"doc"}])
+        assert uit == "2 naar Administratie"
+        assert c.execute("SELECT ref FROM adm_stukken WHERE bron = 'mail' ORDER BY id").fetchone()["ref"] == "mail:77:factuur.pdf"
+        with pytest.raises(regels.RegelFout):
+            regels.naar_administratie(c, {"id": 78}, [{"naam": "a.docx", "soort": "", "data": b"x"}])

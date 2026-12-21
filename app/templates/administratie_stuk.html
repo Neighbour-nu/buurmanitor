@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block titel %}Stuk {{ s.id }} · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+{% set tp = g.tegenpartij or {} %}
+{% set rel = v.relatie or {} %}
+<section class="kopregel">
+  <div>
+    <h1>{{ rel.naam or tp.naam or s.naam }}</h1>
+    <p class="motto"><span class="label{% if s.status == 'vraag' %} rood{% elif s.status == 'geboekt' %} groen{% endif %}">{{ status.get(s.status, s.status) }}</span>
+      {{ v.soort or g.soort or '' }}{% if g.factuurnummer %} · factuur {{ g.factuurnummer }}{% endif %}{% if g.factuurdatum %} · {{ g.factuurdatum }}{% endif %}
+      {% if g.totaal %} · {{ euro(g.totaal) }}{% endif %} · via {{ s.bron }} · <a href="/administratie/stukken">alle stukken</a></p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+{% if s.fout and s.status in ('fout', 'controle', 'dubbel', 'klaar', 'vraag') %}<p class="item{% if s.status in ('fout', 'controle') %} urgent{% endif %}">{{ s.fout }}</p>{% endif %}
+{% if s.exact_boekstuk %}<p class="item">In Exact: boekstuk <b>{{ s.exact_boekstuk }}</b>{% if s.geboekt %}, geboekt {{ geleden(s.geboekt) }}{% endif %}.</p>{% endif %}
+
+<div class="raster">
+  <section class="kaart">
+    <h2>Het stuk</h2>
+    {% if s.mime == 'application/pdf' %}
+      <iframe src="/administratie/stuk/{{ s.id }}/bestand" style="width:100%;height:720px;border:1px solid #ddd" title="{{ s.naam }}"></iframe>
+    {% elif s.mime.startswith('image/') %}
+      <img src="/administratie/stuk/{{ s.id }}/bestand" alt="{{ s.naam }}" style="max-width:100%">
+    {% endif %}
+    <p class="noot"><a href="/administratie/stuk/{{ s.id }}/bestand">{{ s.naam }}</a>{% if s.notitie %} · {{ s.notitie }}{% endif %}</p>
+    {% if g %}
+    <p class="noot">Gelezen ({{ 'e-factuur' if g.bron == 'e-factuur' else 'door Claude' }}): {{ tp.naam }}{% if tp.btw_nummer %} · btw {{ tp.btw_nummer }}{% endif %}
+      {% if tp.kvk %} · kvk {{ tp.kvk }}{% endif %}{% if tp.iban %} · {{ tp.iban }}{% endif %}{% if tp.land %} · {{ tp.land }}{% endif %}
+      {% if g.vervaldatum %} · vervalt {{ g.vervaldatum }}{% endif %}{% if g.betaalkenmerk %} · kenmerk {{ g.betaalkenmerk }}{% endif %}
+      {% if g.al_betaald %} · <b>al betaald</b>{% endif %}{% if g.twijfel %} · twijfel: {{ g.twijfel }}{% endif %}</p>
+    {% endif %}
+  </section>
+
+  <section class="kaart">
+    {% if s.vragen %}
+    <h2>Vragen aan jou</h2>
+    {% for q in s.vragen %}
+      <p><b>{{ q.vraag }}</b></p>
+      {% if q.opties %}
+      <form method="post" action="/administratie/stuk/{{ s.id }}/antwoord" class="knoppenrij">
+        <input type="hidden" name="vraag" value="{{ q.id }}">
+        {% for o in q.opties %}<button class="knop" type="submit" name="keuze" value="{{ loop.index0 }}">{{ o.label }}</button>{% endfor %}
+      </form>
+      {% endif %}
+      {% if q.kiezen %}<p class="noot">Of kies hieronder zelf in het voorstel en klik op Opslaan.</p>{% endif %}
+    {% endfor %}
+    {% endif %}
+
+    {% if v and s.status not in ('nieuw',) %}
+    <h2>Boekingsvoorstel</h2>
+    {% set vast = s.status in ('boeken', 'geboekt', 'controle') %}
+    <form method="post" action="/administratie/stuk/{{ s.id }}/aanpassen">
+      <p><label>Soort <select name="soort" {{ 'disabled' if vast }}>
+        <option value="inkoop" {{ 'selected' if v.soort == 'inkoop' }}>inkoop (dagboek {{ v.dagboek if v.soort == 'inkoop' else '60' }})</option>
+        <option value="verkoop" {{ 'selected' if v.soort == 'verkoop' }}>verkoop</option></select></label></p>
+      <p><label>Relatie <select name="relatie" {{ 'disabled' if vast }}>
+        {% if not rel %}<option value="">kies...</option>{% endif %}
+        <option value="nieuw" {{ 'selected' if rel.nieuw }}>Nieuwe relatie aanmaken: {{ tp.naam }}</option>
+        {% for r in relaties %}<option value="{{ r.id }}" {{ 'selected' if rel.id == r.id }}>{{ r.naam }} ({{ r.code }})</option>{% endfor %}
+      </select></label></p>
+      <p><label>Rekening <select name="rekening" {{ 'disabled' if vast }}>
+        {% if not v.rekening %}<option value="">kies...</option>{% endif %}
+        {% for r in rekeningen %}<option value="{{ r.code }}" {{ 'selected' if v.rekening == r.code }}>{{ r.code }} {{ r.naam }}{{ ' (balans)' if r.balans }}</option>{% endfor %}
+      </select></label></p>
+      <table class="tabel">
+        <tr><th>Tarief</th><th class="getal">Zonder btw</th><th class="getal">Btw</th><th>Btw-code</th></tr>
+        {% for r in v.regels or [] %}
+        <tr><td>{{ r.tarief }}%<input type="hidden" name="tarief_{{ loop.index0 }}" value="{{ r.tarief }}"></td>
+          <td class="getal"><input type="text" name="grondslag_{{ loop.index0 }}" value="{{ r.grondslag }}" size="9" {{ 'disabled' if vast }}></td>
+          <td class="getal"><input type="text" name="btw_{{ loop.index0 }}" value="{{ r.btw }}" size="8" {{ 'disabled' if vast }}></td>
+          <td><select name="code_{{ loop.index0 }}" {{ 'disabled' if vast }}>
+            {% if not r.code %}<option value="">kies...</option>{% endif %}
+            {% for c in codes %}<option value="{{ c.code }}" {{ 'selected' if r.code == c.code }}>{{ c.code }} {{ c.naam }} ({{ c.rubriek }})</option>{% endfor %}
+          </select></td></tr>
+        {% endfor %}
+        {% if not v.regels %}
+        <tr><td><input type="text" name="tarief_0" value="21" size="3">%</td><td class="getal"><input type="text" name="grondslag_0" size="9"></td>
+          <td class="getal"><input type="text" name="btw_0" size="8"></td><td><select name="code_0"><option value="">kies...</option>
+          {% for c in codes %}<option value="{{ c.code }}">{{ c.code }} {{ c.naam }} ({{ c.rubriek }})</option>{% endfor %}</select></td></tr>
+        {% endif %}
+      </table>
+      {% if not vast %}<p><button class="knop" type="submit">Opslaan</button></p>{% endif %}
+    </form>
+    {% for r in v.redenen or [] %}<p class="noot">{{ r }}</p>{% endfor %}
+    {% for w in s.waarschuwingen or [] %}<p class="noot">⚠️ {{ w }}</p>{% endfor %}
+    {% endif %}
+
+    <div class="knoppenrij">
+      {% if s.status == 'klaar' %}
+        <form method="post" action="/administratie/stuk/{{ s.id }}/boeken"><button class="knop vol" type="submit">Akkoord: boeken in Exact</button></form>
+      {% endif %}
+      {% if s.status in ('nieuw', 'vraag', 'klaar', 'dubbel', 'fout') %}
+        <form method="post" action="/administratie/stuk/{{ s.id }}/negeren"><button class="knop" type="submit">Niet boeken</button></form>
+      {% endif %}
+      {% if s.status in ('genegeerd', 'dubbel', 'fout') %}
+        <form method="post" action="/administratie/stuk/{{ s.id }}/terug"><button class="knop" type="submit">{{ 'Toch boeken' if s.status == 'dubbel' else 'Weer in behandeling' }}</button></form>
+      {% endif %}
+      {% if s.status not in ('boeken', 'geboekt', 'controle') %}
+        <form method="post" action="/administratie/stuk/{{ s.id }}/opnieuw"><button class="knop" type="submit">Opnieuw uitlezen</button></form>
+      {% endif %}
+    </div>
+
+    {% if regel %}
+    <form method="post" action="/administratie/regel/{{ regel.relatie }}" class="knoppenrij">
+      <input type="hidden" name="terug" value="/administratie/stuk/{{ s.id }}">
+      <input type="hidden" name="automatisch" value="{{ '0' if regel.automatisch else '1' }}">
+      <span class="noot">Automatisch boeken voor {{ regel.naam }}: <b>{{ 'aan' if regel.automatisch else 'uit' }}</b></span>
+      <button class="knop" type="submit">{{ 'Uitzetten' if regel.automatisch else 'Aanzetten' }}</button>
+    </form>
+    {% endif %}
+  </section>
+</div>
+
+<section class="kaart">
+  <h2>Logboek van dit stuk</h2>
+  {% for l in log %}<p class="noot">{{ l.moment.strftime('%d-%m-%Y %H:%M') }} · {{ l.wat }}{% if l.door != 'buurmanitor' %} <span class="label">{{ l.door }}</span>{% endif %}</p>
+  {% else %}<p class="noot">Nog leeg.</p>{% endfor %}
+</section>
+{% endblock %}

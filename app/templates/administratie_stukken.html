@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block titel %}Stukken · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Stukken</h1>
+    <p class="motto">Facturen en bonnetjes voor Exact. Buurmanitor leest ze uit, maakt een boekingsvoorstel en vraagt jou wat hij niet zeker weet.
+      Er wordt pas geboekt als jij akkoord geeft. <a href="/administratie">Terug naar Administratie</a></p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+{% if not gekoppeld %}<p class="item urgent">Buurmanitor is niet gekoppeld met Exact. Uitlezen kan wel, boeken niet.</p>{% endif %}
+
+<div class="raster">
+  <section class="kaart">
+    <h2>Aanleveren</h2>
+    <form method="post" action="/administratie/stukken" enctype="multipart/form-data">
+      <p><input type="file" name="bestanden" multiple accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*"></p>
+      <p><input type="text" name="notitie" placeholder="Opmerking voor Buurmanitor (mag leeg), bijvoorbeeld: privé voorgeschoten" style="width:100%"></p>
+      <button class="knop vol" type="submit">Uploaden</button>
+    </form>
+    <p class="noot">Ook mogelijk: een foto of pdf naar de Telegram-bot van Buurmanitor sturen, een mailregel bij
+      <a href="/bram/regels">Post &gt; Regels</a> met "naar Administratie", en de digitale postbus van Exact (elk half uur).</p>
+  </section>
+  <section class="kaart">
+    <h2>Stand</h2>
+    <p>{% for k, n in tellers.items() | sort %}<span class="label{% if k == 'vraag' %} rood{% elif k == 'geboekt' %} groen{% endif %}">{{ status.get(k, k) }}: {{ n }}</span> {% else %}Nog geen stukken.{% endfor %}</p>
+    <p class="noot"><a href="/administratie/stukken?welke={{ 'alles' if welke == 'open' else 'open' }}">{{ 'Alles tonen, ook geboekt en niet geboekt' if welke == 'open' else 'Alleen wat nog openstaat' }}</a></p>
+  </section>
+</div>
+
+<section class="kaart">
+  <h2>{{ 'Open' if welke == 'open' else 'Alle stukken' }} ({{ rijen | length }})</h2>
+  {% if rijen %}
+  <table class="tabel">
+    <tr><th>Ontvangen</th><th>Status</th><th>Relatie</th><th>Factuur</th><th class="getal">Totaal</th><th>Wat er nog moet</th></tr>
+    {% for r in rijen %}
+    {% set g = r.gelezen or {} %}{% set v = r.voorstel or {} %}
+    <tr><td>{{ r.ontvangen.strftime('%d-%m %H:%M') }} <span class="noot">{{ r.bron }}</span></td>
+      <td><span class="label{% if r.status == 'vraag' %} rood{% elif r.status in ('geboekt',) %} groen{% endif %}">{{ status.get(r.status, r.status) }}</span></td>
+      <td><a href="/administratie/stuk/{{ r.id }}">{{ (v.relatie or {}).naam or (g.tegenpartij or {}).naam or r.naam }}</a>
+        <span class="noot">{{ v.soort or '' }}</span></td>
+      <td>{{ g.factuurnummer or '' }} <span class="noot">{{ g.factuurdatum or '' }}</span></td>
+      <td class="getal">{{ euro(g.totaal) if g.totaal else '' }}</td>
+      <td class="noot">{% if r.status == 'vraag' and r.vragen %}{{ r.vragen[0].vraag | truncate(110) }}{% elif r.status == 'klaar' %}akkoord geven{% elif r.fout %}{{ r.fout | truncate(110) }}{% elif r.exact_boekstuk %}boekstuk {{ r.exact_boekstuk }}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Niets {{ 'open' if welke == 'open' else '' }}.</p>{% endif %}
+</section>
+
+<section class="kaart">
+  <h2>Wat Buurmanitor per relatie onthoudt ({{ regels | length }})</h2>
+  <p class="noot">Na elke boeking onthoudt Buurmanitor de rekening en btw-codes voor die relatie; dat gaat voor hoe Petra boekte.
+    Zet je automatisch boeken aan, dan boekt hij facturen van die relatie zonder jouw klik als er geen vraag of waarschuwing is.</p>
+  {% if regels %}
+  <table class="tabel">
+    <tr><th>Relatie</th><th>Soort</th><th>Rekening</th><th>Btw-codes</th><th>Automatisch</th><th></th></tr>
+    {% for r in regels %}
+    <tr><td>{{ r.naam }}</td><td>{{ r.soort }}</td><td>{{ r.rekening }}</td>
+      <td class="noot">{% for t, code in (r.codes or {}).items() %}{{ t }}{{ '%' if t != 'alles' else '' }}: {{ code }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+      <td><form method="post" action="/administratie/regel/{{ r.relatie }}" class="knoppenrij">
+        <input type="hidden" name="automatisch" value="{{ '0' if r.automatisch else '1' }}">
+        <button class="knop{% if r.automatisch %} vol{% endif %}" type="submit">{{ 'aan' if r.automatisch else 'uit' }}</button></form></td>
+      <td><form method="post" action="/administratie/regel/{{ r.relatie }}" onsubmit="return confirm('Vergeten wat Buurmanitor voor deze relatie onthield?')">
+        <input type="hidden" name="actie" value="vergeten"><button class="knop" type="submit">vergeten</button></form></td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Nog niets: dit vult zich na de eerste boekingen.</p>{% endif %}
+</section>
+
+<section class="kaart">
+  <h2>Logboek</h2>
+  {% for l in log %}
+  <p class="noot">{{ l.moment.strftime('%d-%m %H:%M') }} · {% if l.stuk_id %}<a href="/administratie/stuk/{{ l.stuk_id }}">stuk {{ l.stuk_id }}</a> · {% endif %}{{ l.wat }}
+    {% if l.door != 'buurmanitor' %}<span class="label">{{ l.door }}</span>{% endif %}</p>
+  {% else %}<p class="noot">Nog leeg.</p>{% endfor %}
+</section>
+{% endblock %}

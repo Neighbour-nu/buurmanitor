@@ -8,6 +8,8 @@
   voorvoegsel ('kn:12:p'); HANDLERS[voorvoegsel](data, bericht) doet het werk en geeft terug wat er in Telegram moet
   veranderen. Alleen tikken uit de eigen chat van die bot tellen.
 - Antwoorden: een tekst als antwoord op een bericht van de bot gaat naar ANTWOORDEN (bijvoorbeeld een eigen reden).
+- Bestanden: een foto of bestand in de eigen chat gaat naar BESTANDEN (functies(bot, bericht) -> antwoord of None),
+  bijvoorbeeld een factuur voor de administratie.
   Een spraakbericht als antwoord wordt eerst uitgeschreven (kern.spraak) en telt dan als tekst; Buurmanitor laat
   in zijn antwoord zien wat hij verstond.
 - Staat er bij Telegram een webhook op een bot (bijvoorbeeld een Telegram-trigger in n8n), dan weigert Telegram
@@ -27,6 +29,7 @@ from . import config, spraak
 
 HANDLERS = {}  # voorvoegsel -> functie(data, bericht) -> {"toast": str, "tekst": str|None, "knoppen": list|None}
 ANTWOORDEN = []  # functies(op_bericht_id, tekst) -> str|None (None: niet voor mij)
+BESTANDEN = []  # functies(bot, bericht) -> str|None: een foto of bestand dat Martijn naar de bot stuurde
 
 
 def e(t):
@@ -159,6 +162,17 @@ class Bot:
                     pass
             return toast
         m = update.get("message")
+        if m and self.van_mij(m) and (m.get("photo") or m.get("document")) and BESTANDEN:
+            for functie in BESTANDEN:
+                try:
+                    uit = functie(self, m)
+                except Exception as fout:  # noqa: BLE001
+                    traceback.print_exc()
+                    uit = f"Dat ging mis: {str(fout)[:150]}"
+                if uit:
+                    self._zeg(uit, m)
+                    return uit
+            return ""
         if m and self.van_mij(m) and m.get("reply_to_message") and ANTWOORDEN and (m.get("text") or m.get("voice") or m.get("audio")):
             tekst, gehoord = m.get("text"), ""
             if not tekst:
