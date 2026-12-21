@@ -57,9 +57,6 @@ class Gegevens:
         return {22: "inkoop", 20: "verkoop"}.get(t)
 
     def dagboek(self, soort):
-        if soort == "memoriaal":
-            kandidaten = sorted(k for k, i in self.dagboeken.items() if btw._int(i.get("Type")) == 90)  # pylint: disable=protected-access
-            return "90" if "90" in kandidaten else (kandidaten[0] if kandidaten else "")
         type_ = 22 if soort == "inkoop" else 20
         kandidaten = sorted(k for k, i in self.dagboeken.items() if btw._int(i.get("Type")) == type_)  # pylint: disable=protected-access
         voorkeur = "60" if soort == "inkoop" else "70"
@@ -114,9 +111,7 @@ class Gegevens:
         return ""
 
     def rekeningschema(self, soort):
-        """Voor Claude: de resultaatrekeningen (kosten of omzet), als 'code: omschrijving'. Met soort 'alle': ook de balans."""
-        if soort == "alle":
-            return "\n".join(f"{k}: {i.get('Description') or ''}" for k, i in sorted(self.rekeningen.items()) if not i.get("IsBlocked"))
+        """Voor Claude: de resultaatrekeningen (kosten of omzet), als 'code: omschrijving'."""
         regels = []
         for k, i in sorted(self.rekeningen.items()):
             if not self.is_resultaat(k) or i.get("BalanceType") == "B":
@@ -212,70 +207,6 @@ def ander_stuk(c, stuk_id, relatie, g):
                      (stuk_id, relatie["id"], nr)).fetchone()
 
 
-# ---------------------------------------------------------------- loonjournaal (memoriaal)
-
-def loon_voorbeelden(c, gg, aantal=2):
-    """De laatste loonjournaalposten in Exact, als tekst voor Claude: 'rekening naam: debet/credit bedrag (omschrijving)'."""
-    memo = [k for k, i in gg.dagboeken.items() if btw._int(i.get("Type")) == 90]  # pylint: disable=protected-access
-    if not memo:
-        return ""
-    koppen = c.execute("""SELECT entry_id, max(datum) AS datum FROM exact_regels WHERE dagboek = ANY(%s) AND regel > 0
-                          AND (omschrijving ILIKE '%%loon%%' OR omschrijving ILIKE '%%salaris%%')
-                          GROUP BY entry_id ORDER BY max(datum) DESC LIMIT %s""", (memo, aantal)).fetchall()
-    delen = []
-    for k in koppen:
-        delen.append(f"Boeking van {k['datum']:%d-%m-%Y}:")
-        for r in c.execute("SELECT rekening, omschrijving, bedrag FROM exact_regels WHERE entry_id = %s AND regel > 0 ORDER BY regel",
-                           (k["entry_id"],)):
-            kant = "debet" if (r["bedrag"] or 0) > 0 else "credit"
-            delen.append(f"  {r['rekening']} {gg.rekening_naam(r['rekening'])}: {kant} {abs(r['bedrag'] or 0)} ({r['omschrijving']})")
-    return "\n".join(delen)
-
-
-def maken_memoriaal(c, g, a, gg):
-    hand = dict(a.get("handmatig") or {})
-    regels_in = hand.get("memo_regels") or g["regels"]
-    from .uitlezen import bedrag as _bedrag  # pylint: disable=import-outside-toplevel
-    regels, vragen = [], []
-    for r in regels_in:
-        debet, credit = abs(_bedrag(r.get("debet")) or NUL), abs(_bedrag(r.get("credit")) or NUL)
-        if not debet and not credit:
-            continue
-        regels.append({"rekening": str(r.get("rekening") or ""), "rekening_naam": gg.rekening_naam(str(r.get("rekening") or "")),
-                       "omschrijving": str(r.get("omschrijving") or "")[:60], "debet": debet, "credit": credit})
-    onbekend = [r["rekening"] or "(leeg)" for r in regels if r["rekening"] not in gg.rekeningen]
-    if onbekend:
-        vragen.append({"id": "memo_rekening", "vraag": f"Rekening {', '.join(onbekend)} bestaat niet in Exact. Kies de juiste rekening op het scherm.",
-                       "opties": [], "kiezen": True})
-    debet, credit = sum((r["debet"] for r in regels), NUL), sum((r["credit"] for r in regels), NUL)
-    if debet != credit or not regels:
-        vragen.append({"id": "memo_evenwicht", "vraag": f"De journaalpost is niet in evenwicht (debet {debet}, credit {credit}). Pas hem aan op het scherm.",
-                       "opties": [], "kiezen": True})
-    if not g.get("datum"):
-        vragen.append({"id": "memo_datum", "vraag": "Over welke maand gaat dit loonjournaal? Vul de datum in op het scherm.", "opties": [], "kiezen": True})
-    v = {"soort": "memoriaal", "dagboek": gg.dagboek("memoriaal"), "datum": hand.get("datum") or g.get("datum"),
-         "omschrijving": (hand.get("omschrijving") or g.get("omschrijving") or "Loonjournaal")[:60], "regels": regels, "relatie": None,
-         "totaal": debet, "antwoorden": a, "redenen": [], "factuurnummer": "", "automatisch": False}
-    if hand.get("datum") and vragen and vragen[-1]["id"] == "memo_datum":
-        vragen.pop()
-    if not v["dagboek"]:
-        vragen.append({"id": "memo_dagboek", "vraag": "Er is geen memoriaaldagboek in Exact gevonden.", "opties": [], "kiezen": True})
-    # dubbel: al een loonjournaalpost in dezelfde maand met hetzelfde totaal?
-    if v["datum"] and a.get("dubbel") != "toch":
-        d = dt.date.fromisoformat(v["datum"])
-        memo = [k for k, i in gg.dagboeken.items() if btw._int(i.get("Type")) == 90]  # pylint: disable=protected-access
-        r = c.execute("""SELECT boekstuk FROM exact_regels WHERE dagboek = ANY(%s) AND jaar = %s AND periode = %s AND regel > 0
-                         GROUP BY entry_id, boekstuk HAVING sum(bedrag) FILTER (WHERE bedrag > 0) = %s LIMIT 1""",
-                      (memo, d.year, d.month, debet)).fetchone() if memo else None
-        if r:
-            vragen.append({"id": "dubbel", "vraag": f"In het memoriaal van {d:%m-%Y} staat al een boeking met hetzelfde totaal (boekstuk {r['boekstuk']}). "
-                           "Is dit hetzelfde loonjournaal?", "opties": [_optie("Ja, niet boeken", "negeren"), _optie("Nee, wel boeken", "toch")]})
-    vragen = [x for x in vragen if x["id"] not in a or x["id"].startswith("memo_")]
-    if a.get("dubbel") == "negeren":
-        v["negeren"] = True
-    return v, vragen
-
-
 # ---------------------------------------------------------------- het voorstel
 
 def _optie(label, waarde):
@@ -286,8 +217,6 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
     """(voorstel, vragen) bij gelezen gegevens g, de controles daarop en de antwoorden tot nu toe."""
     gg = gg or Gegevens(c)
     a = dict(antwoorden or {})
-    if g.get("soort") == "memoriaal":
-        return maken_memoriaal(c, g, a, gg)
     hand = dict(a.get("handmatig") or {})
     if hand.get("regels"):
         from .uitlezen import (

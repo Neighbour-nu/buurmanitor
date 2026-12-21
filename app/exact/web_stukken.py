@@ -48,14 +48,12 @@ async def uploaden(request: Request):
     if not bestanden:
         return _naar("/administratie/stukken", fout="Kies een of meer bestanden.")
     notitie = str(f.get("notitie") or "")[:300]
-    soort = "loonjournaal" if f.get("soort") == "loonjournaal" else "factuur"
     nieuw, al, fouten = 0, 0, []
     with db.pool.connection() as c:
         for b in bestanden:
             data = await b.read()
             try:
-                _, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"upload:{b.filename}", notitie=notitie,
-                                                soort=soort)
+                _, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"upload:{b.filename}", notitie=notitie)
             except stukken.StukFout as e:
                 fouten.append(str(e))
                 continue
@@ -126,20 +124,6 @@ async def aanpassen(request: Request, sid: int):
         if s["status"] in ("boeken", "geboekt", "controle") or not s["gelezen"]:
             return _naar(f"/administratie/stuk/{sid}", fout="Dit stuk kan niet meer aangepast worden.")
         gg = vs.Gegevens(c)
-        if f.get("memoriaal"):
-            regels, i = [], 0
-            while f.get(f"rek_{i}") is not None and i < 40:
-                rek = str(f.get(f"rek_{i}") or "")
-                debet, credit = uitlezen.bedrag(f.get(f"debet_{i}")), uitlezen.bedrag(f.get(f"credit_{i}"))
-                if rek and (debet or credit):
-                    regels.append({"rekening": rek, "omschrijving": str(f.get(f"oms_{i}") or "")[:60],
-                                   "debet": str(abs(debet or 0)), "credit": str(abs(credit or 0))})
-                i += 1
-            datum = uitlezen.datum(f.get("datum"))
-            verwerken.handmatig(c, sid, {"memo_regels": regels, "datum": datum.isoformat() if datum else "",
-                                         "omschrijving": str(f.get("omschrijving") or "")[:60]}, "scherm")
-            verwerken.melden(c, sid)
-            return _naar(f"/administratie/stuk/{sid}", melding="Journaalpost aangepast.")
         w = {}
         relatie = str(f.get("relatie") or "")
         if relatie == "nieuw" or relatie in gg.relaties:

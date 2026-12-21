@@ -975,8 +975,6 @@ MIGRATIES = [
         door text NOT NULL DEFAULT 'buurmanitor',
         gegevens jsonb NOT NULL DEFAULT '{}')""",
     "CREATE INDEX IF NOT EXISTS adm_log_stuk ON adm_log (stuk_id, moment)",
-    # Soort stuk: een factuur of bon (inkoop of verkoop), of een loonjournaal (memoriaalboeking).
-    "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS soort text NOT NULL DEFAULT 'factuur'",
     # Voorstellen voor toewijzingsregels in Exact (vaste bankposten zonder factuur), afgeleid uit eerdere bankboekingen.
     """CREATE TABLE IF NOT EXISTS adm_toewijzing (
         id serial PRIMARY KEY,

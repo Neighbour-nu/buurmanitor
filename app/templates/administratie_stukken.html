@@ -18,8 +18,6 @@
     <h2>Aanleveren</h2>
     <form method="post" action="/administratie/stukken" enctype="multipart/form-data">
       <p><input type="file" name="bestanden" multiple accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*"></p>
-      <p><label>Soort <select name="soort"><option value="factuur">Factuur of bon</option>
-        <option value="loonjournaal">Loonjournaal of loonstroken (memoriaalboeking)</option></select></label></p>
       <p><input type="text" name="notitie" placeholder="Opmerking voor Buurmanitor (mag leeg), bijvoorbeeld: privé voorgeschoten" style="width:100%"></p>
       <button class="knop vol" type="submit">Uploaden</button>
     </form>

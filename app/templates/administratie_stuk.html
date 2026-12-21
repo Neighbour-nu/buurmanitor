@@ -51,26 +51,6 @@
     {% if v and s.status not in ('nieuw',) %}
     <h2>Boekingsvoorstel</h2>
     {% set vast = s.status in ('boeken', 'geboekt', 'controle') %}
-    {% if v.soort == 'memoriaal' %}
-    <form method="post" action="/administratie/stuk/{{ s.id }}/aanpassen">
-      <input type="hidden" name="memoriaal" value="1">
-      <p><label>Datum <input type="date" name="datum" value="{{ v.datum or '' }}" {{ 'disabled' if vast }}></label>
-        <label>Omschrijving <input type="text" name="omschrijving" value="{{ v.omschrijving or '' }}" size="40" {{ 'disabled' if vast }}></label></p>
-      <table class="tabel">
-        <tr><th>Rekening</th><th>Omschrijving</th><th class="getal">Debet</th><th class="getal">Credit</th></tr>
-        {% for r in (v.regels or []) + ([{'rekening': '', 'omschrijving': '', 'debet': '', 'credit': ''}] if not vast else []) %}
-        <tr><td><select name="rek_{{ loop.index0 }}" {{ 'disabled' if vast }}>
-            <option value="">{{ '(geen regel)' if not r.rekening else 'kies...' }}</option>
-            {% for k in rekeningen %}<option value="{{ k.code }}" {{ 'selected' if r.rekening == k.code }}>{{ k.code }} {{ k.naam }}</option>{% endfor %}
-          </select></td>
-          <td><input type="text" name="oms_{{ loop.index0 }}" value="{{ r.omschrijving }}" size="28" {{ 'disabled' if vast }}></td>
-          <td class="getal"><input type="text" name="debet_{{ loop.index0 }}" value="{{ r.debet if r.debet and r.debet != '0.00' else '' }}" size="9" {{ 'disabled' if vast }}></td>
-          <td class="getal"><input type="text" name="credit_{{ loop.index0 }}" value="{{ r.credit if r.credit and r.credit != '0.00' else '' }}" size="9" {{ 'disabled' if vast }}></td></tr>
-        {% endfor %}
-      </table>
-      {% if not vast %}<p><button class="knop" type="submit">Opslaan</button> <span class="noot">De laatste regel is leeg om er een toe te voegen.</span></p>{% endif %}
-    </form>
-    {% else %}
     <form method="post" action="/administratie/stuk/{{ s.id }}/aanpassen">
       <p><label>Soort <select name="soort" {{ 'disabled' if vast }}>
         <option value="inkoop" {{ 'selected' if v.soort == 'inkoop' }}>inkoop (dagboek {{ v.dagboek if v.soort == 'inkoop' else '60' }})</option>
@@ -103,7 +83,6 @@
       </table>
       {% if not vast %}<p><button class="knop" type="submit">Opslaan</button></p>{% endif %}
     </form>
-    {% endif %}
     {% for r in v.redenen or [] %}<p class="noot">{{ r }}</p>{% endfor %}
     {% for w in s.waarschuwingen or [] %}<p class="noot">⚠️ {{ w }}</p>{% endfor %}
     {% endif %}

@@ -27,12 +27,9 @@ POSTBUS_PER_RONDE = 10
 def uitlezen_en_voorstellen(c, sid, gg=None):
     stuk = stukken.haal(c, sid, met_data=True)
     gg = gg or vs.Gegevens(c)
-    if stuk["soort"] == "loonjournaal":
-        schema, voorbeelden = gg.rekeningschema("alle"), vs.loon_voorbeelden(c, gg)
-    else:
-        schema, voorbeelden = "Kosten:\n" + gg.rekeningschema("inkoop") + "\n\nOmzet:\n" + gg.rekeningschema("verkoop"), ""
+    schema = "Kosten:\n" + gg.rekeningschema("inkoop") + "\n\nOmzet:\n" + gg.rekeningschema("verkoop")
     try:
-        g, controles = uitlezen.lezen(c, stuk, schema, voorbeelden)
+        g, controles = uitlezen.lezen(c, stuk, schema)
     except (uitlezen.LeesFout, claude.ClaudeFout) as e:
         stukken.bewaar(c, sid, status="fout", fout=str(e)[:500])
         stukken.log(c, sid, f"uitlezen lukte niet: {e}")
@@ -190,12 +187,6 @@ def samenvatting(stuk):
     e = telegram.e
     g = stuk["gelezen"] or {}
     v = stuk["voorstel"] or {}
-    if (v.get("soort") or g.get("soort")) == "memoriaal":
-        regels = [f"📒 <b>{e(v.get('omschrijving') or g.get('omschrijving') or 'Loonjournaal')}</b> · memoriaal · {v.get('datum') or ''}"]
-        for r in v.get("regels") or []:
-            regels.append(f"· {e(r['rekening'])} {e(r.get('rekening_naam'))}: " + (f"debet {_euro(r['debet'])}" if float(r["debet"] or 0)
-                                                                                 else f"credit {_euro(r['credit'])}"))
-        return "\n".join(regels + [_slot(stuk)])
     rel = (v.get("relatie") or {}).get("naam") or (g.get("tegenpartij") or {}).get("naam") or stuk["naam"]
     soort = {"inkoop": "inkoop", "verkoop": "verkoop"}.get(v.get("soort") or g.get("soort"), "stuk")
     regels = [f"🧾 <b>{e(rel)}</b> · {soort}" + (f" · {_euro(g.get('totaal'))}" if g.get("totaal") not in (None, "") else ""),

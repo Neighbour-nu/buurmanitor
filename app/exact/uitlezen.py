@@ -127,22 +127,6 @@ Bedragen als getallen met een punt als decimaalteken. Verzin niets: wat niet op 
 Als het bedrag zonder btw en de btw niet apart vermeld staan (een bonnetje), reken ze uit met het tarief dat erop staat."""
 
 
-LOON = """Je leest een loonjournaal of loonstroken uit een salarispakket voor de boekhouding van Neighbour Holding B.V.
-Maak daarvan de journaalpost voor het memoriaal. Geef ALLEEN een JSON-object terug, zonder uitleg eromheen:
-{
- "soort": "memoriaal",
- "periode": "JJJJ-MM (de maand van de lonen)",
- "datum": "JJJJ-MM-DD (laatste dag van die maand)",
- "omschrijving": "Loonjournaal <maand> <jaar>",
- "regels": [{"rekening": "rekeningcode uit het rekeningschema", "omschrijving": "kort, bijvoorbeeld Bruto loon M. Buurman", "debet": bedrag of 0, "credit": bedrag of 0}],
- "twijfel": "wat je niet zeker weet, anders leeg"
-}
-Kosten (bruto lonen, werkgeverslasten, pensioenpremie werkgever) staan debet; wat nog betaald moet worden (netto lonen,
-af te dragen loonheffing, pensioenpremie) staat credit. Het totaal debet moet precies gelijk zijn aan het totaal credit.
-Gebruik bij voorkeur dezelfde rekeningen als in de eerdere loonjournaalposten hieronder. Bedragen als getallen met een
-punt als decimaalteken. Verzin niets."""
-
-
 def _blok(mime, data):
     b64 = base64.standard_b64encode(data).decode()
     if mime == "application/pdf":
@@ -161,10 +145,8 @@ def json_uit(tekst):
         raise LeesFout("Claude gaf gegevens terug die ik niet kan lezen.") from e
 
 
-def met_claude(c, mime, data, rekeningschema="", notitie="", soort="factuur", voorbeelden=""):
-    systeem = (LOON if soort == "loonjournaal" else INSTRUCTIE) + ("\n\nRekeningschema (code: omschrijving):\n" + rekeningschema if rekeningschema else "")
-    if voorbeelden:
-        systeem += "\n\nEerdere loonjournaalposten in Exact:\n" + voorbeelden
+def met_claude(c, mime, data, rekeningschema="", notitie=""):
+    systeem = INSTRUCTIE + ("\n\nRekeningschema (code: omschrijving):\n" + rekeningschema if rekeningschema else "")
     vraag = "Lees dit stuk uit." + (f" Opmerking van Martijn bij het aanleveren: {notitie}" if notitie else "")
     tekst = claude.gesprek(c, "administratie", systeem, [{"role": "user", "content": [_blok(mime, data), {"type": "text", "text": vraag}]}],
                            model=config.CLAUDE_MODEL, max_tokens=2000, timeout=180, inspanning="low")
@@ -173,42 +155,9 @@ def met_claude(c, mime, data, rekeningschema="", notitie="", soort="factuur", vo
     return g
 
 
-def normaliseer_memoriaal(g):
-    """Een loonjournaal: regels met rekening, debet en credit als Decimal. Pure functie."""
-    g = dict(g or {})
-    regels = []
-    for r in g.get("regels") or []:
-        debet, credit = abs(bedrag(r.get("debet")) or NUL), abs(bedrag(r.get("credit")) or NUL)
-        if not debet and not credit:
-            continue
-        regels.append({"rekening": str(r.get("rekening") or "").strip(), "omschrijving": str(r.get("omschrijving") or "").strip()[:60],
-                       "debet": debet, "credit": credit})
-    d = datum(g.get("datum"))
-    if not d and re.match(r"^\d{4}-\d{2}$", str(g.get("periode") or "")):
-        j, m = (int(x) for x in g["periode"].split("-"))
-        d = (dt.date(j + (m == 12), m % 12 + 1, 1) - dt.timedelta(days=1)) if 1 <= m <= 12 else None
-    return {"soort": "memoriaal", "datum": d.isoformat() if d else "", "omschrijving": str(g.get("omschrijving") or "Loonjournaal").strip()[:60],
-            "regels": regels, "twijfel": str(g.get("twijfel") or ""), "bron": g.get("bron") or "claude",
-            "totaal": sum((r["debet"] for r in regels), NUL), "tegenpartij": {"naam": ""}, "factuurnummer": "", "factuurdatum": d.isoformat() if d else ""}
-
-
-def controleren_memoriaal(g):
-    uit = []
-    if not g["regels"]:
-        uit.append("Ik vond geen regels voor de journaalpost.")
-    debet, credit = sum((r["debet"] for r in g["regels"]), NUL), sum((r["credit"] for r in g["regels"]), NUL)
-    if debet != credit:
-        uit.append(f"De journaalpost is niet in evenwicht: debet {debet}, credit {credit}.")
-    if not g["datum"]:
-        uit.append("Ik vond niet over welke maand het gaat.")
-    return uit
-
-
 def normaliseer(g):
     """Bedragen als Decimal, datums als tekst JJJJ-MM-DD, lege velden gevuld. Pure functie."""
     g = dict(g or {})
-    if g.get("soort") == "memoriaal":
-        return normaliseer_memoriaal(g)
     g["soort"] = g.get("soort") if g.get("soort") in ("inkoop", "verkoop", "geen_factuur") else "inkoop"
     g["creditnota"] = bool(g.get("creditnota"))
     tp = dict(g.get("tegenpartij") or {})
@@ -249,8 +198,6 @@ def normaliseer(g):
 
 def controleren(g):
     """Wat niet klopt aan de gelezen gegevens, als lijst met zinnen. Pure functie."""
-    if g.get("soort") == "memoriaal":
-        return controleren_memoriaal(g)
     uit = []
     if g["soort"] == "geen_factuur":
         return ["Dit lijkt geen factuur of bon."]
@@ -278,15 +225,10 @@ def controleren(g):
     return uit
 
 
-def lezen(c, stuk, rekeningschema="", voorbeelden=""):
+def lezen(c, stuk, rekeningschema=""):
     """Gegevens en waarschuwingen van een stuk (met data)."""
     data = bytes(stuk["data"] or b"")
-    if stuk.get("soort") == "loonjournaal":
-        if stuk["mime"] == "application/xml":
-            raise LeesFout("Een loonjournaal kan ik lezen als pdf of foto, niet als xml.")
-        g = met_claude(c, stuk["mime"], data, rekeningschema, stuk.get("notitie") or "", "loonjournaal", voorbeelden)
-        g["soort"] = "memoriaal"
-    elif stuk["mime"] == "application/xml":
+    if stuk["mime"] == "application/xml":
         if not is_ubl(data):
             raise LeesFout("Dit xml-bestand is geen e-factuur (UBL).")
         g = ubl(data)

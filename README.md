@@ -211,10 +211,7 @@ Afschriften > Af te handelen), want dat kan niet via de API. Anders: factuur ont
 factuur die bij een betaling is geüpload, wordt als betaald gezien en gecontroleerd op bedrag en richting. Bankkosten,
 belasting en eigen rekening zet Martijn op "geen factuur nodig" (tabel `adm_bank`).
 
-Loonjournaal: bij het uploaden "Loonjournaal of loonstroken" kiezen. Claude leest het (met de laatste
-loonjournaalposten uit Exact als voorbeeld) en maakt een memoriaalboeking: debet en credit per rekening, in evenwicht.
-Na akkoord boekt Buurmanitor die via GeneralJournalEntries in het memoriaal (dagboek type 90), met het bestand als
-document. Een loonjournaal met hetzelfde totaal in dezelfde maand geeft eerst een vraag.
+Loonjournaalposten boekt Buurmanitor niet: die verwerkt de accountant (ZAAM) aan het eind van het jaar in Exact.
 
 Toewijzingsregels (Administratie > Toewijzingsregels): vaste bankposten zonder factuur (salaris, belasting, eigen
 rekening, bankkosten). Buurmanitor kijkt hoe de bankregels van de laatste anderhalf jaar verwerkt zijn: komt dezelfde
