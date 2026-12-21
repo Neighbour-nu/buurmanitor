@@ -227,6 +227,11 @@ passende bestanden erbij (zelfde bedrag, naam in de bestandsnaam of bovenaan de 
 knop Koppelen. Met automatisch koppelen gaat een factuur die duidelijk past (bedrag en naam, en geen tweede kandidaat
 die bijna even goed is) meteen als stuk naar die betaling; boeken gebeurt ook dan pas na akkoord.
 
+Relatie aanvullen: op de pagina van een stuk staat wat de factuur zegt naast wat Exact van de relatie weet (btw-nummer,
+KvK, adres, e-mail, IBAN). Met de knop Aanvullen in Exact vult Buurmanitor alleen lege velden in (een PUT op de
+relatie) en voegt hij het IBAN toe als dat er nog niet is. Wat al in Exact staat, wordt nooit overschreven; vlak voor
+het aanvullen leest Buurmanitor de relatie opnieuw uit Exact.
+
 De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
 gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 

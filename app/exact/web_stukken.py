@@ -18,6 +18,7 @@ from . import (
     uitlezen,
     verwerken,
 )
+from . import relatie as exact_relatie
 from . import voorstel as vs
 
 router = APIRouter()
@@ -92,9 +93,26 @@ def stuk(request: Request, sid: int, melding: str = "", fout: str = ""):
         regel = c.execute("SELECT * FROM adm_regels WHERE relatie = %s", (rel_id,)).fetchone() if rel_id else None
         log = stukken.logboek(c, sid, 50)
         voorbeeld = boeken.voorbeeld(c, sid) if s["status"] in ("klaar", "vraag", "fout") else None
+        aanvulling = exact_relatie.voorstel(c, s) if s["gelezen"] else None
     return templates.TemplateResponse(request, "administratie_stuk.html", ctx(
         request, "administratie", s=s, g=s["gelezen"] or {}, v=s["voorstel"] or {}, relaties=relaties, rekeningen=rekeningen, codes=codes,
-        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout, voorbeeld=voorbeeld))
+        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout, voorbeeld=voorbeeld, aanvulling=aanvulling))
+
+
+@router.post("/administratie/stuk/{sid}/relatie-aanvullen")
+async def relatie_aanvullen(request: Request, sid: int):
+    """Na akkoord (de klik): lege velden van de relatie in Exact invullen met de gegevens van de factuur."""
+    controleer_herkomst(request)
+
+    def doe():
+        with db.pool.connection() as c:
+            _stuk_of_404(c, sid)
+            return exact_relatie.aanvullen(c, sid, "scherm")
+    try:
+        uit = await asyncio.to_thread(doe)
+    except api.ExactFout as e:
+        return _naar(f"/administratie/stuk/{sid}", fout=f"Aanvullen lukte niet: {e}")
+    return _naar(f"/administratie/stuk/{sid}", melding=uit)
 
 
 @router.get("/administratie/stuk/{sid}/bestand")

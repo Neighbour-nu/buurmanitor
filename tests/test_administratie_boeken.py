@@ -138,6 +138,9 @@ class NepExact:
         pad = url.path.removeprefix(f"/api/v1/{D}/")
         if url.path.startswith("/docs/download"):
             return 200, {}, b"%PDF-1.4 postbus"
+        if verzoek.get_method() == "PUT":
+            self.posts.append(("PUT " + urllib.parse.unquote(pad), json.loads(verzoek.data)))
+            return 204, {}, b""
         if verzoek.get_method() == "POST":
             body = json.loads(verzoek.data)
             self.posts.append((pad, body))
@@ -154,6 +157,11 @@ class NepExact:
                 return 201, {}, json.dumps({"d": {"EntryID": eid, "EntryNumber": nr}}).encode()
             return 201, {}, json.dumps({"d": {"ID": "ffffffff-0000-0000-0000-000000000001"}}).encode()
         filt = (q.get("$filter") or [""])[0]
+        if pad == "crm/Accounts":
+            return 200, {}, json.dumps({"d": {"results": [{"ID": KPN_ID, "Code": "  100", "Name": "KPN B.V.", "VATNumber": "NL009292056B01",
+                                                           "City": "Den Haag", "AddressLine1": "", "Postcode": ""}]}}).encode()
+        if pad == "crm/BankAccounts":
+            return 200, {}, json.dumps({"d": {"results": []}}).encode()
         if pad == "documents/DocumentTypes":
             return 200, {}, json.dumps({"d": {"results": [{"ID": 20, "Description": "Inkoopfactuur"}, {"ID": 10, "Description": "Verkoopfactuur"}]}}).encode()
         if pad == "documents/Documents":
@@ -654,3 +662,35 @@ def test_pdf_met_bom():
     assert uitlezen.pdf_schoon(b"%PDF-1.7") == b"%PDF-1.7"
     with pytest.raises(uitlezen.LeesFout):
         uitlezen.pdf_schoon(b"<html>geen pdf</html>")
+
+
+def test_relatie_verschillen():
+    from app.exact import relatie  # pylint: disable=import-outside-toplevel
+    v = relatie.verschillen({"VATNumber": "NL 0092.92.056 B01", "City": "Den Haag", "Email": ""},
+                            {"btw_nummer": "NL009292056B01", "plaats": "Rotterdam", "email": "factuur@kpn.com", "kvk": ""})
+    assert [(x["veld"], x["actie"]) for x in v] == [("VATNumber", "gelijk"), ("City", "anders"), ("Email", "aanvullen")]
+
+
+def test_relatie_aanvullen(klant, exact):
+    from app.exact import (  # pylint: disable=import-outside-toplevel
+        relatie,
+        stukken,
+        verwerken,
+    )
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "kpn9.xml", "application/xml", ubl_factuur("F2026-1901"))
+        verwerken.ronde(c)
+        vs_ = relatie.voorstel(c, stukken.haal(c, sid))
+        acties = {x["veld"]: x["actie"] for x in vs_["velden"]}
+        assert acties["AddressLine1"] == "aanvullen" and acties["VATNumber"] == "gelijk" and acties["IBAN"] == "aanvullen"
+    r = klant.get(f"/administratie/stuk/{sid}", headers=KOP)
+    assert "Relatie KPN B.V. aanvullen in Exact" in r.text and "Aanvullen in Exact" in r.text
+    r = klant.post(f"/administratie/stuk/{sid}/relatie-aanvullen", headers=FORM, follow_redirects=False)
+    assert "aangevuld in Exact" in urllib.parse.unquote_plus(r.headers["location"])
+    put = [x for x in exact.posts if x[0].startswith("PUT ")]
+    assert len(put) == 1 and put[0][0] == f"PUT crm/Accounts(guid'{KPN_ID}')"
+    # alleen lege velden: Plaats (Den Haag) en btw-nummer blijven staan
+    assert put[0][1] == {"AddressLine1": "Wilhelminakade 123", "Postcode": "3072 AP", "Country": "NL"}
+    assert ("crm/BankAccounts", {"Account": KPN_ID, "BankAccount": "NL00BANK0123456789", "BankAccountHolderName": "KPN B.V."}) in exact.posts
+    with _c() as c:
+        assert c.execute("SELECT gegevens->>'Postcode' AS p FROM exact_stam WHERE soort = 'relatie' AND sleutel = %s", (KPN_ID,)).fetchone()["p"] == "3072 AP"

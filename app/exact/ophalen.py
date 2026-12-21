@@ -22,7 +22,8 @@ STAM = {
     "btwcode": ("/{d}/vat/VATCodes", ("ID,Code,Description,Percentage,Type,VATTransactionType,Charged,EUSalesListing,"
                                      "GLToClaimCode,GLToPayCode,IsBlocked"), "Code"),
     "dagboek": ("/{d}/financial/Journals", "ID,Code,Description,Type,GLAccountCode,GLAccountDescription,BankAccountIBAN", "Code"),
-    "relatie": ("/{d}/bulk/CRM/Accounts", "ID,Code,Name,VATNumber,ChamberOfCommerce,IsSupplier,IsSales,City,Website,Email", "ID"),
+    "relatie": ("/{d}/bulk/CRM/Accounts", ("ID,Code,Name,VATNumber,ChamberOfCommerce,IsSupplier,IsSales,"
+                                                "AddressLine1,Postcode,City,Country,Website,Email"), "ID"),
     "aangifte": ("/{d}/read/financial/Returns", ("DocumentID,Amount,Currency,Description,DueDate,Frequency,Period,"
                                                 "PeriodDescription,Status,Type,Year"), "DocumentID"),
     # Openstaande posten: facturen die nog niet (helemaal) betaald of afgeletterd zijn. Om bankregels naast te leggen.

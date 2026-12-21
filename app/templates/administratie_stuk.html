@@ -189,6 +189,26 @@
 </section>
 {% endif %}
 
+{% if aanvulling and aanvulling.velden %}
+<section class="kaart" id="relatie">
+  <h2>Relatie {{ aanvulling.relatie.naam }} aanvullen in Exact</h2>
+  <p class="noot">Wat op de factuur staat, naast wat Exact van deze relatie weet. Alleen lege velden worden ingevuld; wat al in Exact staat,
+    blijft staan. Er gebeurt pas iets als je op Aanvullen klikt.</p>
+  <table class="tabel">
+    <tr><th>Veld</th><th>Nu in Exact</th><th>Op de factuur</th><th></th></tr>
+    {% for x in aanvulling.velden %}
+    <tr><td>{{ x.label }}</td><td>{{ x.exact or ('(nog niet bekend)' if x.veld == 'IBAN' else '(leeg)') }}</td><td>{{ x.factuur }}</td>
+      <td>{% if x.actie == 'aanvullen' %}<span class="label groen">{{ 'toevoegen als hij er nog niet is' if x.veld == 'IBAN' else 'wordt ingevuld' }}</span>
+        {% elif x.actie == 'anders' %}<span class="label rood">anders: Exact blijft zo</span>{% else %}<span class="noot">gelijk</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% if aanvulling.iets %}
+  <form method="post" action="/administratie/stuk/{{ s.id }}/relatie-aanvullen" onsubmit="this.querySelector('button').disabled = true">
+    <button class="knop vol" type="submit">Aanvullen in Exact</button></form>
+  {% else %}<p class="noot">Niets aan te vullen.</p>{% endif %}
+</section>
+{% endif %}
+
 <section class="kaart">
   <h2>Logboek van dit stuk</h2>
   {% for l in log %}<p class="noot">{{ l.moment.strftime('%d-%m-%Y %H:%M') }} · {{ l.wat }}{% if l.door != 'buurmanitor' %} <span class="label">{{ l.door }}</span>{% endif %}</p>

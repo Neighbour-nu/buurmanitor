@@ -7,9 +7,10 @@ Regels van Exact waar deze module zich aan houdt:
   de schermen en de planner hetzelfde token gebruiken.
 - Maximaal 60 aanroepen per minuut per administratie: wij houden 50 aan. Bij 429 wachten we tot de limiet vrij is.
 - Tussen 04.00 en 04.30 uur is er onderhoud; de planner haalt daarna op.
-- Schrijven (fase 3) kan alleen met schrijf(): een POST die iets toevoegt. Er is geen PUT of DELETE: Buurmanitor
-  wijzigt en verwijdert nooit iets in Exact. Een POST wordt nooit blind herhaald: valt de verbinding weg, dan geeft
-  schrijf() een Onzeker-fout en kijkt de aanroeper eerst of de boeking er al staat.
+- Schrijven (fase 3) gaat met schrijf(): een POST die iets toevoegt. Een POST wordt nooit blind herhaald: valt de
+  verbinding weg, dan geeft schrijf() een Onzeker-fout en kijkt de aanroeper eerst of de boeking er al staat.
+- Wijzigen kan alleen met aanvullen(): een PUT op een relatie die lege velden invult, na akkoord van Martijn. Er is
+  geen DELETE: Buurmanitor verwijdert nooit iets in Exact, en overschrijft nooit een gevuld veld.
 """
 import collections
 import datetime as dt
@@ -88,7 +89,7 @@ def _open(verzoek, timeout):
         return r.status, dict(r.headers), r.read()
 
 
-def _http(url, data=None, headers=None, timeout=60, pogingen=3, json_data=None):
+def _http(url, data=None, headers=None, timeout=60, pogingen=3, json_data=None, methode=None):
     kop = {"User-Agent": AGENT, "Accept": "application/json", **(headers or {})}
     schrijven = json_data is not None
     if schrijven:
@@ -100,7 +101,7 @@ def _http(url, data=None, headers=None, timeout=60, pogingen=3, json_data=None):
     for poging in range(pogingen):
         _wacht_op_beurt()
         try:
-            _, _koppen, ruw = _open(urllib.request.Request(url, data=data, headers=kop, method="POST" if data else "GET"), timeout)
+            _, _koppen, ruw = _open(urllib.request.Request(url, data=data, headers=kop, method=methode or ("POST" if data else "GET")), timeout)
             break
         except urllib.error.HTTPError as e:
             tekst = e.read()[:2000].decode("utf-8", "replace")
@@ -235,6 +236,11 @@ def schrijf(c, pad, gegevens):
     door Exact geweigerd, dus niet aangekomen); bij een netwerkfout of 5xx een Onzeker-fout."""
     j = _http(_url(pad), headers={"Authorization": "Bearer " + toegang(c)}, json_data=gegevens, timeout=90)
     return j.get("d", j) if isinstance(j, dict) else j
+
+
+def aanvullen(c, pad, gegevens):
+    """Eén PUT op een bestaand record (alleen gebruikt om lege velden van een relatie in te vullen, na akkoord)."""
+    _http(_url(pad), headers={"Authorization": "Bearer " + toegang(c)}, json_data=gegevens, timeout=60, methode="PUT")
 
 
 def download(c, url):
