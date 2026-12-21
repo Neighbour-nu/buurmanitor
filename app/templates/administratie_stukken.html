@@ -43,7 +43,11 @@
         <span class="noot">{{ v.soort or '' }}</span></td>
       <td>{{ g.factuurnummer or '' }} <span class="noot">{{ g.factuurdatum or '' }}</span></td>
       <td class="getal">{{ euro(g.totaal) if g.totaal else '' }}</td>
-      <td class="noot">{% if r.status == 'vraag' and r.vragen %}{{ r.vragen[0].vraag | truncate(110) }}{% elif r.status == 'klaar' %}akkoord geven{% elif r.fout %}{{ r.fout | truncate(110) }}{% elif r.exact_boekstuk %}boekstuk {{ r.exact_boekstuk }}{% endif %}</td></tr>
+      <td class="noot">{% if r.status == 'vraag' and r.vragen %}{{ r.vragen[0].vraag | truncate(110) }}
+        <a class="knop" href="/administratie/stuk/{{ r.id }}">Beantwoorden</a>
+        {% elif r.status == 'klaar' %}<a class="knop vol" href="/administratie/stuk/{{ r.id }}#akkoord">Bekijken en akkoord geven</a>
+        {% elif r.fout %}{{ r.fout | truncate(110) }} <a href="/administratie/stuk/{{ r.id }}">bekijken</a>
+        {% elif r.exact_boekstuk %}boekstuk {{ r.exact_boekstuk }}{% else %}<a href="/administratie/stuk/{{ r.id }}">bekijken</a>{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% else %}<p class="noot">Niets {{ 'open' if welke == 'open' else '' }}.</p>{% endif %}

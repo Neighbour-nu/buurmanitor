@@ -13,7 +13,7 @@ import datetime as dt
 import json
 from decimal import Decimal
 
-from . import api, stukken
+from . import api, btw, stukken
 from . import voorstel as vs
 
 NUL = Decimal("0.00")
@@ -255,3 +255,81 @@ def boeken(c, sid, door="martijn"):
         if isinstance(e, BoekFout):
             return f"niet geboekt: {e}"
         raise
+
+
+def voorbeeld(c, sid):
+    """Wat er in Exact gebeurt als Martijn akkoord geeft, zonder iets naar Exact te sturen. Voor het scherm."""
+    from . import uitlezen  # pylint: disable=import-outside-toplevel
+    stuk = stukken.haal(c, sid)
+    if not stuk["gelezen"]:
+        return None
+    gg = vs.Gegevens(c)
+    g = uitlezen.normaliseer(stuk["gelezen"])
+    v, vragen = vs.maken(c, sid, g, (stuk["voorstel"] or {}).get("antwoorden") or {}, stuk["waarschuwingen"] or [], gg)
+    inkoop = v["soort"] == "inkoop"
+    rel = v.get("relatie") or {}
+    uit = {"stappen": [], "kop": [], "regels": [], "journaal": [], "fout": ""}
+    if vragen:
+        uit["fout"] = "Eerst de vragen beantwoorden: " + vragen[0]["vraag"]
+    if rel.get("nieuw"):
+        gr = rel.get("gegevens") or {}
+        details = ", ".join(x for x in (f"btw {gr.get('btw_nummer')}" if gr.get("btw_nummer") else "", f"kvk {gr.get('kvk')}" if gr.get("kvk") else "",
+                                        gr.get("land") or "NL", f"IBAN {gr.get('iban')}" if gr.get("iban") else "") if x)
+        uit["stappen"].append(f"Nieuwe {'leverancier' if inkoop else 'klant'} aanmaken in Exact: {rel.get('naam')} ({details}).")
+    if v.get("factuurnummer") and rel:
+        uit["stappen"].append(f"Eerst in Exact kijken of factuur {v['factuurnummer']} van {rel.get('naam')} er al staat. Zo ja: niet boeken.")
+    if stuk["bron"] == "postbus" and stuk["exact_document"]:
+        uit["stappen"].append("Het document uit de digitale postbus aan de boeking koppelen (geen nieuw document).")
+    else:
+        uit["stappen"].append(f"De {('pdf' if stuk['mime'] == 'application/pdf' else 'het bestand')} {stuk['naam']} als document "
+                              f"'{'Inkoopfactuur' if inkoop else 'Verkoopfactuur'}' in Exact zetten en aan de boeking koppelen.")
+    dagboek = gg.dagboeken.get(v.get("dagboek")) or {}
+    uit["stappen"].append(f"De boeking toevoegen in dagboek {v.get('dagboek')} {dagboek.get('Description') or ''}, met status open, "
+                          "zoals Petra boekt.")
+    uit["stappen"].append("De boeking teruglezen uit Exact en de bedragen vergelijken. Wijkt iets af, dan zie je dat hier en in Telegram.")
+    if v.get("rekening") and rel:
+        uit["stappen"].append(f"Onthouden: {rel.get('naam')} voortaan op {v['rekening']} {v.get('rekening_naam') or ''} met dezelfde btw-codes.")
+    uit["stappen"].append("Er wordt niets gewijzigd of verwijderd in Exact, en er wordt niets betaald.")
+    uit["kop"] = [("Dagboek", f"{v.get('dagboek')} {dagboek.get('Description') or ''}"),
+                  ("Soort", ("Inkoopcreditnota" if v.get("creditnota") else "Inkoopfactuur") if inkoop else
+                   ("Verkoopcreditnota" if v.get("creditnota") else "Verkoopfactuur")),
+                  ("Leverancier" if inkoop else "Klant", f"{rel.get('naam') or '?'}" + (f" ({rel['code']})" if rel.get("code") else " (nieuw)")),
+                  ("Factuurdatum", v.get("datum") or "?"), ("Vervaldatum", v.get("vervaldatum") or "volgens de betalingsconditie in Exact"),
+                  ("Uw ref. (factuurnummer)", v.get("factuurnummer") or "(leeg)"), ("Omschrijving", v.get("omschrijving") or "")]
+    if inkoop and v.get("betaalkenmerk"):
+        uit["kop"].append(("Betalingskenmerk", v["betaalkenmerk"]))
+    teken = Decimal(-1) if v.get("creditnota") else Decimal(1)
+    tegen = Decimal(0)
+    btw_reks = {}
+    for r in v["regels"]:
+        info = gg.code_info(r["code"])
+        uit["regels"].append({"rekening": r["rekening"], "naam": gg.rekening_naam(r["rekening"]), "omschrijving": v.get("omschrijving") or "",
+                              "code": r["code"], "code_naam": r.get("code_naam") or "", "bedrag": r["bedrag_exact"],
+                              "btw": r["btw_exact"] if r["btw_exact"] is not None else "Exact rekent", "rubriek": r.get("rubriek")})
+        uit["journaal"].append((r["rekening"], gg.rekening_naam(r["rekening"]), r["grondslag"] * teken))
+        tegen += r["grondslag"] + r["btw"]
+        if r.get("code_type") == "V":
+            perc = Decimal(str(info.get("Percentage") or 0))
+            perc = perc if perc < 1 else perc / 100
+            verlegd = (r["grondslag"] * perc).quantize(Decimal("0.01")) * teken
+            for veld, factor in (("GLToClaimCode", 1), ("GLToPayCode", -1)):
+                rek = str(info.get(veld) or "").strip()
+                if rek:
+                    btw_reks[rek] = btw_reks.get(rek, Decimal(0)) + verlegd * factor
+        elif r["btw"]:
+            rek = str(info.get("GLToClaimCode" if inkoop else "GLToPayCode") or "").strip() or "?"
+            btw_reks[rek] = btw_reks.get(rek, Decimal(0)) + r["btw"] * teken
+    for rek, bedrag in btw_reks.items():
+        uit["journaal"].append((rek, gg.rekening_naam(rek) or "btw", bedrag))
+    tegen_type = 22 if inkoop else 20
+    tegen_rek = next((k for k, i in sorted(gg.rekeningen.items()) if btw._int(i.get("Type")) == tegen_type), "")  # pylint: disable=protected-access
+    uit["journaal"].append((tegen_rek, f"{gg.rekening_naam(tegen_rek) or ('Crediteuren' if inkoop else 'Debiteuren')} ({rel.get('naam') or '?'})",
+                            -tegen * teken))
+    # inkoop: kosten en btw debet, crediteuren credit; verkoop andersom
+    uit["journaal"] = [{"rekening": rek, "naam": naam, "debet": b if (b > 0) == inkoop and b else None,
+                        "credit": abs(b) if (b > 0) != inkoop and b else None} for rek, naam, b in uit["journaal"]]
+    try:
+        boeking(gg, v, rel.get("id") or "(nieuw)", None)
+    except BoekFout as e:
+        uit["fout"] = uit["fout"] or str(e)
+    return uit

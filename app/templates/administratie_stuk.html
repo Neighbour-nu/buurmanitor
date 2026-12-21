@@ -89,7 +89,7 @@
 
     <div class="knoppenrij">
       {% if s.status == 'klaar' %}
-        <form method="post" action="/administratie/stuk/{{ s.id }}/boeken"><button class="knop vol" type="submit">Akkoord: boeken in Exact</button></form>
+        <a class="knop vol" href="#akkoord">Bekijk wat er in Exact gebeurt en geef akkoord</a>
       {% endif %}
       {% if s.status in ('nieuw', 'vraag', 'klaar', 'dubbel', 'fout') %}
         <form method="post" action="/administratie/stuk/{{ s.id }}/negeren"><button class="knop" type="submit">Niet boeken</button></form>
@@ -112,6 +112,41 @@
     {% endif %}
   </section>
 </div>
+
+{% if voorbeeld %}
+<section class="kaart" id="akkoord">
+  <h2>Dit gebeurt er in Exact als je akkoord geeft</h2>
+  <ol>{% for st in voorbeeld.stappen %}<li>{{ st }}</li>{% endfor %}</ol>
+  <h3>De boeking zoals Buurmanitor hem invoert</h3>
+  <table class="tabel">
+    {% for label, waarde in voorbeeld.kop %}<tr><th>{{ label }}</th><td>{{ waarde }}</td></tr>{% endfor %}
+  </table>
+  <table class="tabel">
+    <tr><th>Grootboekrekening</th><th>Omschrijving</th><th>Btw-code</th><th class="getal">Bedrag</th><th class="getal">Btw-bedrag</th></tr>
+    {% for r in voorbeeld.regels %}
+    <tr><td>{{ r.rekening }} {{ r.naam }}</td><td>{{ r.omschrijving }}</td><td>{{ r.code }} {{ r.code_naam }}{% if r.rubriek %} <span class="noot">(rubriek {{ r.rubriek }})</span>{% endif %}</td>
+      <td class="getal">{{ euro(r.bedrag) }}</td><td class="getal">{{ euro(r.btw) if r.btw != 'Exact rekent' else r.btw }}</td></tr>
+    {% endfor %}
+  </table>
+  <h3>Wat daardoor in het grootboek komt</h3>
+  <table class="tabel">
+    <tr><th>Rekening</th><th class="getal">Debet</th><th class="getal">Credit</th></tr>
+    {% for j in voorbeeld.journaal %}
+    <tr><td>{{ j.rekening }} {{ j.naam }}</td><td class="getal">{{ euro(j.debet) if j.debet else '' }}</td><td class="getal">{{ euro(j.credit) if j.credit else '' }}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="noot">Zo verwerkt Exact een boeking met deze btw-codes. Na het boeken controleert Buurmanitor of de bedragen in Exact hiermee kloppen.</p>
+  {% if voorbeeld.fout %}
+    <p class="item urgent">Nog niet klaar om te boeken: {{ voorbeeld.fout }}</p>
+  {% elif s.status == 'klaar' %}
+    <div class="knoppenrij">
+      <form method="post" action="/administratie/stuk/{{ s.id }}/boeken" onsubmit="this.querySelector('button').disabled = true">
+        <button class="knop vol" type="submit">Akkoord: boeken in Exact</button></form>
+      <form method="post" action="/administratie/stuk/{{ s.id }}/negeren"><button class="knop" type="submit">Niet boeken</button></form>
+    </div>
+  {% endif %}
+</section>
+{% endif %}
 
 <section class="kaart">
   <h2>Logboek van dit stuk</h2>

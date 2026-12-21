@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, stukken, uitlezen, verwerken
+from . import api, boeken, stukken, uitlezen, verwerken
 from . import voorstel as vs
 
 router = APIRouter()
@@ -81,9 +81,10 @@ def stuk(request: Request, sid: int, melding: str = "", fout: str = ""):
         rel_id = ((s["voorstel"] or {}).get("relatie") or {}).get("id")
         regel = c.execute("SELECT * FROM adm_regels WHERE relatie = %s", (rel_id,)).fetchone() if rel_id else None
         log = stukken.logboek(c, sid, 50)
+        voorbeeld = boeken.voorbeeld(c, sid) if s["status"] in ("klaar", "vraag", "fout") else None
     return templates.TemplateResponse(request, "administratie_stuk.html", ctx(
         request, "administratie", s=s, g=s["gelezen"] or {}, v=s["voorstel"] or {}, relaties=relaties, rekeningen=rekeningen, codes=codes,
-        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout))
+        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout, voorbeeld=voorbeeld))
 
 
 @router.get("/administratie/stuk/{sid}/bestand")

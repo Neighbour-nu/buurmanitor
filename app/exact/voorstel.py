@@ -156,17 +156,19 @@ def patroon(c, gg, relatie_code, soort):
         return [], 0
     rijen = c.execute("""WITH koppen AS (SELECT DISTINCT entry_id FROM exact_regels
                                           WHERE relatie_code = %s AND dagboek = ANY(%s) AND datum >= now() - interval '2 years')
-                         SELECT r.rekening, r.btw_code, count(DISTINCT r.entry_id) AS n FROM exact_regels r JOIN koppen USING (entry_id)
-                         WHERE r.regel > 0 GROUP BY r.rekening, r.btw_code""", (relatie_code, dagboeken)).fetchall()
+                         SELECT r.entry_id, r.rekening, r.btw_code FROM exact_regels r JOIN koppen USING (entry_id)
+                         WHERE r.regel > 0""", (relatie_code, dagboeken)).fetchall()
     rijen = [r for r in rijen if gg.is_resultaat(r["rekening"])]
     totaal = c.execute("""SELECT count(DISTINCT entry_id) AS n FROM exact_regels
                           WHERE relatie_code = %s AND dagboek = ANY(%s) AND datum >= now() - interval '2 years'""",
                        (relatie_code, dagboeken)).fetchone()["n"]
-    per_rekening = Counter()
+    boekingen = {}  # rekening -> boekingen waarin hij voorkomt (elke boeking één keer, ook met meer regels)
     codes = {}
     for r in rijen:
-        per_rekening[r["rekening"]] += r["n"]
-        codes.setdefault(r["rekening"], Counter())[r["btw_code"]] += r["n"]
+        boekingen.setdefault(r["rekening"], set()).add(r["entry_id"])
+        codes.setdefault(r["rekening"], {}).setdefault(r["btw_code"], set()).add(r["entry_id"])
+    per_rekening = Counter({rek: len(ids) for rek, ids in boekingen.items()})
+    codes = {rek: Counter({code: len(ids) for code, ids in per.items()}) for rek, per in codes.items()}
     uit = [(rek, codes[rek].most_common(1)[0][0], n) for rek, n in per_rekening.most_common()]
     return uit, totaal
 

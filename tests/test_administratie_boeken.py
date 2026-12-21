@@ -109,7 +109,8 @@ STAM = {
         ("4500", "Telefoonkosten", 120, "W"), ("4600", "Software", 120, "W"), ("45300", "Representatie", 120, "W"), ("8000", "Omzet", 110, "W"),
         ("1600", "Crediteuren", 22, "B"), ("1300", "Debiteuren", 20, "B"), ("1500", "Btw te vorderen", 24, "B"),
         ("1510", "Btw af te dragen", 24, "B"), ("17200", "R/c M.J.H. Buurman", 90, "B")]],
-    "btwcode": [{"ID": "v1", "Code": "2", "Description": "BTW 21% exclusief", "Percentage": 0.21, "Type": "E", "VATTransactionType": "B"},
+    "btwcode": [{"ID": "v1", "Code": "2", "Description": "BTW 21% exclusief", "Percentage": 0.21, "Type": "E", "VATTransactionType": "B",
+                 "GLToClaimCode": "1500", "GLToPayCode": "1510"},
                 {"ID": "v2", "Code": "4", "Description": "BTW 21% inclusief", "Percentage": 0.21, "Type": "I", "VATTransactionType": "B"},
                 {"ID": "v3", "Code": "0", "Description": "Geen BTW", "Percentage": 0, "Type": "N", "VATTransactionType": "B"},
                 {"ID": "v4", "Code": "10", "Description": "Verwerving binnen de EU", "Percentage": 0.21, "Type": "E", "Charged": True,
@@ -249,8 +250,16 @@ def test_upload_voorstel_en_boeken(klant, exact):
     r = klant.post("/administratie/stukken", headers=FORM, follow_redirects=False,
                    files=[("bestanden", ("kpn-kopie.xml", ubl_factuur(), "application/xml"))])
     assert "had ik al" in urllib.parse.unquote_plus(r.headers["location"])
-    assert klant.get(f"/administratie/stuk/{sid}", headers=KOP).status_code == 200
-    assert "KPN B.V." in klant.get("/administratie/stukken", headers=KOP).text
+    r = klant.get(f"/administratie/stuk/{sid}", headers=KOP)
+    assert r.status_code == 200 and "Dit gebeurt er in Exact als je akkoord geeft" in r.text and "Akkoord: boeken in Exact" in r.text
+    assert "Bekijken en akkoord geven" in klant.get("/administratie/stukken", headers=KOP).text
+    from app.exact import boeken  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        vb = boeken.voorbeeld(c, sid)
+    assert not vb["fout"] and ("Uw ref. (factuurnummer)", "F2026-001") in vb["kop"]
+    assert [(j["rekening"], j["debet"], j["credit"]) for j in vb["journaal"]] == [
+        ("4500", Decimal("100.00"), None), ("1500", Decimal("21.00"), None), ("1600", None, Decimal("121.00"))]
+    assert not exact.posts  # het voorbeeld stuurt niets naar Exact
 
     r = klant.post(f"/administratie/stuk/{sid}/boeken", headers=FORM, follow_redirects=False)
     assert "geboekt" in urllib.parse.unquote_plus(r.headers["location"]), r.headers["location"]
