@@ -4,7 +4,8 @@
 <section class="kopregel">
   <div>
     <h1>Administratie</h1>
-    <p class="motto">Fase 1: Buurmanitor leest Exact en Mollie, en rekent de btw van {{ jaar }} na. Er wordt niets in Exact geschreven.</p>
+    <p class="motto">Fase 1: Buurmanitor leest Exact en Mollie en rekent de btw na. Er wordt niets in Exact geschreven.
+      {% if alles %}Je ziet heel {{ jaar }}.{% else %}Je ziet de boekingen en betalingen vanaf {{ start.strftime('%d-%m-%Y') }}.{% endif %}</p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
@@ -28,7 +29,7 @@
       <p class="noot">Gekoppeld {{ geleden(k.gekoppeld) }}{% if k.opgehaald %} · laatst opgehaald {{ geleden(k.opgehaald) }}{% endif %}</p>
       {% if k.fout %}<p class="item urgent">{{ k.fout }}</p>
         <form method="post" action="/exact/koppelen"><button class="knop" type="submit">Opnieuw koppelen</button></form>{% endif %}
-      <p class="noot">{{ t.regels }} boekingsregels in totaal, {{ t.regels_jaar }} in {{ jaar }}{% if t.laatste_boeking %}, laatste boeking {{ t.laatste_boeking.strftime('%d-%m-%Y') }}{% endif %}.
+      <p class="noot">{{ t.regels }} boekingsregels sinds {{ start.strftime('%d-%m-%Y') }}{% if t.laatste_boeking %}, laatste boeking {{ t.laatste_boeking.strftime('%d-%m-%Y') }}{% endif %}.
         {{ t.rekeningen }} grootboekrekeningen, {{ t.relaties }} relaties.</p>
     {% endif %}
   </section>
@@ -37,7 +38,7 @@
     <h2>Mollie</h2>
     {% if mollie %}
       <p><span class="label groen">token ingesteld</span> (alleen lezen)</p>
-      <p class="noot">{{ t.mollie_betalingen }} betalingen, {{ t.mollie_uitbetalingen }} uitbetalingen{% if t.mollie_laatst %}, nieuwste {{ geleden(t.mollie_laatst) }}{% endif %}.</p>
+      <p class="noot">{{ t.mollie_betalingen }} betalingen en {{ t.mollie_uitbetalingen }} uitbetalingen sinds {{ start.strftime('%d-%m-%Y') }}{% if t.mollie_laatst %}, nieuwste {{ geleden(t.mollie_laatst) }}{% endif %}.</p>
     {% else %}
       <p>Nog geen token. Maak in Mollie een geavanceerd toegangstoken met alleen leesrechten en zet het op de server met
         <code>bash ~/buurmanitor/app/deploy/administratie.sh</code>.</p>
@@ -55,7 +56,7 @@
 </div>
 
 <section class="kaart" id="btw">
-  <h2>Btw {{ jaar }}: Buurmanitor tegenover Petra</h2>
+  <h2>{% if alles %}Btw {{ jaar }}: Buurmanitor tegenover Petra{% else %}Btw van de laatste drie maanden{% endif %}</h2>
   <p class="noot">Buurmanitor rekent de btw per maand uit de boekingen in Exact (op boekperiode). Lees Petra’s Excel in om te vergelijken;
     verschillen van meer dan 5 euro zijn rood. Het saldo: positief is betalen, negatief is terugkrijgen.</p>
   <form method="post" action="/administratie/petra" enctype="multipart/form-data" class="knoppenrij">
@@ -65,7 +66,7 @@
     {% if petra_bestand %}<span class="noot">Ingelezen: {{ petra_bestand }}</span>{% endif %}
   </form>
   {% for m in vergelijking %}
-    <h3>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }}
+    <h3>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }}{% if m.jaar %} {{ m.jaar }}{% endif %}
       {% if m.petra %}{% if m.klopt %}<span class="label groen">klopt</span>{% else %}<span class="label rood">verschil</span>{% endif %}{% endif %}</h3>
     <table class="tabel btwtabel">
       <tr><th>Post</th><th class="getal">Buurmanitor</th><th class="getal">Petra</th><th class="getal">Verschil</th></tr>
@@ -78,15 +79,17 @@
     <p class="noot">{{ m.aantal }} regels met btw-code · voorbelasting volgens het grootboek (btw-rekeningen): {{ euro(m.voorbelasting_grootboek) }}
       {% if m.onbekend %}· onbekende btw-codes: {{ m.onbekend | join(', ') }}{% endif %}</p>
   {% else %}
-    <p class="noot">Nog geen boekingen van {{ jaar }} opgehaald.</p>
+    <p class="noot">Nog geen boekingen {% if alles %}van {{ jaar }}{% else %}in deze maanden{% endif %} opgehaald.</p>
   {% endfor %}
-  <p class="noot"><a href="/administratie?jaar={{ jaar - 1 }}#btw">{{ jaar - 1 }}</a> · <a href="/administratie?jaar={{ jaar + 1 }}#btw">{{ jaar + 1 }}</a></p>
+  <p class="noot">{% if alles %}<a href="/administratie">Terug naar de laatste drie maanden</a> ·
+    <a href="/administratie?alles=1&jaar={{ jaar - 1 }}#btw">{{ jaar - 1 }}</a> · <a href="/administratie?alles=1&jaar={{ jaar + 1 }}#btw">{{ jaar + 1 }}</a>
+    {% else %}<a href="/administratie?alles=1&jaar={{ jaar }}#btw">Heel {{ jaar }} narekenen met Petra</a>{% endif %}</p>
 </section>
 
 <section class="kaart" id="bank">
   <h2>Bankregels die nog niet verwerkt zijn ({{ bank_aantal }})</h2>
   <p class="noot">Regels uit {{ dagboeken.values() | map(attribute='Description') | join(', ') or 'de bankdagboeken' }} die nog op de tussenrekening
-    van hun dagboek staan. Dit is de lijst die Petra nu met de hand afhandelt.</p>
+    van hun dagboek staan{% if not alles %}, vanaf {{ start.strftime('%d-%m-%Y') }}{% endif %}. Dit is de lijst die Petra nu met de hand afhandelt.</p>
   {% if bank %}
   <table class="tabel">
     <tr><th>Datum</th><th>Dagboek</th><th>Omschrijving</th><th class="getal">Bedrag</th></tr>
@@ -98,6 +101,7 @@
   </table>
   {% if bank_aantal > bank | length %}<p class="noot">En nog {{ bank_aantal - bank | length }} oudere.</p>{% endif %}
   {% else %}<p class="noot">Geen, of de bankregels zijn nog niet opgehaald.</p>{% endif %}
+  {% if bank_ouder and not alles %}<p class="noot">Er staan in Exact nog {{ bank_ouder }} oudere regels open; die laat Buurmanitor hier weg.</p>{% endif %}
 </section>
 
 <section class="kaart" id="leveranciers">

@@ -28,31 +28,53 @@ def _op_achtergrond():
                      name="administratie-bijwerken").start()
 
 
+def venster(vandaag=None):
+    """De vorige twee maanden en de huidige maand: [(jaar, maand), ...] en de eerste dag daarvan."""
+    vandaag = vandaag or dt.datetime.now(config.TZ).date()
+    maanden = []
+    for terug in (2, 1, 0):
+        m = vandaag.month - terug
+        j = vandaag.year
+        while m < 1:
+            m += 12
+            j -= 1
+        maanden.append((j, m))
+    return maanden, dt.date(maanden[0][0], maanden[0][1], 1)
+
+
 @router.get("/administratie", response_class=HTMLResponse)
-def administratie(request: Request, jaar: int = 0, melding: str = "", fout: str = ""):
-    jaar = jaar or dt.datetime.now(config.TZ).date().year
-    if dt.datetime.now(config.TZ).date().month == 1 and not request.query_params.get("jaar"):
-        jaar -= 1  # in januari gaat het nog vooral over vorig jaar
+def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str = "", fout: str = ""):
+    """Standaard alleen de vorige twee maanden en de huidige maand. Met alles=1 het hele jaar (narekenen met Petra)."""
+    maanden, start = venster()
+    jaar = jaar or maanden[-1][0]
     with db.pool.connection() as c:
         k = api.koppeling(c)
         taak = c.execute("SELECT laatst, resultaat, fout, bezig_sinds FROM taken WHERE naam = 'administratie'").fetchone()
-        tellers = c.execute("""SELECT (SELECT count(*) FROM exact_regels) AS regels,
-                                      (SELECT count(*) FROM exact_regels WHERE jaar = %s AND regel > 0) AS regels_jaar,
+        tellers = c.execute("""SELECT (SELECT count(*) FROM exact_regels WHERE regel > 0 AND datum >= %(start)s) AS regels,
                                       (SELECT max(datum) FROM exact_regels) AS laatste_boeking,
                                       (SELECT count(*) FROM exact_stam WHERE soort = 'relatie') AS relaties,
                                       (SELECT count(*) FROM exact_stam WHERE soort = 'rekening') AS rekeningen,
-                                      (SELECT count(*) FROM mollie_items WHERE soort = 'betaling') AS mollie_betalingen,
-                                      (SELECT count(*) FROM mollie_items WHERE soort = 'uitbetaling') AS mollie_uitbetalingen,
-                                      (SELECT max(moment) FROM mollie_items) AS mollie_laatst""", (jaar,)).fetchone()
-        vergelijking = btw.vergelijking(c, jaar)
-        petra_bestand = (c.execute("SELECT waarde FROM instellingen WHERE sleutel = %s", (f"btw_petra_{jaar}",)).fetchone() or {}).get("waarde")
-        bank = ophalen.bank_open(c)
+                                      (SELECT count(*) FROM mollie_items WHERE soort = 'betaling' AND moment >= %(start)s) AS mollie_betalingen,
+                                      (SELECT count(*) FROM mollie_items WHERE soort = 'uitbetaling' AND moment >= %(start)s) AS mollie_uitbetalingen,
+                                      (SELECT max(moment) FROM mollie_items) AS mollie_laatst""", {"start": start}).fetchone()
+        if alles:
+            vergelijking = btw.vergelijking(c, jaar)
+            petra_jaren = [jaar]
+        else:
+            per_jaar = {j: {r["maand"]: r for r in btw.vergelijking(c, j)} for j in sorted({j for j, _ in maanden})}
+            vergelijking = [dict(per_jaar[j][m], jaar=j) for j, m in maanden if m in per_jaar[j]]
+            petra_jaren = sorted(per_jaar)
+        petra_bestand = ", ".join(r["waarde"] for r in c.execute(
+            "SELECT waarde FROM instellingen WHERE sleutel = ANY(%s) ORDER BY sleutel", ([f"btw_petra_{j}" for j in petra_jaren],)))
+        bank_alle = ophalen.bank_open(c)
+        bank = bank_alle if alles else [r for r in bank_alle if r["datum"] >= start]
         dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access
         leveranciers = btw.leveranciers(c, jaar)
         codes = btw.codes_overzicht(c)
     return templates.TemplateResponse(request, "administratie.html", ctx(
-        request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, vergelijking=vergelijking, petra_bestand=petra_bestand,
-        bank=bank[:40], bank_aantal=len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
+        request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, alles=alles, start=start, maanden=maanden,
+        vergelijking=vergelijking, petra_bestand=petra_bestand, bank=bank[:60], bank_aantal=len(bank),
+        bank_ouder=len(bank_alle) - len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
         ingesteld=api.ingesteld(), kluis_actief=kluis.actief(), mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(),
         rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout))
 
@@ -131,7 +153,7 @@ async def petra_uploaden(request: Request):
         return _terug(fout="In dit bestand staan geen cijfers per maand.")
     with db.pool.connection() as c:
         btw.bewaar_petra(c, jaar, cijfers, bestand.filename)
-    return RedirectResponse(f"/administratie?{urlencode({'jaar': jaar, 'melding': f'Petra’s cijfers van {len(cijfers)} maanden ingelezen.'})}#btw",
+    return RedirectResponse(f"/administratie?{urlencode({'jaar': jaar, 'alles': 1, 'melding': f'Petra’s cijfers van {len(cijfers)} maanden ingelezen.'})}#btw",
                             status_code=303)
 
 

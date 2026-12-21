@@ -55,6 +55,13 @@ def test_rubriek_van():
     assert btw.rubriek_van("2", hoog, "verkoop", {"2": "1c"}) == "1c"
 
 
+def test_venster():
+    from app.exact import web as exact_web  # pylint: disable=import-outside-toplevel
+    assert exact_web.venster(dt.date(2026, 12, 21)) == ([(2026, 10), (2026, 11), (2026, 12)], dt.date(2026, 10, 1))
+    assert exact_web.venster(dt.date(2027, 1, 5)) == ([(2026, 11), (2026, 12), (2027, 1)], dt.date(2026, 11, 1))
+    assert exact_web.venster(dt.date(2027, 2, 28))[1] == dt.date(2026, 12, 1)
+
+
 def _petra_excel(met_uitkomsten=False):
     import openpyxl  # pylint: disable=import-outside-toplevel
     wb = openpyxl.Workbook()
@@ -280,10 +287,15 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
     with _c() as c:
         v = btw.vergelijking(c, 2026)
         assert v[0]["maand"] == 3 and v[0]["klopt"], v
-    r = klant.get("/administratie?jaar=2026", headers=KOP)
+    r = klant.get("/administratie?jaar=2026&alles=1", headers=KOP)
     assert r.status_code == 200
     for tekst in ("gekoppeld", "Neighbour Holding B.V.", "klopt", "TransIP", "KPN B.V.", "BTW hoog verkoop", "token ingesteld"):
         assert tekst in r.text, tekst
+    # standaard alleen de laatste drie maanden: de boekingen van maart 2026 staan er dan niet (vandaag is het later)
+    from app.exact import web as exact_web2  # pylint: disable=import-outside-toplevel
+    if exact_web2.venster()[1] > dt.date(2026, 3, 31):
+        r = klant.get("/administratie", headers=KOP)
+        assert "TransIP" not in r.text and "nog 1 oudere regels open" in r.text and "Heel 2026 narekenen" in r.text
 
     # een eigen rubriek voor een code verandert de berekening
     klant.post("/administratie/btwcode", headers=FORM, data={"code": "3", "rubriek": "1c"})
