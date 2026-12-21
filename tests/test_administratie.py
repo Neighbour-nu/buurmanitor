@@ -188,8 +188,12 @@ class NepExact:
 
 def _mollie(verzoek, timeout):
     assert verzoek.headers["Authorization"] == "Bearer access_test"
-    pad = urllib.parse.urlsplit(verzoek.full_url).path
+    url = urllib.parse.urlsplit(verzoek.full_url)
+    pad = url.path
+    if pad == "/v2/payments":
+        assert urllib.parse.parse_qs(url.query)["profileId"] == ["pfl_1"]
     antwoorden = {
+        "/v2/profiles": {"profiles": [{"id": "pfl_1", "name": "Neighbour Holding B.V."}]},
         "/v2/payments": {"payments": [{"id": "tr_2", "createdAt": "2026-03-05T10:00:00+00:00", "amount": {"value": "50.00", "currency": "EUR"},
                                        "description": "Kaartje lezing", "settlementId": "stl_1"},
                                       {"id": "tr_1", "createdAt": "2020-01-01T10:00:00+00:00", "amount": {"value": "1.00", "currency": "EUR"},

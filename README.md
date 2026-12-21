@@ -175,8 +175,8 @@ per maand na (vergelijking met Petra's Excel). In fase 1 schrijft Buurmanitor ni
 
 1. In Exact: Import/Export > Overige > App-registraties > Nieuw. Applicatie naam `Buurmanitor`, Redirect URI
    `https://buurmanitor.neighbour.nu/exact/terug`. Na Opslaan toont Exact de Client ID en het Client secret.
-2. In Mollie (optioneel): een geavanceerd toegangstoken met alleen `payments.read`, `settlements.read`,
-   `balances.read` en `invoices.read`.
+2. In Mollie (optioneel): een geavanceerd toegangstoken, API-modus Live en zonder profiel, met alleen `payments.read`,
+   `profiles.read`, `settlements.read`, `balances.read` en `invoices.read`.
 3. Op de server: `bash ~/buurmanitor/app/deploy/administratie.sh` (geheimen worden niet getoond).
 4. In de portal: Administratie > Koppelen met Exact, inloggen bij Exact. Daarna haalt Buurmanitor alles op;
    daarna elke nacht om 04.45 uur, of met de knop Nu bijwerken.

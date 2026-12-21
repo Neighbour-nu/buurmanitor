@@ -5,8 +5,8 @@
 #
 # - Exact: maak eerst in Exact een app-registratie (Import/Export > Overige > App-registraties > Nieuw) met als
 #   Redirect URI https://<portal>/exact/terug. Exact toont daarna de Client ID en het Client secret.
-# - Mollie: maak in het Mollie-dashboard een geavanceerd toegangstoken (begint met access_) met alleen deze rechten:
-#   payments.read, settlements.read, balances.read en invoices.read.
+# - Mollie: maak in het Mollie-dashboard een geavanceerd toegangstoken (begint met access_), API-modus Live, zonder
+#   profiel, met alleen deze rechten: payments.read, profiles.read, settlements.read, balances.read en invoices.read.
 # Geheimen zie je niet terwijl je ze plakt. Leeg laten (Enter) houdt de huidige waarde.
 set -euo pipefail
 BM=~/buurmanitor

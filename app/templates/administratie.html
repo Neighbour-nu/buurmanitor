@@ -40,7 +40,7 @@
       <p><span class="label groen">token ingesteld</span> (alleen lezen)</p>
       <p class="noot">{{ t.mollie_betalingen }} betalingen en {{ t.mollie_uitbetalingen }} uitbetalingen sinds {{ start.strftime('%d-%m-%Y') }}{% if t.mollie_laatst %}, nieuwste {{ geleden(t.mollie_laatst) }}{% endif %}.</p>
     {% else %}
-      <p>Nog geen token. Maak in Mollie een geavanceerd toegangstoken met alleen leesrechten en zet het op de server met
+      <p>Nog geen token. Maak in Mollie een geavanceerd toegangstoken (Live, zonder profiel) met alleen leesrechten en zet het op de server met
         <code>bash ~/buurmanitor/app/deploy/administratie.sh</code>.</p>
     {% endif %}
   </section>

@@ -1,7 +1,8 @@
 """Mollie rechtstreeks: de details per betaling die Exact niet heeft (alleen lezen).
 
-Toegang met een geavanceerd toegangstoken (access_...) met alleen leesrechten: payments.read, settlements.read,
-balances.read en invoices.read. Het token staat in .env (MOLLIE_TOKEN) en komt daar via deploy/administratie.sh.
+Toegang met een geavanceerd toegangstoken (access_...) met alleen leesrechten: payments.read, profiles.read,
+settlements.read, balances.read en invoices.read, en zonder beperking tot één profiel (uitbetalingen, facturen en het
+saldo horen bij de organisatie, niet bij een profiel). Het token staat in .env (MOLLIE_TOKEN) en komt daar via deploy/administratie.sh.
 
 Wat we ophalen (vanaf 1 januari van vorig jaar; daarna alleen wat nieuw is):
 - betalingen: omschrijving, bedrag, kosten-bedrag (settlementAmount), status, methode, uitbetaling (settlementId);
@@ -40,7 +41,7 @@ def _lees(url):
             raise MollieFout("Mollie accepteert het token niet. Maak een nieuw token met alleen leesrechten en zet het met "
                              "bash ~/buurmanitor/app/deploy/administratie.sh.") from e
         if e.code == 403:
-            raise MollieFout("het token mist hiervoor een leesrecht") from e
+            raise MollieFout("het token mag dit niet lezen (leesrecht ontbreekt, of het token is beperkt tot één profiel)") from e
         try:
             uitleg = json.loads(e.read()[:2000] or b"{}").get("detail") or ""
         except ValueError:
@@ -118,18 +119,29 @@ def _mutatie(c, m):
     return _bewaar(c, "mutatie", m, _tijd(m.get("createdAt")), _bedrag(m.get("resultAmount")), m.get("type"), koppel)
 
 
-DELEN = [("betalingen", "betaling", "/payments", "payments", _betaling),
-         ("uitbetalingen", "uitbetaling", "/settlements", "settlements", _uitbetaling),
-         ("facturen", "factuur", "/invoices", "invoices", _factuur),
-         ("saldomutaties", "mutatie", "/balances/primary/transactions", "balance_transactions", _mutatie)]
+def _betalingen(tot):
+    """Betalingen horen bij een profiel. Een token voor de hele organisatie moet per profiel vragen (profileId);
+    daarvoor is profiles.read nodig. Lukt dat niet (token voor één profiel), dan zonder profileId."""
+    try:
+        profielen = [p["id"] for p in _pagina_s("/profiles", "profiles") if p.get("id")]
+    except MollieFout:
+        profielen = []
+    for profiel in profielen or [None]:
+        yield from _pagina_s("/payments", "payments", {"profileId": profiel} if profiel else None, tot=tot)
+
+
+DELEN = [("betalingen", "betaling", _betalingen, _betaling),
+         ("uitbetalingen", "uitbetaling", lambda tot: _pagina_s("/settlements", "settlements", tot=tot), _uitbetaling),
+         ("facturen", "factuur", lambda tot: _pagina_s("/invoices", "invoices", tot=tot), _factuur),
+         ("saldomutaties", "mutatie", lambda tot: _pagina_s("/balances/primary/transactions", "balance_transactions", tot=tot), _mutatie)]
 
 
 def ophalen(c):
     """Elk deel apart: mist het token één leesrecht, dan komt de rest toch binnen (en staat de fout erbij)."""
     delen, fouten = [], 0
-    for naam, soort, pad, sleutel, bewaar in DELEN:
+    for naam, soort, items, bewaar in DELEN:
         try:
-            n = sum(bewaar(c, item) for item in _pagina_s(pad, sleutel, tot=_vanaf(c, soort)))
+            n = sum(bewaar(c, item) for item in items(_vanaf(c, soort)))
             delen.append(f"{n} {naam} nieuw")
         except MollieFout as e:
             fouten += 1
