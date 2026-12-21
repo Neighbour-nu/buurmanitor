@@ -100,3 +100,20 @@ def controles(r, g):
     if g.get("soort") in ("inkoop", "verkoop") and g["soort"] != verwacht and not g.get("creditnota"):
         uit.append(f"De betaling is {'uitgaand' if verwacht == 'inkoop' else 'ontvangen'}, maar dit lijkt een {g['soort']}factuur.")
     return uit
+
+
+def betaling_info(c, regel_id):
+    """De bankregel bij een stuk, ook als hij intussen verwerkt is: datum, dagboek, bedrag, tegenpartij, omschrijving."""
+    try:
+        r = c.execute("""SELECT r.*, s.gegevens->>'Description' AS dagboek_naam FROM exact_regels r
+                         LEFT JOIN exact_stam s ON s.soort = 'dagboek' AND s.sleutel = r.dagboek WHERE r.id = %s::uuid""",
+                      (regel_id,)).fetchone()
+    except Exception:  # noqa: BLE001 (geen geldige verwijzing)
+        return None
+    if not r:
+        return None
+    r = dict(r)
+    r["richting"] = "uit" if (r["bedrag"] or 0) < 0 else "in"
+    r["betaald"] = abs(r["bedrag"] or 0)
+    r["open"] = betaling(c, regel_id) is not None
+    return r

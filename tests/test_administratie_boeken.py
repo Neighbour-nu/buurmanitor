@@ -512,6 +512,11 @@ def test_betalingen_zonder_factuur(klant, exact):
         verwerken.ronde(c)
         s = stukken.haal(c, s["id"])
         assert s["status"] == "klaar" and s["gelezen"]["al_betaald"] and s["waarschuwingen"] == []
+        from app.exact import boeken  # pylint: disable=import-outside-toplevel
+        vb = boeken.voorbeeld(c, s["id"])
+        assert vb["betaling"]["omschrijving"] == "Factuur december" and vb["betaling"]["betaald"] == Decimal("121.00") and vb["betaling"]["open"]
+        pagina = klant.get(f"/administratie/stuk/{s['id']}", headers=KOP).text
+        assert "De betaling waar deze factuur bij hoort" in pagina and "gelijk aan de factuur" in pagina
         assert verwerken.boek(c, s["id"]).startswith("geboekt")
     r = klant.get("/administratie/betalingen", headers=KOP).text
     assert "KPN B.V." in r.partition("alleen nog afletteren")[2]  # nu alleen nog afletteren

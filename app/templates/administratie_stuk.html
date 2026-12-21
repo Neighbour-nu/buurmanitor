@@ -157,6 +157,18 @@
       <td class="getal">{{ euro(r.bedrag) }}</td><td class="getal">{{ euro(r.btw) if r.btw != 'Exact rekent' else r.btw }}</td></tr>
     {% endfor %}
   </table>
+  {% if voorbeeld.betaling %}{% set b = voorbeeld.betaling %}
+  <h3>De betaling waar deze factuur bij hoort</h3>
+  <table class="tabel">
+    <tr><th>Datum</th><td>{{ b.datum.strftime('%d-%m-%Y') }} <span class="noot">(Exact geeft bij bankregels geen tijdstip)</span></td></tr>
+    <tr><th>Rekening</th><td>{{ b.dagboek_naam or b.dagboek }}, boekstuk {{ b.boekstuk }}</td></tr>
+    <tr><th>Bedrag</th><td>{{ euro(b.betaald) }} {{ 'betaald' if b.richting == 'uit' else 'ontvangen' }}
+      {% if g.totaal and (b.betaald | float - g.totaal | float) | abs > 0.01 %}<span class="label rood">wijkt af van de factuur ({{ euro(g.totaal) }})</span>{% else %}<span class="label groen">gelijk aan de factuur</span>{% endif %}</td></tr>
+    <tr><th>Aan of van</th><td>{{ b.relatie_naam or '' }}</td></tr>
+    <tr><th>Omschrijving</th><td>{{ b.omschrijving or '' }}</td></tr>
+    <tr><th>Stand</th><td>{{ 'staat nog open in Exact (nog niet verwerkt)' if b.open else 'is in Exact al verwerkt' }}</td></tr>
+  </table>
+  {% endif %}
   <h3>Wat daardoor in het grootboek komt</h3>
   <table class="tabel">
     <tr><th>Rekening</th><th class="getal">Debet</th><th class="getal">Credit</th></tr>

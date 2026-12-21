@@ -287,6 +287,12 @@ def voorbeeld(c, sid):
     uit["stappen"].append(f"De boeking toevoegen in dagboek {v.get('dagboek')} {dagboek.get('Description') or ''}, met status open, "
                           "zoals Petra boekt.")
     uit["stappen"].append("De boeking teruglezen uit Exact en de bedragen vergelijken. Wijkt iets af, dan zie je dat hier en in Telegram.")
+    if (stuk["ref"] or "").startswith("bank:"):
+        from . import betalingen  # pylint: disable=import-outside-toplevel
+        uit["betaling"] = betalingen.betaling_info(c, stuk["ref"].removeprefix("bank:"))
+        if uit["betaling"]:
+            uit["stappen"].append("De betaling hieronder is daarna nog niet aan de factuur gekoppeld: dat (afletteren) doe je in Exact, "
+                                  "of Exact doet het zelf. Buurmanitor zet hem bij Betalingen zonder factuur onder 'alleen nog afletteren'.")
     if v.get("rekening") and rel:
         uit["stappen"].append(f"Onthouden: {rel.get('naam')} voortaan op {v['rekening']} {v.get('rekening_naam') or ''} met dezelfde btw-codes.")
     uit["stappen"].append("Er wordt niets gewijzigd of verwijderd in Exact, en er wordt niets betaald.")
