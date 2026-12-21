@@ -66,7 +66,8 @@ def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None
     h = hashlib.sha256(data).hexdigest()
     r = c.execute("""INSERT INTO adm_stukken (bron, ref, hash, naam, mime, data, notitie, exact_document)
                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (hash) DO NOTHING RETURNING id""",
-                  (bron, ref[:300], h, (naam or "stuk")[:200], mime, data, (notitie or "")[:500], exact_document)).fetchone()
+                  (bron, ref[:300], h, (naam or "stuk").replace("\x00", "")[:200], mime, data, (notitie or "").replace("\x00", "")[:500],
+                   exact_document)).fetchone()
     if r:
         log(c, r["id"], f"binnengekomen via {bron}: {naam}")
         return r["id"], True
@@ -90,8 +91,11 @@ def bewaar(c, sid, **velden):
     for k, w in velden.items():
         assert k in KOLOMMEN and k not in ("id", "hash", "data"), k
         zet.append(f"{k} = %s")
-        waarden.append(json.dumps(w, default=str, ensure_ascii=False) if k in ("gelezen", "voorstel", "vragen", "waarschuwingen")
-                       and w is not None else w)
+        if k in ("gelezen", "voorstel", "vragen", "waarschuwingen") and w is not None:
+            w = json.dumps(w, default=str, ensure_ascii=False).replace("\\u0000", "")
+        elif isinstance(w, str):
+            w = w.replace("\x00", "")
+        waarden.append(w)
     c.execute(f"UPDATE adm_stukken SET {', '.join(zet)}, bijgewerkt = now() WHERE id = %s", (*waarden, sid))
 
 

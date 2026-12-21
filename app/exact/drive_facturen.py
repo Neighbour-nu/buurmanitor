@@ -108,8 +108,13 @@ def lees_bestand(naam, mime, data):
         ubl_totaal = ubl_totaal or f"{Decimal(m.group(2)):.2f}"
     totaal = bram_betaling.bedrag(tekst) if not ubl_totaal else None
     totaal = ubl_totaal or (totaal.replace("€", "").replace(".", "").replace(",", ".").strip() if totaal else None)
-    kop = re.sub(r"\[pagina \d+\]|\s+", " ", tekst[:1500]).strip()[:1000]
+    kop = schoon(re.sub(r"\[pagina \d+\]|\s+", " ", tekst[:1500]).strip())[:1000]
     return kop, sorted(bedragen), totaal
+
+
+def schoon(tekst):
+    """Tekst zonder NUL-tekens en andere stuurtekens (sommige pdf's hebben die; PostgreSQL weigert ze). Pure functie."""
+    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", tekst or "")
 
 
 def bijwerken(c, nu=None):
@@ -139,11 +144,14 @@ def bijwerken(c, nu=None):
                 continue
             gewijzigd = dt.datetime.fromisoformat(f["modifiedTime"].replace("Z", "+00:00")) if f.get("modifiedTime") else None
             kop, bedragen_, totaal, fout = "", [], None, ""
+            naam = schoon(naam)
             if int(f.get("size") or 0) <= MAX_GROOTTE:
                 try:
                     kop, bedragen_, totaal = lees_bestand(naam, mime, drive.downloaden(tok, f["id"]))
                 except drive.BronFout as e:
                     fout = str(e)[:300]
+                except Exception as e:  # noqa: BLE001 (één vreemd bestand mag de rest niet tegenhouden)
+                    fout = f"niet te lezen: {str(e)[:200]}"
             c.execute("""INSERT INTO adm_drive (id, naam, mime, map, grootte, gewijzigd, datum, kop, bedragen, totaal, fout)
                          VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING""",
                       (f["id"], naam[:300], mime, pad, int(f.get("size") or 0), gewijzigd, _datum(naam, gewijzigd), kop,

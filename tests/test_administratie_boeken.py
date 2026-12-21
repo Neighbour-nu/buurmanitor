@@ -633,3 +633,12 @@ def test_drive_koppelen(klant, exact, monkeypatch):
     finally:
         with _c() as c:
             c.execute("DELETE FROM post_koppelingen WHERE naam = 'Neighbour' AND account = 'x'")
+
+
+def test_drive_nul_tekens():
+    from app.exact import (
+        drive_facturen as df,  # pylint: disable=import-outside-toplevel
+    )
+    assert df.schoon("Kollenburg\x00 Design\x01\n") == "Kollenburg Design\n"
+    kop, bedragen, _ = df.lees_bestand("x.xml", "application/xml", ubl_factuur(naam="Kollenburg\x00Design"))
+    assert "\x00" not in kop and "121.00" in bedragen
