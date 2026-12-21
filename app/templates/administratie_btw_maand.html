@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block titel %}Btw {{ maandnaam }} {{ jaar }} · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Btw {{ maandnaam }} {{ jaar }}</h1>
+    <p class="motto">Alle regels van deze boekperiode die in de aangifte tellen, met de rubriek waarin Buurmanitor ze zet.
+      Omzet zonder btw-code telt niet mee, maar staat er wel bij.</p>
+  </div>
+</section>
+<p><a href="/administratie#btw">Terug naar Administratie</a></p>
+
+{% set namen = {'1a': 'Omzet 21% (1a)', '1b': 'Omzet 9% (1b)', '1c': 'Overige tarieven (1c)', '1d': 'Privégebruik (1d)',
+  '1e': '0% of niet bij u belast (1e)', '2a': 'Verlegd binnenland (2a)', '3a': 'Buiten de EU (3a)', '3b': 'Binnen de EU (3b)',
+  '3c': 'Afstandsverkopen (3c)', '4a': 'Uit landen buiten de EU (4a)', '4b': 'Uit EU-landen (4b)', 'zonder': 'Omzet zonder btw-code (telt niet mee)',
+  '5b': 'Voorbelasting (5b)'} %}
+
+<section class="kaart">
+  <h2>Per rubriek</h2>
+  <table class="tabel">
+    <tr><th>Rubriek</th><th class="getal">Regels</th><th class="getal">Grondslag</th><th class="getal">Btw</th><th class="getal">Petra grondslag</th><th class="getal">Petra btw</th></tr>
+    {% for rub, t in totalen | dictsort %}
+    <tr><td><a href="#r{{ rub }}">{{ namen.get(rub, rub) }}</a></td><td class="getal">{{ t.aantal }}</td><td class="getal">{{ euro(t.grondslag) }}</td>
+      <td class="getal">{{ euro(t.btw) }}</td>
+      <td class="getal">{% if petra.get('grondslag_' ~ rub) is not none %}{{ euro(petra.get('grondslag_' ~ rub)) }}{% endif %}</td>
+      <td class="getal">{% if rub == '5b' and petra.get('voorbelasting') is not none %}{{ euro(petra.voorbelasting) }}{% elif petra.get('btw_' ~ rub) is not none %}{{ euro(petra.get('btw_' ~ rub)) }}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+
+{% for rub, groep in regels | groupby('rubriek') %}
+<section class="kaart" id="r{{ rub }}">
+  <h2>{{ namen.get(rub, rub) }} ({{ groep | length }})</h2>
+  <table class="tabel">
+    <tr><th>Datum</th><th>Dagboek</th><th>Boekstuk</th><th>Relatie en omschrijving</th><th>Rekening</th><th>Btw-code</th><th class="getal">Grondslag</th><th class="getal">Btw</th></tr>
+    {% for r in groep %}
+    <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td>{{ r.dagboek_naam }}</td><td>{{ r.boekstuk or '' }}</td>
+      <td>{{ r.relatie_naam }}{% if r.relatie_naam and r.omschrijving %} · {% endif %}<span class="noot">{{ r.omschrijving | truncate(80) }}</span></td>
+      <td class="noot">{{ r.rekening }} {{ r.rekening_naam | truncate(30) }}</td>
+      <td class="noot">{{ r.btw_code }} {{ r.btw_omschrijving }}</td>
+      <td class="getal">{{ euro(r.grondslag) }}</td><td class="getal">{{ euro(r.btw) }}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% else %}
+<section class="kaart"><p class="noot">Geen regels in deze periode.</p></section>
+{% endfor %}
+{% endblock %}

@@ -17,6 +17,8 @@ from decimal import Decimal, InvalidOperation
 RUBRIEKEN = ["1a", "1b", "1c", "1d", "1e", "2a", "3a", "3b", "3c", "4a", "4b"]
 VERSCHULDIGD = ["1a", "1b", "1c", "1d", "2a", "4a", "4b"]
 NIET_KOSTEN = {10, 12, 14, 16, 20, 22, 24}  # kas, bank, creditcard, betaaldienst, debiteuren, crediteuren, btw
+MAANDNAMEN = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november",
+              "december"]
 MAANDEN = ["JAN", "FEB", "MRT", "APR", "MEI", "JUN", "JUL", "AUG", "SEP", "OKT", "NOV", "DEC"]
 NUL = Decimal(0)
 
@@ -69,38 +71,62 @@ def rubriek_van(code, info, zijde, overschrijven=None):
     return "5b"
 
 
-def berekenen(c, jaar):
-    """Per maand: grondslag en btw per rubriek, voorbelasting, saldo. Plus de voorbelasting volgens het grootboek."""
+def _indeling(c):
+    """Alles wat nodig is om een boekingsregel in een rubriek te zetten."""
     codes, rekeningen, dagboeken = stam(c, "btwcode"), stam(c, "rekening"), stam(c, "dagboek")
-    overschrijven = {r["btw_code"]: r["rubriek"] for r in c.execute("SELECT btw_code, rubriek FROM exact_btw_rubriek")}
     btw_rekeningen = {_code(i.get("GLToClaimCode")) for i in codes.values()} | {_code(i.get("GLToPayCode")) for i in codes.values()}
     btw_rekeningen |= {k for k, i in rekeningen.items() if _int(i.get("Type")) == 24}
     btw_rekeningen.discard("")
-    te_vorderen = {_code(i.get("GLToClaimCode")) for i in codes.values()} - {""}
+    return {"codes": codes, "rekeningen": rekeningen, "dagboeken": dagboeken, "btw_rekeningen": btw_rekeningen,
+            "te_vorderen": {_code(i.get("GLToClaimCode")) for i in codes.values()} - {""},
+            "overschrijven": {r["btw_code"]: r["rubriek"] for r in c.execute("SELECT btw_code, rubriek FROM exact_btw_rubriek")}}
+
+
+def rubriceer(r, ind):
+    """(rubriek, grondslag, btw, zijde) voor een boekingsregel, of None als hij niet in de aangifte telt.
+    Rubriek 'zonder' = een omzetregel (resultatenrekening, credit) zonder btw-code: telt niet mee, wel melden."""
+    bedrag = r["bedrag"] or NUL
+    rekening = ind["rekeningen"].get(r["rekening"]) or {}
+    if r["rekening"] in ind["btw_rekeningen"] or _int(rekening.get("Type")) in NIET_KOSTEN:
+        return None
+    if not r["btw_code"]:
+        if rekening.get("BalanceType") == "W" and _int(rekening.get("Type")) == 110 and bedrag:
+            return ("zonder", -bedrag, NUL, "verkoop")
+        return None
+    info = ind["codes"].get(_code(r["btw_code"]))
+    dagboektype = _int((ind["dagboeken"].get(r["dagboek"]) or {}).get("Type"))
+    soort = (info or {}).get("VATTransactionType") or "B"
+    if dagboektype in (20, 21) or soort == "S":
+        zijde = "verkoop"
+    elif dagboektype in (22, 23) or soort == "P":
+        zijde = "inkoop"
+    else:
+        zijde = "verkoop" if bedrag < 0 else "inkoop"
+    grondslag = -bedrag if zijde == "verkoop" else bedrag
+    btw = abs(r["btw_bedrag"] or NUL) * (1 if grondslag >= 0 else -1)
+    return (rubriek_van(_code(r["btw_code"]), info, zijde, ind["overschrijven"]), grondslag, btw, zijde)
+
+
+def berekenen(c, jaar):
+    """Per maand: grondslag en btw per rubriek, voorbelasting, saldo. Plus de voorbelasting volgens het grootboek."""
+    ind = _indeling(c)
     maanden = defaultdict(lambda: {"grondslag": defaultdict(lambda: NUL), "btw": defaultdict(lambda: NUL),
-                                   "voorbelasting": NUL, "voorbelasting_grootboek": NUL, "regels": 0, "onbekend": set()})
+                                   "voorbelasting": NUL, "voorbelasting_grootboek": NUL, "regels": 0, "onbekend": set(),
+                                   "zonder": NUL})
     for r in c.execute("""SELECT periode, dagboek, rekening, bedrag, btw_bedrag, btw_code, soort FROM exact_regels
                           WHERE jaar = %s AND regel > 0""", (jaar,)):
         m = maanden[_int(r["periode"])]
-        bedrag = r["bedrag"] or NUL
-        if r["rekening"] in te_vorderen and _int(r["soort"]) != 50:  # 50 = btw-aangifte (afboeking), niet meetellen
-            m["voorbelasting_grootboek"] += bedrag
-        if not r["btw_code"] or r["rekening"] in btw_rekeningen or _int((rekeningen.get(r["rekening"]) or {}).get("Type")) in NIET_KOSTEN:
+        if r["rekening"] in ind["te_vorderen"] and _int(r["soort"]) != 50:  # 50 = btw-aangifte (afboeking), niet meetellen
+            m["voorbelasting_grootboek"] += r["bedrag"] or NUL
+        uit = rubriceer(r, ind)
+        if uit is None:
             continue
-        info = codes.get(_code(r["btw_code"]))
-        if info is None:
+        rub, grondslag, btw, _ = uit
+        if rub == "zonder":
+            m["zonder"] += grondslag
+            continue
+        if _code(r["btw_code"]) not in ind["codes"]:
             m["onbekend"].add(r["btw_code"])
-        dagboektype = _int((dagboeken.get(r["dagboek"]) or {}).get("Type"))
-        soort = (info or {}).get("VATTransactionType") or "B"
-        if dagboektype in (20, 21) or soort == "S":
-            zijde = "verkoop"
-        elif dagboektype in (22, 23) or soort == "P":
-            zijde = "inkoop"
-        else:
-            zijde = "verkoop" if bedrag < 0 else "inkoop"
-        grondslag = -bedrag if zijde == "verkoop" else bedrag
-        btw = abs(r["btw_bedrag"] or NUL) * (1 if grondslag >= 0 else -1)
-        rub = rubriek_van(r["btw_code"], info, zijde, overschrijven)
         m["regels"] += 1
         if rub == "5b":
             m["voorbelasting"] += btw
@@ -117,7 +143,28 @@ def berekenen(c, jaar):
         uit[maand] = {"grondslag": {k: m["grondslag"][k] for k in RUBRIEKEN}, "btw": {k: m["btw"][k] for k in RUBRIEKEN},
                       "verschuldigd": verschuldigd, "voorbelasting": m["voorbelasting"],
                       "voorbelasting_grootboek": m["voorbelasting_grootboek"], "saldo": verschuldigd - m["voorbelasting"],
-                      "regels": m["regels"], "onbekend": sorted(m["onbekend"])}
+                      "regels": m["regels"], "onbekend": sorted(m["onbekend"]), "zonder": m["zonder"]}
+    return uit
+
+
+def regels_maand(c, jaar, maand):
+    """Alle regels van een maand die in de aangifte tellen (of omzet zonder btw-code zijn), met hun rubriek: om een
+    verschil met Petra uit te zoeken."""
+    ind = _indeling(c)
+    uit = []
+    for r in c.execute("""SELECT datum, dagboek, boekstuk, rekening, rekening_naam, relatie_naam, omschrijving, bedrag, btw_bedrag,
+                                 btw_code, factuurnummer, soort FROM exact_regels
+                          WHERE jaar = %s AND periode = %s AND regel > 0 ORDER BY dagboek, boekstuk, datum""", (jaar, maand)):
+        ind_r = rubriceer(r, ind)
+        if ind_r is None:
+            continue
+        rub, grondslag, btw, zijde = ind_r
+        info = ind["codes"].get(_code(r["btw_code"])) or {}
+        uit.append({**r, "rubriek": rub, "grondslag": grondslag, "btw": btw, "zijde": zijde,
+                    "dagboek_naam": (ind["dagboeken"].get(r["dagboek"]) or {}).get("Description") or r["dagboek"],
+                    "btw_omschrijving": info.get("Description") or ""})
+    volgorde = {k: i for i, k in enumerate(RUBRIEKEN + ["zonder", "5b"])}
+    uit.sort(key=lambda x: (volgorde.get(x["rubriek"], 99), x["dagboek"], x["boekstuk"] or 0))
     return uit
 
 
@@ -241,6 +288,7 @@ def vergelijking(c, jaar, drempel=Decimal(5)):
                    "verschil": (eigen_ - haar_) if haar_ is not None else None,
                    "afwijking": haar_ is not None and abs(eigen_ - haar_) > drempel} for naam, eigen_, haar_ in posten]
         rijen.append({"maand": maand, "regels": regels, "voorbelasting_grootboek": e["voorbelasting_grootboek"],
+                      "zonder": e.get("zonder", NUL),
                       "aantal": e["regels"], "onbekend": e["onbekend"], "petra": bool(p),
                       "klopt": bool(p) and not any(r["afwijking"] for r in regels)})
     return rijen

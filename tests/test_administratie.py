@@ -301,6 +301,11 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
         r = klant.get("/administratie", headers=KOP)
         assert "TransIP" not in r.text and "nog 1 oudere regels open" in r.text and "Heel 2026 narekenen" in r.text
 
+    # de regels van maart per rubriek
+    r = klant.get("/administratie/btw/2026/3", headers=KOP)
+    assert r.status_code == 200 and "Omzet 21% (1a) (1)" in r.text and "Voorbelasting (5b) (2)" in r.text and "KPN B.V." in r.text
+    assert klant.get("/administratie/btw/2026/13", headers=KOP).status_code == 404
+
     # een eigen rubriek voor een code verandert de berekening
     klant.post("/administratie/btwcode", headers=FORM, data={"code": "3", "rubriek": "1c"})
     with _c() as c:

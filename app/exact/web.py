@@ -79,6 +79,25 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
         rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout))
 
 
+@router.get("/administratie/btw/{jaar}/{maand}", response_class=HTMLResponse)
+def btw_maand(request: Request, jaar: int, maand: int):
+    """Alle regels van één maand met hun rubriek: om een verschil met Petra te vinden."""
+    if not 1 <= maand <= 12:
+        raise HTTPException(404)
+    with db.pool.connection() as c:
+        regels = btw.regels_maand(c, jaar, maand)
+        petra = btw.petra(c, jaar).get(maand, {})
+    totalen = {}
+    for r in regels:
+        t = totalen.setdefault(r["rubriek"], {"grondslag": btw.NUL, "btw": btw.NUL, "aantal": 0})
+        t["grondslag"] += r["grondslag"]
+        t["btw"] += r["btw"]
+        t["aantal"] += 1
+    return templates.TemplateResponse(request, "administratie_btw_maand.html", ctx(
+        request, "administratie", jaar=jaar, maand=maand, regels=regels, totalen=totalen, petra=petra,
+        maandnaam=btw.MAANDNAMEN[maand - 1]))
+
+
 @router.post("/exact/koppelen")
 async def koppelen(request: Request):
     controleer_herkomst(request)

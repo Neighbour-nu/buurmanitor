@@ -67,7 +67,8 @@
   </form>
   {% for m in vergelijking %}
     <h3>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }}{% if m.jaar %} {{ m.jaar }}{% endif %}
-      {% if m.petra %}{% if m.klopt %}<span class="label groen">klopt</span>{% else %}<span class="label rood">verschil</span>{% endif %}{% endif %}</h3>
+      {% if m.petra %}{% if m.klopt %}<span class="label groen">klopt</span>{% else %}<span class="label rood">verschil</span>{% endif %}{% endif %}
+      <a class="klein" href="/administratie/btw/{{ m.jaar or jaar }}/{{ m.maand }}">regels bekijken</a></h3>
     <table class="tabel btwtabel">
       <tr><th>Post</th><th class="getal">Buurmanitor</th><th class="getal">Petra</th><th class="getal">Verschil</th></tr>
       {% for r in m.regels %}
@@ -77,7 +78,8 @@
       {% endfor %}
     </table>
     <p class="noot">{{ m.aantal }} regels met btw-code · voorbelasting volgens het grootboek (btw-rekeningen): {{ euro(m.voorbelasting_grootboek) }}
-      {% if m.onbekend %}· onbekende btw-codes: {{ m.onbekend | join(', ') }}{% endif %}</p>
+      {% if m.onbekend %}· onbekende btw-codes: {{ m.onbekend | join(', ') }}{% endif %}
+      {% if m.zonder %}· <b>omzet zonder btw-code: {{ euro(m.zonder) }}</b> (telt niet mee){% endif %}</p>
   {% else %}
     <p class="noot">Nog geen boekingen {% if alles %}van {{ jaar }}{% else %}in deze maanden{% endif %} opgehaald.</p>
   {% endfor %}
