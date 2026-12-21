@@ -6,7 +6,7 @@
 <title>{% block titel %}Buurmanitor{% endblock %}</title>
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=44">
+<link rel="stylesheet" href="/static/style.css?v=45">
 {% block kop %}{% endblock %}
 </head>
 <body>
@@ -22,6 +22,7 @@
     <a href="/taken" class="{{ 'actief' if scherm == 'taken' }}">Taken</a>
     <a href="/crm" class="{{ 'actief' if scherm == 'crm' }}">CRM</a>
     <a href="/bram" class="{{ 'actief' if scherm == 'bram' }}">Post</a>
+    <a href="/administratie" class="{{ 'actief' if scherm == 'administratie' }}">Administratie</a>
     <a href="/vera" class="{{ 'actief' if scherm == 'vera' }}">Nieuws</a>
     <a href="/jesse" class="{{ 'actief' if scherm == 'jesse' }}">Socials</a>
     <span class="scheiding" aria-hidden="true"></span>

@@ -134,7 +134,7 @@ def test_jesse_reacties_op_eigen_posts(klant, monkeypatch):
             ('ig7', 'instagram', 'Bijlow', now() - interval '1 day', 'https://instagram.com/p/ig7'),
             ('fb7', 'facebook', 'Podcast', now() - interval '2 days', 'https://facebook.com/fb7'),
             ('th7', 'threads', 'Keepers', now() - interval '1 day', 'https://threads.net/t/th7')
-            ON CONFLICT (id) DO NOTHING RETURNING 1""")
+            ON CONFLICT (id) DO UPDATE SET gepubliceerd = EXCLUDED.gepubliceerd RETURNING 1""")
     monkeypatch.setattr(meta, "actief", lambda: True)
     monkeypatch.setattr(meta, "kies_pagina", lambda: {"id": "pag1", "access_token": "pt", "instagram_business_account": {"username": "zerohero.one"}})
     import datetime as dt  # pylint: disable=import-outside-toplevel

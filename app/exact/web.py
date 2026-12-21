@@ -1,0 +1,152 @@
+"""De pagina Administratie en het koppelen met Exact (fase 1: alleen lezen)."""
+import asyncio
+import datetime as dt
+import secrets
+import threading
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ..clara import kluis
+from ..kern import config, db, planner
+from ..kern.web import controleer_herkomst, ctx, templates
+from . import api, btw, ophalen
+
+router = APIRouter()
+MAX_EXCEL = 5 * 1024 * 1024
+
+
+def _terug(**melding):
+    return RedirectResponse("/administratie" + ("?" + urlencode({k: v for k, v in melding.items() if v}) if melding else ""),
+                            status_code=303)
+
+
+def _op_achtergrond():
+    """'Nu bijwerken': de planner-taak onder zijn eigen slot, zodat hij nooit dubbel draait."""
+    threading.Thread(target=lambda: planner.draai(db.achtergrond, "administratie", forceer=True), daemon=True,
+                     name="administratie-bijwerken").start()
+
+
+@router.get("/administratie", response_class=HTMLResponse)
+def administratie(request: Request, jaar: int = 0, melding: str = "", fout: str = ""):
+    jaar = jaar or dt.datetime.now(config.TZ).date().year
+    if dt.datetime.now(config.TZ).date().month == 1 and not request.query_params.get("jaar"):
+        jaar -= 1  # in januari gaat het nog vooral over vorig jaar
+    with db.pool.connection() as c:
+        k = api.koppeling(c)
+        taak = c.execute("SELECT laatst, resultaat, fout, bezig_sinds FROM taken WHERE naam = 'administratie'").fetchone()
+        tellers = c.execute("""SELECT (SELECT count(*) FROM exact_regels) AS regels,
+                                      (SELECT count(*) FROM exact_regels WHERE jaar = %s AND regel > 0) AS regels_jaar,
+                                      (SELECT max(datum) FROM exact_regels) AS laatste_boeking,
+                                      (SELECT count(*) FROM exact_stam WHERE soort = 'relatie') AS relaties,
+                                      (SELECT count(*) FROM exact_stam WHERE soort = 'rekening') AS rekeningen,
+                                      (SELECT count(*) FROM mollie_items WHERE soort = 'betaling') AS mollie_betalingen,
+                                      (SELECT count(*) FROM mollie_items WHERE soort = 'uitbetaling') AS mollie_uitbetalingen,
+                                      (SELECT max(moment) FROM mollie_items) AS mollie_laatst""", (jaar,)).fetchone()
+        vergelijking = btw.vergelijking(c, jaar)
+        petra_bestand = (c.execute("SELECT waarde FROM instellingen WHERE sleutel = %s", (f"btw_petra_{jaar}",)).fetchone() or {}).get("waarde")
+        bank = ophalen.bank_open(c)
+        dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access
+        leveranciers = btw.leveranciers(c, jaar)
+        codes = btw.codes_overzicht(c)
+    return templates.TemplateResponse(request, "administratie.html", ctx(
+        request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, vergelijking=vergelijking, petra_bestand=petra_bestand,
+        bank=bank[:40], bank_aantal=len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
+        ingesteld=api.ingesteld(), kluis_actief=kluis.actief(), mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(),
+        rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout))
+
+
+@router.post("/exact/koppelen")
+async def koppelen(request: Request):
+    controleer_herkomst(request)
+    if not kluis.actief():
+        return _terug(fout="Er is nog geen kluissleutel. Draai op de server: bash ~/buurmanitor/app/deploy/clara.sh")
+    if not api.ingesteld():
+        return _terug(fout="De client-ID en het client secret van Exact staan nog niet op de server. "
+                           "Draai: bash ~/buurmanitor/app/deploy/administratie.sh")
+    staat = secrets.token_urlsafe(24)
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM oauth_staat WHERE aangemaakt < now() - interval '1 hour'")
+        c.execute("INSERT INTO oauth_staat (staat, soort) VALUES (%s, 'exact')", (staat,))
+    return RedirectResponse(api.auth_url(staat), status_code=303)
+
+
+@router.get("/exact/terug")
+async def terug(code: str = "", state: str = "", error: str = "", error_description: str = ""):
+    with db.pool.connection() as c:
+        geldig = c.execute("""DELETE FROM oauth_staat WHERE staat = %s AND soort = 'exact'
+                              AND aangemaakt > now() - interval '20 minutes' RETURNING 1""", (state or "",)).fetchone()
+    if error:
+        return _terug(fout=f"Koppelen met Exact is niet gelukt: {(error_description or error)[:300]}")
+    if not geldig or not code:
+        return _terug(fout="Dit koppelverzoek is verlopen of onbekend. Klik opnieuw op 'Koppelen met Exact'.")
+    try:
+        tokens = await asyncio.to_thread(api.code_inwisselen, code)
+        with db.pool.connection() as c:
+            api.bewaar(c, tokens)
+            d, naam = await asyncio.to_thread(ophalen.divisie_kiezen, c)
+    except (api.ExactFout, kluis.KluisFout) as e:
+        return _terug(fout=str(e))
+    _op_achtergrond()
+    return _terug(melding=f"Gekoppeld met Exact, administratie {d}{' (' + naam + ')' if naam else ''}. "
+                          "Buurmanitor haalt nu alles op; de eerste keer duurt dat een paar minuten.")
+
+
+@router.post("/exact/ontkoppelen")
+async def ontkoppelen(request: Request):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM exact_koppeling")
+    return _terug(melding="De koppeling met Exact is verwijderd uit Buurmanitor. Opgehaalde gegevens blijven staan. "
+                          "Trek de toegang ook in bij Exact (Import/Export > Appmachtigingen) als je wilt.")
+
+
+@router.post("/administratie/bijwerken")
+async def bijwerken(request: Request):
+    controleer_herkomst(request)
+    _op_achtergrond()
+    return _terug(melding="Buurmanitor haalt nu op uit Exact en Mollie. Ververs de pagina over een minuut.")
+
+
+@router.post("/administratie/petra")
+async def petra_uploaden(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    bestand = f.get("bestand")
+    try:
+        jaar = int(f.get("jaar") or dt.datetime.now(config.TZ).date().year)
+    except ValueError:
+        jaar = dt.datetime.now(config.TZ).date().year
+    if not bestand or not getattr(bestand, "filename", ""):
+        return _terug(fout="Kies Petra's Excel-bestand.")
+    inhoud = await bestand.read()
+    if len(inhoud) > MAX_EXCEL:
+        return _terug(fout="Dat bestand is te groot voor een btw-overzicht.")
+    try:
+        cijfers = await asyncio.to_thread(btw.lees_petra, inhoud)
+    except Exception as e:  # noqa: BLE001 (een kapot of ander bestand: netjes melden)
+        return _terug(fout=f"Dit bestand kan ik niet lezen als btw-overzicht: {str(e)[:200]}")
+    if not cijfers:
+        return _terug(fout="In dit bestand staan geen cijfers per maand.")
+    with db.pool.connection() as c:
+        btw.bewaar_petra(c, jaar, cijfers, bestand.filename)
+    return RedirectResponse(f"/administratie?{urlencode({'jaar': jaar, 'melding': f'Petra’s cijfers van {len(cijfers)} maanden ingelezen.'})}#btw",
+                            status_code=303)
+
+
+@router.post("/administratie/btwcode")
+async def btwcode(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    code, rubriek = str(f.get("code", "")).strip()[:20], str(f.get("rubriek", "")).strip().lower()
+    if not code:
+        raise HTTPException(400)
+    with db.pool.connection() as c:
+        if rubriek in btw.RUBRIEKEN or rubriek == "5b":
+            c.execute("""INSERT INTO exact_btw_rubriek (btw_code, rubriek) VALUES (%s, %s)
+                         ON CONFLICT (btw_code) DO UPDATE SET rubriek = EXCLUDED.rubriek""", (code, rubriek))
+        else:
+            c.execute("DELETE FROM exact_btw_rubriek WHERE btw_code = %s", (code,))
+    return RedirectResponse("/administratie?melding=" + f"Rubriek voor btw-code {code} bijgewerkt.".replace(" ", "+") + "#codes",
+                            status_code=303)

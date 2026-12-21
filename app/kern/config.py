@@ -32,6 +32,11 @@ ORS_API_KEY = os.environ.get("ORS_API_KEY", "")
 # Of Google Maps (Routes API en Geocoding API, met openbaar vervoer). Gaat voor OpenRouteService als beide er zijn.
 GOOGLE_MAPS_KEY = os.environ.get("GOOGLE_MAPS_KEY", "")
 
+# Administratie (deploy/administratie.sh): de eigen app in Exact Online en een Mollie-token met alleen leesrechten.
+EXACT_CLIENT_ID = os.environ.get("EXACT_CLIENT_ID", "")
+EXACT_CLIENT_SECRET = os.environ.get("EXACT_CLIENT_SECRET", "")
+MOLLIE_TOKEN = os.environ.get("MOLLIE_TOKEN", "")
+
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 

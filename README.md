@@ -168,6 +168,23 @@ Koppel daarna de accounts bij Post › Instellingen. Bram bewaart alleen afzende
 oordeel. Staat "Claude mag de inhoud lezen" aan, dan gaat de tekst van elk nieuw bericht (hooguit 4000 tekens) één keer
 naar Claude (licht model); het verbruik telt mee in het maandplafond.
 
+## Administratie: Exact Online en Mollie (fase 1, alleen lezen)
+
+Buurmanitor leest de administratie van Neighbour Holding in Exact Online en de details van Mollie, en rekent de btw
+per maand na (vergelijking met Petra's Excel). In fase 1 schrijft Buurmanitor niets in Exact.
+
+1. In Exact: Import/Export > Overige > App-registraties > Nieuw. Applicatie naam `Buurmanitor`, Redirect URI
+   `https://buurmanitor.neighbour.nu/exact/terug`. Na Opslaan toont Exact de Client ID en het Client secret.
+2. In Mollie (optioneel): een geavanceerd toegangstoken met alleen `payments.read`, `settlements.read`,
+   `balances.read` en `invoices.read`.
+3. Op de server: `bash ~/buurmanitor/app/deploy/administratie.sh` (geheimen worden niet getoond).
+4. In de portal: Administratie > Koppelen met Exact, inloggen bij Exact. Daarna haalt Buurmanitor alles op;
+   daarna elke nacht om 04.45 uur, of met de knop Nu bijwerken.
+
+Tokens staan versleuteld in de database (kluis). Ophalen gaat via het sync-endpoint van Exact (alleen wat nieuw of
+gewijzigd is). Bankregels die nog op de tussenrekening van hun dagboek staan, zijn de regels die nog verwerkt moeten
+worden.
+
 ## Overstap van Promonitor naar /politiek
 
 Na `bijwerken.sh` staat de code klaar, maar draait Promonitor nog gewoon. De overstap gaat in twee stappen:

@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block titel %}Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Administratie</h1>
+    <p class="motto">Fase 1: Buurmanitor leest Exact en Mollie, en rekent de btw van {{ jaar }} na. Er wordt niets in Exact geschreven.</p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+<div class="raster">
+  <section class="kaart" id="koppeling">
+    <h2>Exact Online</h2>
+    {% if not kluis_actief %}
+      <p class="item urgent">Er is nog geen kluissleutel. Op de server: <code>bash ~/buurmanitor/app/deploy/clara.sh</code></p>
+    {% elif not ingesteld %}
+      <p>Nog niet ingesteld. Maak in Exact een app-registratie (Import/Export &gt; Overige &gt; App-registraties) met als Redirect URI
+        <code>{{ terugadres }}</code>, en zet de client-ID en het client secret op de server met
+        <code>bash ~/buurmanitor/app/deploy/administratie.sh</code>.</p>
+    {% elif not k %}
+      <p>De gegevens van de app staan klaar. Koppel nu: je logt in bij Exact en geeft Buurmanitor toegang.</p>
+      <form method="post" action="/exact/koppelen"><button class="knop vol" type="submit">Koppelen met Exact</button></form>
+    {% else %}
+      <p><span class="label groen">gekoppeld</span> administratie <b>{{ k.divisie }}</b>{% if k.divisie_naam %} ({{ k.divisie_naam }}){% endif %}
+        {% if k.gebruiker %}<span class="noot"> · als {{ k.gebruiker }}</span>{% endif %}</p>
+      <p class="noot">Gekoppeld {{ geleden(k.gekoppeld) }}{% if k.opgehaald %} · laatst opgehaald {{ geleden(k.opgehaald) }}{% endif %}</p>
+      {% if k.fout %}<p class="item urgent">{{ k.fout }}</p>
+        <form method="post" action="/exact/koppelen"><button class="knop" type="submit">Opnieuw koppelen</button></form>{% endif %}
+      <p class="noot">{{ t.regels }} boekingsregels in totaal, {{ t.regels_jaar }} in {{ jaar }}{% if t.laatste_boeking %}, laatste boeking {{ t.laatste_boeking.strftime('%d-%m-%Y') }}{% endif %}.
+        {{ t.rekeningen }} grootboekrekeningen, {{ t.relaties }} relaties.</p>
+    {% endif %}
+  </section>
+
+  <section class="kaart">
+    <h2>Mollie</h2>
+    {% if mollie %}
+      <p><span class="label groen">token ingesteld</span> (alleen lezen)</p>
+      <p class="noot">{{ t.mollie_betalingen }} betalingen, {{ t.mollie_uitbetalingen }} uitbetalingen{% if t.mollie_laatst %}, nieuwste {{ geleden(t.mollie_laatst) }}{% endif %}.</p>
+    {% else %}
+      <p>Nog geen token. Maak in Mollie een geavanceerd toegangstoken met alleen leesrechten en zet het op de server met
+        <code>bash ~/buurmanitor/app/deploy/administratie.sh</code>.</p>
+    {% endif %}
+  </section>
+
+  <section class="kaart">
+    <h2>Ophalen</h2>
+    {% if taak and taak.bezig_sinds %}<p><span class="label">bezig sinds {{ geleden(taak.bezig_sinds) }}</span></p>{% endif %}
+    {% if taak and taak.laatst %}<p class="noot">Laatste keer {{ geleden(taak.laatst) }}: {{ taak.resultaat or '' }}</p>
+      {% if taak.fout %}<p class="item urgent">{{ taak.fout.splitlines()[0] }}</p>{% endif %}
+    {% else %}<p class="noot">Nog niet opgehaald. Elke nacht om 04.45 uur, na het onderhoud van Exact.</p>{% endif %}
+    <form method="post" action="/administratie/bijwerken"><button class="knop" type="submit">Nu bijwerken</button></form>
+  </section>
+</div>
+
+<section class="kaart" id="btw">
+  <h2>Btw {{ jaar }}: Buurmanitor tegenover Petra</h2>
+  <p class="noot">Buurmanitor rekent de btw per maand uit de boekingen in Exact (op boekperiode). Lees Petra’s Excel in om te vergelijken;
+    verschillen van meer dan 5 euro zijn rood. Het saldo: positief is betalen, negatief is terugkrijgen.</p>
+  <form method="post" action="/administratie/petra" enctype="multipart/form-data" class="knoppenrij">
+    <input type="hidden" name="jaar" value="{{ jaar }}">
+    <input type="file" name="bestand" accept=".xlsx">
+    <button class="knop" type="submit">Petra’s Excel inlezen</button>
+    {% if petra_bestand %}<span class="noot">Ingelezen: {{ petra_bestand }}</span>{% endif %}
+  </form>
+  {% for m in vergelijking %}
+    <h3>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }}
+      {% if m.petra %}{% if m.klopt %}<span class="label groen">klopt</span>{% else %}<span class="label rood">verschil</span>{% endif %}{% endif %}</h3>
+    <table class="tabel btwtabel">
+      <tr><th>Post</th><th class="getal">Buurmanitor</th><th class="getal">Petra</th><th class="getal">Verschil</th></tr>
+      {% for r in m.regels %}
+      <tr{% if r.afwijking %} class="afwijking"{% endif %}><td>{{ r.post }}</td><td class="getal">{{ euro(r.buurmanitor) }}</td>
+        <td class="getal">{{ euro(r.petra) if r.petra is not none else '' }}</td>
+        <td class="getal">{{ euro(r.verschil) if r.verschil is not none else '' }}</td></tr>
+      {% endfor %}
+    </table>
+    <p class="noot">{{ m.aantal }} regels met btw-code · voorbelasting volgens het grootboek (btw-rekeningen): {{ euro(m.voorbelasting_grootboek) }}
+      {% if m.onbekend %}· onbekende btw-codes: {{ m.onbekend | join(', ') }}{% endif %}</p>
+  {% else %}
+    <p class="noot">Nog geen boekingen van {{ jaar }} opgehaald.</p>
+  {% endfor %}
+  <p class="noot"><a href="/administratie?jaar={{ jaar - 1 }}#btw">{{ jaar - 1 }}</a> · <a href="/administratie?jaar={{ jaar + 1 }}#btw">{{ jaar + 1 }}</a></p>
+</section>
+
+<section class="kaart" id="bank">
+  <h2>Bankregels die nog niet verwerkt zijn ({{ bank_aantal }})</h2>
+  <p class="noot">Regels uit {{ dagboeken.values() | map(attribute='Description') | join(', ') or 'de bankdagboeken' }} die nog op de tussenrekening
+    van hun dagboek staan. Dit is de lijst die Petra nu met de hand afhandelt.</p>
+  {% if bank %}
+  <table class="tabel">
+    <tr><th>Datum</th><th>Dagboek</th><th>Omschrijving</th><th class="getal">Bedrag</th></tr>
+    {% for r in bank %}
+    <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td>{{ r.dagboek_naam or r.dagboek }}</td>
+      <td>{{ r.relatie_naam }}{% if r.relatie_naam and r.omschrijving %} · {% endif %}<span class="noot">{{ r.omschrijving | truncate(90) }}</span></td>
+      <td class="getal">{{ euro(-r.bedrag if r.bedrag is not none else none) }}</td></tr>
+    {% endfor %}
+  </table>
+  {% if bank_aantal > bank | length %}<p class="noot">En nog {{ bank_aantal - bank | length }} oudere.</p>{% endif %}
+  {% else %}<p class="noot">Geen, of de bankregels zijn nog niet opgehaald.</p>{% endif %}
+</section>
+
+<section class="kaart" id="leveranciers">
+  <h2>Hoe leveranciers in {{ jaar }} geboekt zijn ({{ leveranciers | length }})</h2>
+  <p class="noot">Per leverancier met minstens twee inkoopboekingen: de rekening en btw-code die het meest gebruikt zijn, en hoe vast dat patroon is.
+    Dit wordt straks het voorstel voor nieuwe facturen.</p>
+  {% if leveranciers %}
+  <table class="tabel">
+    <tr><th>Leverancier</th><th class="getal">Boekingen</th><th>Meestal</th><th class="getal">Vast</th><th>Ook</th></tr>
+    {% for l in leveranciers %}
+    <tr><td>{{ l.naam }}</td><td class="getal">{{ l.boekingen }}</td>
+      <td>{{ l.rekening }} {{ l.rekening_naam }} · <b>{{ l.btw_code or 'geen btw' }}</b></td>
+      <td class="getal">{% if l.vast >= 90 %}<span class="label groen">{{ l.vast }}%</span>{% else %}{{ l.vast }}%{% endif %}</td>
+      <td class="noot">{{ l.anders | join(', ') }}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Nog geen inkoopboekingen opgehaald.</p>{% endif %}
+</section>
+
+<section class="kaart" id="codes">
+  <h2>Btw-codes en rubrieken</h2>
+  <p class="noot">Exact zegt via de API niet in welke rubriek een btw-code valt. Buurmanitor leidt dat af; klopt het niet, kies dan zelf.
+    Alleen codes die het afgelopen jaar gebruikt zijn, staan bovenaan.</p>
+  {% if codes %}
+  <table class="tabel">
+    <tr><th>Code</th><th>Omschrijving</th><th class="getal">%</th><th>Verkoop</th><th>Inkoop</th><th class="getal">Gebruikt</th><th>Eigen keuze</th></tr>
+    {% for b in codes | sort(attribute='gebruikt', reverse=true) %}
+    <tr{% if b.geblokkeerd %} class="noot"{% endif %}><td>{{ b.code }}</td><td>{{ b.omschrijving }}{% if b.verlegd %} <span class="label">verlegd</span>{% endif %}</td>
+      <td class="getal">{{ b.percentage if b.percentage is not none else '' }}</td><td>{{ b.verkoop }}</td><td>{{ b.inkoop }}</td>
+      <td class="getal">{{ b.gebruikt or '' }}</td>
+      <td><form method="post" action="/administratie/btwcode" class="knoppenrij">
+        <input type="hidden" name="code" value="{{ b.code }}">
+        <select name="rubriek" onchange="this.form.submit()">
+          <option value="">afgeleid</option>
+          {% for r in rubrieken %}<option value="{{ r }}" {{ 'selected' if b.eigen == r }}>{{ r }}</option>{% endfor %}
+        </select></form></td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Nog geen btw-codes opgehaald.</p>{% endif %}
+</section>
+
+{% if k %}
+<section class="kaart">
+  <form method="post" action="/exact/ontkoppelen" onsubmit="return confirm('De koppeling met Exact uit Buurmanitor halen? Opgehaalde gegevens blijven staan.')">
+    <button class="knop" type="submit">Koppeling verwijderen</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

@@ -914,3 +914,7 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
 .koppelregel .knop { margin-left: auto; }
 .profiellinks { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
 .voorstel.gevonden a { overflow-wrap: anywhere; }
+
+/* Administratie: bedragen rechts, afwijkingen rood */
+.tabel th.getal, .tabel td.getal { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.btwtabel tr.afwijking td { color: var(--rood, #b3261e); font-weight: 600; }

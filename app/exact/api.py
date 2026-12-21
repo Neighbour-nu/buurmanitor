@@ -1,0 +1,251 @@
+"""De Exact Online REST-API: inloggen (OAuth 2.0), tokens en ophalen met paginering.
+
+Regels van Exact waar deze module zich aan houdt:
+- Het toegangstoken is 10 minuten geldig. Vernieuwen mag pas als het (bijna) verlopen is; te vroeg vernieuwen telt als
+  fout. Het vernieuwtoken werkt maar één keer: het nieuwe moet meteen bewaard worden.
+- Eén proces tegelijk vernieuwt (PostgreSQL advisory lock); het toegangstoken staat versleuteld in de database, zodat
+  de schermen en de planner hetzelfde token gebruiken.
+- Maximaal 60 aanroepen per minuut per administratie: wij houden 50 aan. Bij 429 wachten we tot de limiet vrij is.
+- Tussen 04.00 en 04.30 uur is er onderhoud; de planner haalt daarna op.
+- Fase 1: Buurmanitor leest alleen. Deze module kent geen POST, PUT of DELETE naar de administratie.
+"""
+import collections
+import datetime as dt
+import json
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from ..clara import kluis
+from ..kern import config
+
+START = "https://start.exactonline.nl"
+AUTH = START + "/api/oauth2/auth"
+TOKEN = START + "/api/oauth2/token"
+API = START + "/api/v1"
+AGENT = "Buurmanitor/1.0 (+https://buurmanitor.neighbour.nu)"
+PER_MINUUT = 50
+MARGE = dt.timedelta(seconds=30)
+
+
+class ExactFout(Exception):
+    pass
+
+
+class OpnieuwKoppelen(ExactFout):
+    """De toegang is ingetrokken of verlopen: Martijn moet opnieuw koppelen."""
+
+
+class NietGekoppeld(ExactFout):
+    pass
+
+
+def ingesteld():
+    return bool(config.EXACT_CLIENT_ID and config.EXACT_CLIENT_SECRET)
+
+
+def terugadres():
+    return f"https://{config.PORTAL_HOST}/exact/terug"
+
+
+def auth_url(staat):
+    return AUTH + "?" + urllib.parse.urlencode({"client_id": config.EXACT_CLIENT_ID, "redirect_uri": terugadres(),
+                                                "response_type": "code", "state": staat, "force_login": "0"})
+
+
+# ---------------------------------------------------------------- http
+
+_AANROEPEN = collections.deque()
+_TEMPO = threading.Lock()
+
+
+def _wacht_op_beurt():
+    """Niet meer dan PER_MINUUT aanroepen per minuut vanuit dit proces."""
+    with _TEMPO:
+        nu = time.monotonic()
+        while _AANROEPEN and nu - _AANROEPEN[0] > 60:
+            _AANROEPEN.popleft()
+        if len(_AANROEPEN) >= PER_MINUUT:
+            time.sleep(max(0.0, 60 - (nu - _AANROEPEN[0])) + 0.5)
+            nu = time.monotonic()
+            while _AANROEPEN and nu - _AANROEPEN[0] > 60:
+                _AANROEPEN.popleft()
+        _AANROEPEN.append(time.monotonic())
+
+
+def _open(verzoek, timeout):
+    """Aparte functie, zodat de tests hem kunnen vervangen."""
+    with urllib.request.urlopen(verzoek, timeout=timeout) as r:
+        return r.status, dict(r.headers), r.read()
+
+
+def _http(url, data=None, headers=None, timeout=60, pogingen=3):
+    kop = {"User-Agent": AGENT, "Accept": "application/json", **(headers or {})}
+    if isinstance(data, dict):
+        data = urllib.parse.urlencode(data).encode()
+        kop["Content-Type"] = "application/x-www-form-urlencoded"
+    for poging in range(pogingen):
+        _wacht_op_beurt()
+        try:
+            _, _koppen, ruw = _open(urllib.request.Request(url, data=data, headers=kop, method="POST" if data else "GET"), timeout)
+            break
+        except urllib.error.HTTPError as e:
+            tekst = e.read()[:2000].decode("utf-8", "replace")
+            if e.code == 429 and poging < pogingen - 1:
+                reset = (e.headers or {}).get("X-RateLimit-Minutely-Reset") or (e.headers or {}).get("X-RateLimit-Reset")
+                try:
+                    wacht = max(1.0, min(65.0, int(reset) / 1000 - time.time()))
+                except (TypeError, ValueError):
+                    wacht = 30.0
+                time.sleep(wacht)
+                continue
+            if e.code in (502, 503, 504) and poging < pogingen - 1:
+                time.sleep(5 * (poging + 1))
+                continue
+            _fout(e.code, tekst)
+        except (urllib.error.URLError, TimeoutError) as e:
+            if poging < pogingen - 1:
+                time.sleep(5 * (poging + 1))
+                continue
+            raise ExactFout(f"Exact is nu niet bereikbaar ({getattr(e, 'reason', e)}).") from e
+    if not ruw:
+        return {}
+    try:
+        return json.loads(ruw)
+    except ValueError as e:
+        raise ExactFout("Exact gaf een antwoord dat geen JSON is (onderhoud?).") from e
+
+
+def _fout(code, tekst):
+    try:
+        j = json.loads(tekst)
+    except ValueError:
+        j = {}
+    j = j if isinstance(j, dict) else {}
+    oauth = str(j.get("error") or "") if not isinstance(j.get("error"), dict) else ""
+    uitleg = (j.get("error", {}).get("message", {}).get("value") if isinstance(j.get("error"), dict)
+              and isinstance(j["error"].get("message"), dict) else "") or j.get("error_description") or oauth or tekst[:200]
+    if oauth == "invalid_client":
+        raise ExactFout("Exact accepteert de client-ID of het client secret van Buurmanitor niet. Zet ze opnieuw met "
+                        "bash ~/buurmanitor/app/deploy/administratie.sh en koppel daarna opnieuw.")
+    if oauth == "invalid_grant" or code == 401:
+        raise OpnieuwKoppelen("De toegang tot Exact is verlopen of ingetrokken. Klik op 'Koppelen met Exact'.")
+    if code == 403:
+        raise ExactFout(f"Exact weigert dit (403): {str(uitleg)[:200]}. Heeft de gekoppelde gebruiker de rechten?")
+    if code == 429:
+        raise ExactFout("De limiet van Exact (aanroepen per minuut of per dag) is bereikt. Later opnieuw.")
+    raise ExactFout(f"Exact gaf fout {code}: {str(uitleg)[:200]}")
+
+
+# ---------------------------------------------------------------- tokens
+
+def code_inwisselen(code):
+    j = _http(TOKEN, {"grant_type": "authorization_code", "code": code, "redirect_uri": terugadres(),
+                      "client_id": config.EXACT_CLIENT_ID, "client_secret": config.EXACT_CLIENT_SECRET})
+    return _tokens(j)
+
+
+def _vernieuwen(refresh):
+    j = _http(TOKEN, {"grant_type": "refresh_token", "refresh_token": refresh,
+                      "client_id": config.EXACT_CLIENT_ID, "client_secret": config.EXACT_CLIENT_SECRET})
+    return _tokens(j)
+
+
+def _tokens(j):
+    if not j.get("access_token") or not j.get("refresh_token"):
+        raise ExactFout("Exact gaf geen tokens terug.")
+    tot = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=int(j.get("expires_in") or 600))
+    return {"toegang": j["access_token"], "refresh": j["refresh_token"], "tot": tot}
+
+
+def bewaar(c, tokens, divisie=None, naam=None, gebruiker=None):
+    c.execute("""INSERT INTO exact_koppeling (id, geheim, toegang, toegang_tot, divisie, divisie_naam, gebruiker, gekoppeld, fout)
+                 VALUES (1, %s, %s, %s, %s, coalesce(%s, ''), coalesce(%s, ''), now(), NULL)
+                 ON CONFLICT (id) DO UPDATE SET geheim = EXCLUDED.geheim, toegang = EXCLUDED.toegang,
+                   toegang_tot = EXCLUDED.toegang_tot, divisie = coalesce(EXCLUDED.divisie, exact_koppeling.divisie),
+                   divisie_naam = coalesce(nullif(EXCLUDED.divisie_naam, ''), exact_koppeling.divisie_naam),
+                   gebruiker = coalesce(nullif(EXCLUDED.gebruiker, ''), exact_koppeling.gebruiker),
+                   gekoppeld = CASE WHEN %s THEN now() ELSE exact_koppeling.gekoppeld END, fout = NULL""",
+              (kluis.sluit(tokens["refresh"]), kluis.sluit(tokens["toegang"]), tokens["tot"], divisie, naam, gebruiker,
+               divisie is not None))
+
+
+def koppeling(c):
+    return c.execute("SELECT * FROM exact_koppeling WHERE id = 1").fetchone()
+
+
+def toegang(c):
+    """Een geldig toegangstoken. Vernieuwt alleen als het (bijna) verlopen is, en dan in één proces tegelijk."""
+    k = koppeling(c)
+    if not k or not k["geheim"]:
+        raise NietGekoppeld("Buurmanitor is nog niet gekoppeld met Exact.")
+    nu = dt.datetime.now(dt.timezone.utc)
+    if k["toegang"] and k["toegang_tot"] and k["toegang_tot"] - MARGE > nu:
+        return kluis.open_(k["toegang"])
+    c.execute("SELECT pg_advisory_lock(hashtext('buurmanitor:exact:token'))")
+    try:
+        k = koppeling(c)  # misschien heeft een ander proces net vernieuwd
+        if k["toegang"] and k["toegang_tot"] and k["toegang_tot"] - MARGE > dt.datetime.now(dt.timezone.utc):
+            return kluis.open_(k["toegang"])
+        try:
+            t = _vernieuwen(kluis.open_(k["geheim"]))
+        except OpnieuwKoppelen as e:
+            c.execute("UPDATE exact_koppeling SET fout = %s WHERE id = 1", (str(e),))
+            raise
+        bewaar(c, t)
+        return t["toegang"]
+    finally:
+        c.execute("SELECT pg_advisory_unlock(hashtext('buurmanitor:exact:token'))")
+
+
+# ---------------------------------------------------------------- lezen
+
+def _url(pad, params=None):
+    url = pad if pad.startswith("http") else API + pad
+    if params:
+        url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params, safe="$,'", quote_via=urllib.parse.quote)
+    return url
+
+
+def lees(c, pad, params=None):
+    """Eén GET. Geeft de inhoud van 'd' terug (een record of {'results': [...], '__next': ...})."""
+    j = _http(_url(pad, params), headers={"Authorization": "Bearer " + toegang(c)})
+    return j.get("d", j) if isinstance(j, dict) else j
+
+
+def alles(c, pad, params=None, maximum=200):
+    """Alle records, door de pagina's heen (OData: d.results en d.__next)."""
+    uit, url, pagina = [], _url(pad, params), 0
+    while url and pagina < maximum:
+        d = lees(c, url)
+        if isinstance(d, dict) and "results" in d:
+            uit.extend(d["results"])
+            url = d.get("__next")
+        else:
+            uit.append(d)
+            url = None
+        pagina += 1
+    return uit
+
+
+def divisie(c):
+    k = koppeling(c)
+    if not k or not k["divisie"]:
+        raise NietGekoppeld("Er is nog geen administratie gekozen.")
+    return k["divisie"]
+
+
+def datum(waarde):
+    """Exact geeft datums als '/Date(1735689600000)/'."""
+    if not waarde:
+        return None
+    m = re.match(r"/Date\((-?\d+)", str(waarde))
+    if m:
+        return dt.datetime.fromtimestamp(int(m.group(1)) / 1000, dt.timezone.utc)
+    try:
+        return dt.datetime.fromisoformat(str(waarde).replace("Z", "+00:00"))
+    except ValueError:
+        return None
