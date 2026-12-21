@@ -36,10 +36,16 @@ def _lees(url):
     try:
         return json.loads(_open(verzoek, 60) or b"{}")
     except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            raise MollieFout("Mollie accepteert het token niet (of het mist een leesrecht). Maak een nieuw token met "
-                             "alleen leesrechten en zet het met bash ~/buurmanitor/app/deploy/administratie.sh.") from e
-        raise MollieFout(f"Mollie gaf fout {e.code}.") from e
+        if e.code == 401:
+            raise MollieFout("Mollie accepteert het token niet. Maak een nieuw token met alleen leesrechten en zet het met "
+                             "bash ~/buurmanitor/app/deploy/administratie.sh.") from e
+        if e.code == 403:
+            raise MollieFout("het token mist hiervoor een leesrecht") from e
+        try:
+            uitleg = json.loads(e.read()[:2000] or b"{}").get("detail") or ""
+        except ValueError:
+            uitleg = ""
+        raise MollieFout(f"Mollie gaf fout {e.code}{': ' + str(uitleg)[:200] if uitleg else ''}") from e
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
         raise MollieFout(f"Mollie is nu niet bereikbaar ({e}).") from e
 
@@ -93,29 +99,41 @@ def _vanaf(c, soort):
     return dt.datetime(dt.datetime.now(config.TZ).year - 1, 1, 1, tzinfo=dt.timezone.utc)
 
 
+def _betaling(c, p):
+    return _bewaar(c, "betaling", p, _tijd(p.get("createdAt")), _bedrag(p.get("amount")), p.get("description"), p.get("settlementId"))
+
+
+def _uitbetaling(c, s):
+    return _bewaar(c, "uitbetaling", s, _tijd(s.get("settledAt") or s.get("createdAt")), _bedrag(s.get("amount")),
+                   s.get("reference"), s.get("invoiceId"))
+
+
+def _factuur(c, f):
+    return _bewaar(c, "factuur", f, _tijd(f.get("issuedAt")), _bedrag(f.get("grossAmount")), f.get("reference"))
+
+
+def _mutatie(c, m):
+    context = m.get("context") or {}
+    koppel = (context.get("payment") or {}).get("paymentId") or (context.get("settlement") or {}).get("settlementId") or ""
+    return _bewaar(c, "mutatie", m, _tijd(m.get("createdAt")), _bedrag(m.get("resultAmount")), m.get("type"), koppel)
+
+
+DELEN = [("betalingen", "betaling", "/payments", "payments", _betaling),
+         ("uitbetalingen", "uitbetaling", "/settlements", "settlements", _uitbetaling),
+         ("facturen", "factuur", "/invoices", "invoices", _factuur),
+         ("saldomutaties", "mutatie", "/balances/primary/transactions", "balance_transactions", _mutatie)]
+
+
 def ophalen(c):
-    tellers = {}
-    vanaf = _vanaf(c, "betaling")
-    n = 0
-    for p in _pagina_s("/payments", "payments", tot=vanaf):
-        n += _bewaar(c, "betaling", p, _tijd(p.get("createdAt")), _bedrag(p.get("amount")), p.get("description"), p.get("settlementId"))
-    tellers["betalingen"] = n
-    vanaf = _vanaf(c, "uitbetaling")
-    n = 0
-    for s in _pagina_s("/settlements", "settlements", tot=vanaf):
-        n += _bewaar(c, "uitbetaling", s, _tijd(s.get("settledAt") or s.get("createdAt")), _bedrag(s.get("amount")),
-                     s.get("reference"), s.get("invoiceId"))
-    tellers["uitbetalingen"] = n
-    vanaf = _vanaf(c, "factuur")
-    n = 0
-    for f in _pagina_s("/invoices", "invoices", tot=vanaf):
-        n += _bewaar(c, "factuur", f, _tijd(f.get("issuedAt")), _bedrag(f.get("grossAmount")), f.get("reference"))
-    tellers["facturen"] = n
-    vanaf = _vanaf(c, "mutatie")
-    n = 0
-    for m in _pagina_s("/balances/primary/transactions", "balance_transactions", tot=vanaf):
-        context = m.get("context") or {}
-        koppel = (context.get("payment") or {}).get("paymentId") or (context.get("settlement") or {}).get("settlementId") or ""
-        n += _bewaar(c, "mutatie", m, _tijd(m.get("createdAt")), _bedrag(m.get("resultAmount")), m.get("type"), koppel)
-    tellers["saldomutaties"] = n
-    return ", ".join(f"{a} {s} nieuw" for s, a in tellers.items())
+    """Elk deel apart: mist het token één leesrecht, dan komt de rest toch binnen (en staat de fout erbij)."""
+    delen, fouten = [], 0
+    for naam, soort, pad, sleutel, bewaar in DELEN:
+        try:
+            n = sum(bewaar(c, item) for item in _pagina_s(pad, sleutel, tot=_vanaf(c, soort)))
+            delen.append(f"{n} {naam} nieuw")
+        except MollieFout as e:
+            fouten += 1
+            delen.append(f"{naam}: {e}")
+    if fouten == len(DELEN):
+        raise MollieFout(delen[0].split(": ", 1)[1])
+    return ", ".join(delen)
