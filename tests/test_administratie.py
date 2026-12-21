@@ -126,18 +126,21 @@ PAGINA2 = [_tl(6, 6, 3, 1, "60", "1600", -121, relatie=KPN, nr=11), _tl(7, 7, 3,
            _tl(11, 11, 4, 3, "60", "1500", 21, relatie=KPN, nr=12),
            _tl(12, 12, 5, 1, "24", "1100", 82.87, oms="TransIP B.V. FACTUUR F0000.2612", nr=21),
            _tl(13, 13, 5, 2, "24", "2299", -82.87, oms="TransIP B.V. FACTUUR F0000.2612", nr=21),
-           _tl(14, 14, 6, 1, "90", "4500", 5, nr=31)]  # wordt hieronder als verwijderd gemeld
+           _tl(14, 14, 6, 1, "90", "4500", 5, nr=31),  # wordt hieronder als verwijderd gemeld
+           _tl(15, 15, 7, 1, "24", "17200", -10000, "0", 0, oms="Terugboeking voorschot", nr=22)]  # rekening-courant: geen omzet
 
 STAM = {
     "financial/GLAccounts": [{"ID": "g1", "Code": c, "Description": d, "Type": t} for c, d, t in [
         ("8000", "Omzet", 110), ("4500", "Telefoon", 120), ("1300", "Debiteuren", 20), ("1600", "Crediteuren", 22),
-        ("1500", "Btw te vorderen", 24), ("1510", "Btw af te dragen", 24), ("1100", "SNS", 12), ("2299", "Tussenrekening", 90)]],
+        ("1500", "Btw te vorderen", 24), ("1510", "Btw af te dragen", 24), ("1100", "SNS", 12), ("2299", "Tussenrekening", 90)]]
+        + [{"ID": "g2", "Code": "  17200", "Description": "R/c M.J.H. Buurman", "Type": 90, "BalanceType": "B"}],
     "vat/VATCodes": [{"ID": "v1", "Code": "  2", "Description": "BTW hoog verkoop", "Percentage": 0.21, "VATTransactionType": "S",
                       "GLToPayCode": "1510", "Type": "E"},
                      {"ID": "v2", "Code": "  3", "Description": "BTW laag verkoop", "Percentage": 0.09, "VATTransactionType": "S",
                       "GLToPayCode": "1510", "Type": "E"},
                      {"ID": "v3", "Code": "  5", "Description": "BTW hoog inkoop", "Percentage": 0.21, "VATTransactionType": "P",
-                      "GLToClaimCode": "  1500", "Type": "E"}],
+                      "GLToClaimCode": "  1500", "Type": "E"},
+                     {"ID": "v4", "Code": "  0", "Description": "Geen BTW", "Percentage": 0, "VATTransactionType": "B", "Type": "N"}],
     "financial/Journals": [{"ID": "j1", "Code": "70", "Description": "Verkoopboek", "Type": 20},
                            {"ID": "j2", "Code": "60", "Description": "Inkoopboek", "Type": 22},
                            {"ID": "j3", "Code": "  24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "  2299"},
@@ -256,10 +259,10 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
         assert "ververs-1" not in k["geheim"] and "toegang-1" not in k["toegang"]  # versleuteld
 
         uitslag = ophalen.alles_ophalen(c)
-        assert "14 boekingsregels nieuw of gewijzigd, 1 verwijderd" in uitslag and "Mollie: 1 betalingen nieuw" in uitslag
-        assert c.execute("SELECT count(*) AS n FROM exact_regels").fetchone()["n"] == 13
-        assert c.execute("SELECT stand FROM exact_sync WHERE bron = 'transactieregels'").fetchone()["stand"] == 14
-        assert c.execute("SELECT count(*) AS n FROM exact_stam WHERE soort = 'rekening'").fetchone()["n"] == 8
+        assert "15 boekingsregels nieuw of gewijzigd, 1 verwijderd" in uitslag and "Mollie: 1 betalingen nieuw" in uitslag
+        assert c.execute("SELECT count(*) AS n FROM exact_regels").fetchone()["n"] == 14
+        assert c.execute("SELECT stand FROM exact_sync WHERE bron = 'transactieregels'").fetchone()["stand"] == 15
+        assert c.execute("SELECT count(*) AS n FROM exact_stam WHERE soort = 'rekening'").fetchone()["n"] == 9
         assert c.execute("SELECT koppel FROM mollie_items WHERE soort = 'betaling'").fetchone()["koppel"] == "stl_1"
         assert c.execute("SELECT count(*) AS n FROM mollie_items").fetchone()["n"] == 4
         # alleen GET naar de administratie
@@ -269,7 +272,7 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
         nep.verzoeken.clear()
         uitslag = ophalen.alles_ophalen(c)
         assert "0 boekingsregels nieuw" in uitslag
-        assert any("Timestamp gt 14" in q.get("$filter", [""])[0] for _, p, q in nep.verzoeken if "TransactionLines" in p)
+        assert any("Timestamp gt 15" in q.get("$filter", [""])[0] for _, p, q in nep.verzoeken if "TransactionLines" in p)
 
         # bankregels op de tussenrekening
         bank = ophalen.bank_open(c)
@@ -279,6 +282,7 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
         m = btw.berekenen(c, 2026)[3]
         assert m["grondslag"]["1a"] == 1000 and m["btw"]["1a"] == 210 and m["grondslag"]["1b"] == 100 and m["btw"]["1b"] == 9
         assert m["voorbelasting"] == 42 and m["voorbelasting_grootboek"] == 42 and m["saldo"] == 177
+        assert m["grondslag"]["1e"] == 0  # de terugboeking naar de rekening-courant telt niet als omzet
 
         lev = btw.leveranciers(c, 2026)
         assert lev[0]["naam"] == "KPN B.V." and lev[0]["boekingen"] == 2 and lev[0]["rekening"] == "4500" and lev[0]["vast"] == 100

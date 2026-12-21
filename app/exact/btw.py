@@ -93,6 +93,9 @@ def rubriceer(r, ind):
         if rekening.get("BalanceType") == "W" and _int(rekening.get("Type")) == 110 and bedrag:
             return ("zonder", -bedrag, NUL, "verkoop")
         return None
+    if rekening.get("BalanceType") == "B" and not r["btw_bedrag"]:
+        # Een balansrekening (rekening-courant, lening, overboeking) met een btw-code maar zonder btw: geen omzet of inkoop.
+        return None
     info = ind["codes"].get(_code(r["btw_code"]))
     dagboektype = _int((ind["dagboeken"].get(r["dagboek"]) or {}).get("Type"))
     soort = (info or {}).get("VATTransactionType") or "B"
