@@ -274,6 +274,7 @@ def test_upload_voorstel_en_boeken(klant, exact):
     assert "geboekt" in urllib.parse.unquote_plus(r.headers["location"]), r.headers["location"]
     paden = [p for p, _ in exact.posts]
     assert paden == ["documents/Documents", "documents/DocumentAttachments", "purchaseentry/PurchaseEntries"]
+    assert "FinInvoiceEntry.aspx?EntryID=%7Beeeeeeee-0000-0000-0000-000026600001%7D" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
     body = exact.posts[-1][1]
     assert body["Journal"] == "60" and body["Supplier"] == KPN_ID and body["YourRef"] == "F2026-001" and body["Type"] == 30
     assert body["Document"] == "dddddddd-0000-0000-0000-000000000001" and body["PaymentReference"] == "1234 5678 9012 3456"
@@ -298,6 +299,10 @@ def test_dubbel_bij_petra(klant, exact):
         verwerken.ronde(c)
         s = _stuk(c, sid)
         assert s["status"] == "dubbel" and "26600002" in s["fout"]
+    pagina = klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    assert ("https://start.exactonline.nl/docs/FinInvoiceEntry.aspx?EntryID=%7B00000000-0000-0000-0001-000000000002%7D&amp;_Division_=252499"
+            in pagina)
+    with _c() as c:
         # en een factuur die Petra net in Exact zette (nog niet opgehaald): bij het boeken gezien, niet geboekt
         exact.bestaand["F2026-1201"] = 26600099
         sid2, _ = stukken.toevoegen(c, "upload", "kpn2.xml", "application/xml", ubl_factuur("F2026-1201", grondslag="50.00", btw="10.50"))

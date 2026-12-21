@@ -41,12 +41,13 @@ def lijst(request: Request, welke: str = "open", melding: str = "", fout: str = 
     welke = "alles" if welke == "alles" else "open"
     with db.pool.connection() as c:
         rijen = stukken.lijst(c, welke)
+        links = api.boeking_links(c, [r["exact_boekstuk"] for r in rijen])
         tellers = stukken.tellers(c)
         log = stukken.logboek(c, aantal=40)
         regels = c.execute("SELECT * FROM adm_regels ORDER BY naam").fetchall()
         gekoppeld = api.koppeling(c) is not None
     return templates.TemplateResponse(request, "administratie_stukken.html", ctx(
-        request, "administratie", rijen=rijen, tellers=tellers, log=log, welke=welke, status=stukken.STATUS, regels=regels,
+        request, "administratie", rijen=rijen, tellers=tellers, log=log, welke=welke, status=stukken.STATUS, regels=regels, links=links,
         gekoppeld=gekoppeld, melding=melding, fout=fout))
 
 
@@ -94,9 +95,13 @@ def stuk(request: Request, sid: int, melding: str = "", fout: str = ""):
         log = stukken.logboek(c, sid, 50)
         voorbeeld = boeken.voorbeeld(c, sid) if s["status"] in ("klaar", "vraag", "fout") else None
         aanvulling = exact_relatie.voorstel(c, s) if s["gelezen"] else None
+        dubbel_nr = ((s["voorstel"] or {}).get("dubbel") or {}).get("boekstuk")
+        links = api.boeking_links(c, [s["exact_boekstuk"], dubbel_nr],
+                                  {s["exact_boekstuk"]: s["exact_entry"]} if s["exact_entry"] and s["exact_boekstuk"] else None)
     return templates.TemplateResponse(request, "administratie_stuk.html", ctx(
         request, "administratie", s=s, g=s["gelezen"] or {}, v=s["voorstel"] or {}, relaties=relaties, rekeningen=rekeningen, codes=codes,
-        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout, voorbeeld=voorbeeld, aanvulling=aanvulling))
+        regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout, voorbeeld=voorbeeld, aanvulling=aanvulling,
+        links=links, dubbel_nr=dubbel_nr))
 
 
 @router.post("/administratie/stuk/{sid}/relatie-aanvullen")
@@ -278,9 +283,11 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
         drive_tellers = c.execute("SELECT count(*) AS n, count(stuk_id) AS gekoppeld FROM adm_drive").fetchone()
         google = c.execute("SELECT id, naam, account, drive FROM post_koppelingen WHERE soort = 'google' AND actief ORDER BY id").fetchall()
         drive_taak = c.execute("SELECT laatst, resultaat, fout FROM taken WHERE naam = 'administratie_drive'").fetchone()
+        links = api.boeking_links(c, [(r.get("factuur") or {}).get("EntryNumber") or (r["stuk"] or {}).get("exact_boekstuk")
+                                      for r in o["afletteren"]])
     return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(
         request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout,
-        drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak))
+        drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak, links=links))
 
 
 @router.post("/administratie/drive/instellingen")

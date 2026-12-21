@@ -257,6 +257,25 @@ def download(c, url):
     return ruw
 
 
+def boeking_url(divisie_, entry_id):
+    """Het scherm van een inkoop- of verkoopboeking in Exact (opent na inloggen de boeking zelf)."""
+    return f"{START}/docs/FinInvoiceEntry.aspx?EntryID=%7B{str(entry_id).lower()}%7D&_Division_={int(divisie_)}"
+
+
+def boeking_links(c, boekstukken, entries=None):
+    """{boekstuknummer: url} voor boekstukken die Buurmanitor uit Exact kent (en entries: {nummer: entry_id})."""
+    k = koppeling(c)
+    if not k or not k["divisie"]:
+        return {}
+    nummers = sorted({int(n) for n in boekstukken if n and int(n) > 0})
+    uit = {n: boeking_url(k["divisie"], e) for n, e in (entries or {}).items() if n and e}
+    if nummers:
+        for r in c.execute("SELECT DISTINCT ON (boekstuk) boekstuk, entry_id FROM exact_regels WHERE boekstuk = ANY(%s) AND entry_id IS NOT NULL",
+                           (nummers,)):
+            uit.setdefault(r["boekstuk"], boeking_url(k["divisie"], r["entry_id"]))
+    return uit
+
+
 def guid(waarde):
     """Een GUID voor een OData-filter, gecontroleerd (er komt nooit iets anders in de URL)."""
     w = str(waarde or "").strip().lower()

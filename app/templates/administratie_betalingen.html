@@ -82,8 +82,10 @@
     <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td><span class="label{% if r.richting == 'in' %} groen{% endif %}">{{ r.richting }}</span></td>
       <td class="getal">{{ euro(r.betaald) }}</td>
       <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span></td>
-      <td>{% if r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ r.stuk.exact_boekstuk }}
-        {% else %}{{ r.factuur.AccountName }} · factuur {{ r.factuur.YourRef or '' }} · boekstuk {{ r.factuur.EntryNumber }}
+      {% set nr = r.factuur.EntryNumber if r.hoe != 'stuk' else r.stuk.exact_boekstuk %}
+      {% set bs %}{% if links.get(nr) %}<a href="{{ links[nr] }}" target="_blank" rel="noopener">{{ nr }}</a>{% else %}{{ nr }}{% endif %}{% endset %}
+      <td>{% if r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ bs }}
+        {% else %}{{ r.factuur.AccountName }} · factuur {{ r.factuur.YourRef or '' }} · boekstuk {{ bs }}
           {% if r.hoe == 'bedrag' %}<span class="noot">(alleen op bedrag gevonden: kijk even na)</span>{% endif %}{% endif %}</td></tr>
     {% endfor %}
   </table>

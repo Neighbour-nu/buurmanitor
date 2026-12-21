@@ -13,8 +13,11 @@
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
-{% if s.fout and s.status in ('fout', 'controle', 'dubbel', 'klaar', 'vraag') %}<p class="item{% if s.status in ('fout', 'controle') %} urgent{% endif %}">{{ s.fout }}</p>{% endif %}
-{% if s.exact_boekstuk %}<p class="item">In Exact: boekstuk <b>{{ s.exact_boekstuk }}</b>{% if s.geboekt %}, geboekt {{ geleden(s.geboekt) }}{% endif %}.</p>{% endif %}
+{% if s.status == 'dubbel' and dubbel_nr and links.get(dubbel_nr) %}
+<p class="item">Staat al in Exact als boekstuk <a href="{{ links[dubbel_nr] }}" target="_blank" rel="noopener"><b>{{ dubbel_nr }}</b></a>
+  <span class="noot">(opent de boeking in Exact in een nieuw tabblad)</span>.</p>
+{% elif s.fout and s.status in ('fout', 'controle', 'dubbel', 'klaar', 'vraag') %}<p class="item{% if s.status in ('fout', 'controle') %} urgent{% endif %}">{{ s.fout }}</p>{% endif %}
+{% if s.exact_boekstuk %}<p class="item">In Exact: boekstuk {% if links.get(s.exact_boekstuk) %}<a href="{{ links[s.exact_boekstuk] }}" target="_blank" rel="noopener"><b>{{ s.exact_boekstuk }}</b></a>{% else %}<b>{{ s.exact_boekstuk }}</b>{% endif %}{% if s.geboekt %}, geboekt {{ geleden(s.geboekt) }}{% endif %}.</p>{% endif %}
 
 <div class="raster">
   <section class="kaart">

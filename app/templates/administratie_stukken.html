@@ -48,7 +48,7 @@
         <a class="knop" href="/administratie/stuk/{{ r.id }}">Beantwoorden</a>
         {% elif r.status == 'klaar' %}<a class="knop vol" href="/administratie/stuk/{{ r.id }}#akkoord">Bekijken en akkoord geven</a>
         {% elif r.fout %}{{ r.fout | truncate(110) }} <a href="/administratie/stuk/{{ r.id }}">bekijken</a>
-        {% elif r.exact_boekstuk %}boekstuk {{ r.exact_boekstuk }}{% else %}<a href="/administratie/stuk/{{ r.id }}">bekijken</a>{% endif %}</td></tr>
+        {% elif r.exact_boekstuk %}boekstuk {% if links.get(r.exact_boekstuk) %}<a href="{{ links[r.exact_boekstuk] }}" target="_blank" rel="noopener">{{ r.exact_boekstuk }}</a>{% else %}{{ r.exact_boekstuk }}{% endif %}{% else %}<a href="/administratie/stuk/{{ r.id }}">bekijken</a>{% endif %}</td></tr>
     {% endfor %}
   </table>
   {% else %}<p class="noot">Niets {{ 'open' if welke == 'open' else '' }}.</p>{% endif %}
