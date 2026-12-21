@@ -28,6 +28,7 @@ STATUS = {
 }
 OPEN = ("nieuw", "vraag", "klaar", "boeken", "fout", "controle")
 MAX_GROOTTE = 15 * 1024 * 1024
+SOORTEN_STUK = ("factuur", "loonjournaal")
 SOORTEN = {".pdf": "application/pdf", ".xml": "application/xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
            ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 
@@ -51,7 +52,7 @@ def bruikbaar(naam, mime=""):
     return m in ("application/pdf", "application/xml") or m in ("image/jpeg", "image/png", "image/webp", "image/gif")
 
 
-def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None):
+def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None, soort="factuur"):
     """Een stuk in de inbox. Geeft (id, nieuw): bestond hetzelfde bestand al, dan het bestaande id en nieuw=False."""
     if not data:
         raise StukFout("Het bestand is leeg.")
@@ -61,9 +62,10 @@ def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None
     if not bruikbaar(naam, mime):
         raise StukFout(f"{naam}: alleen pdf, e-factuur (xml) of een foto kan ik uitlezen.")
     h = hashlib.sha256(data).hexdigest()
-    r = c.execute("""INSERT INTO adm_stukken (bron, ref, hash, naam, mime, data, notitie, exact_document)
-                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (hash) DO NOTHING RETURNING id""",
-                  (bron, ref[:300], h, (naam or "stuk")[:200], mime, data, (notitie or "")[:500], exact_document)).fetchone()
+    soort = soort if soort in SOORTEN_STUK else "factuur"
+    r = c.execute("""INSERT INTO adm_stukken (bron, ref, hash, naam, mime, data, notitie, exact_document, soort)
+                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (hash) DO NOTHING RETURNING id""",
+                  (bron, ref[:300], h, (naam or "stuk")[:200], mime, data, (notitie or "")[:500], exact_document, soort)).fetchone()
     if r:
         log(c, r["id"], f"binnengekomen via {bron}: {naam}")
         return r["id"], True
@@ -75,7 +77,7 @@ def haal(c, sid, met_data=False):
     return c.execute(f"SELECT {velden} FROM adm_stukken WHERE id = %s", (sid,)).fetchone()
 
 
-KOLOMMEN = ("id", "bron", "ref", "hash", "naam", "mime", "data", "notitie", "ontvangen", "status", "gelezen", "voorstel", "vragen",
+KOLOMMEN = ("id", "bron", "ref", "hash", "naam", "mime", "data", "notitie", "soort", "ontvangen", "status", "gelezen", "voorstel", "vragen",
             "waarschuwingen", "fout", "exact_document", "exact_entry", "exact_boekstuk", "telegram_bericht", "geboekt", "bijgewerkt")
 
 
@@ -111,7 +113,7 @@ def logboek(c, sid=None, aantal=100):
 
 def lijst(c, welke="open", aantal=200):
     statussen = list(OPEN) if welke == "open" else list(STATUS)
-    return c.execute("""SELECT id, bron, naam, mime, ontvangen, status, gelezen, voorstel, vragen, fout, exact_boekstuk, geboekt
+    return c.execute("""SELECT id, bron, naam, mime, soort, ontvangen, status, gelezen, voorstel, vragen, fout, exact_boekstuk, geboekt
                         FROM adm_stukken WHERE status = ANY(%s) ORDER BY (status = 'vraag') DESC, (status = 'klaar') DESC, ontvangen DESC
                         LIMIT %s""", (statussen, aantal)).fetchall()
 

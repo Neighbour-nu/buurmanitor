@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, betalingen, boeken, stukken, uitlezen, verwerken
+from . import api, betalingen, boeken, stukken, toewijzing, uitlezen, verwerken
 from . import voorstel as vs
 
 router = APIRouter()
@@ -48,12 +48,14 @@ async def uploaden(request: Request):
     if not bestanden:
         return _naar("/administratie/stukken", fout="Kies een of meer bestanden.")
     notitie = str(f.get("notitie") or "")[:300]
+    soort = "loonjournaal" if f.get("soort") == "loonjournaal" else "factuur"
     nieuw, al, fouten = 0, 0, []
     with db.pool.connection() as c:
         for b in bestanden:
             data = await b.read()
             try:
-                _, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"upload:{b.filename}", notitie=notitie)
+                _, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"upload:{b.filename}", notitie=notitie,
+                                                soort=soort)
             except stukken.StukFout as e:
                 fouten.append(str(e))
                 continue
@@ -124,6 +126,20 @@ async def aanpassen(request: Request, sid: int):
         if s["status"] in ("boeken", "geboekt", "controle") or not s["gelezen"]:
             return _naar(f"/administratie/stuk/{sid}", fout="Dit stuk kan niet meer aangepast worden.")
         gg = vs.Gegevens(c)
+        if f.get("memoriaal"):
+            regels, i = [], 0
+            while f.get(f"rek_{i}") is not None and i < 40:
+                rek = str(f.get(f"rek_{i}") or "")
+                debet, credit = uitlezen.bedrag(f.get(f"debet_{i}")), uitlezen.bedrag(f.get(f"credit_{i}"))
+                if rek and (debet or credit):
+                    regels.append({"rekening": rek, "omschrijving": str(f.get(f"oms_{i}") or "")[:60],
+                                   "debet": str(abs(debet or 0)), "credit": str(abs(credit or 0))})
+                i += 1
+            datum = uitlezen.datum(f.get("datum"))
+            verwerken.handmatig(c, sid, {"memo_regels": regels, "datum": datum.isoformat() if datum else "",
+                                         "omschrijving": str(f.get("omschrijving") or "")[:60]}, "scherm")
+            verwerken.melden(c, sid)
+            return _naar(f"/administratie/stuk/{sid}", melding="Journaalpost aangepast.")
         w = {}
         relatie = str(f.get("relatie") or "")
         if relatie == "nieuw" or relatie in gg.relaties:
@@ -294,3 +310,41 @@ async def betaling_terug(request: Request, regel: str):
     with db.pool.connection() as c:
         c.execute("DELETE FROM adm_bank WHERE regel = %s", (regel,))
     return _naar("/administratie/betalingen", melding="De betaling staat weer bij 'factuur ontbreekt'.")
+
+
+# ---------------------------------------------------------------- toewijzingsregels voor Exact
+
+@router.get("/administratie/toewijzing", response_class=HTMLResponse)
+def toewijzing_lijst(request: Request, melding: str = "", fout: str = ""):
+    with db.pool.connection() as c:
+        toewijzing.bijwerken(c)
+        rijen = toewijzing.lijst(c)
+        gg = vs.Gegevens(c)
+        rekeningen = [{"code": k, "naam": i.get("Description") or ""} for k, i in sorted(gg.rekeningen.items()) if not i.get("IsBlocked")]
+        codes = [{"code": k, "naam": i.get("Description") or ""} for k, i in sorted(gg.codes.items()) if not i.get("IsBlocked")]
+    return templates.TemplateResponse(request, "administratie_toewijzing.html", ctx(
+        request, "administratie", rijen=rijen, rekeningen=rekeningen, codes=codes, melding=melding, fout=fout))
+
+
+@router.post("/administratie/toewijzing/{tid}")
+async def toewijzing_actie(request: Request, tid: int):
+    controleer_herkomst(request)
+    f = await request.form()
+    actie = str(f.get("actie") or "")
+    status = {"akkoord": "akkoord", "afwijzen": "afgewezen", "gemaakt": "gemaakt", "terug": "voorstel"}.get(actie)
+    if not status:
+        raise HTTPException(400)
+    with db.pool.connection() as c:
+        gg = vs.Gegevens(c)
+        r = c.execute("SELECT * FROM adm_toewijzing WHERE id = %s", (tid,)).fetchone()
+        if not r:
+            raise HTTPException(404)
+        woorden = str(f.get("woorden") or r["woorden"]).strip()[:60] or r["woorden"]
+        rekening = str(f.get("rekening") or r["rekening"])
+        code = str(f.get("btw_code") if f.get("btw_code") is not None else r["btw_code"])
+        if rekening not in gg.rekeningen or (code and code not in gg.codes):
+            return _naar("/administratie/toewijzing", fout="Die rekening of btw-code bestaat niet in Exact.")
+        c.execute("UPDATE adm_toewijzing SET status = %s, woorden = %s, rekening = %s, btw_code = %s, bijgewerkt = now() WHERE id = %s",
+                  (status, woorden, rekening, code, tid))
+        stukken.log(c, None, f"toewijzingsregel '{woorden}': {status}", "scherm", rekening=rekening, btw_code=code)
+    return _naar("/administratie/toewijzing", melding="Bijgewerkt.")

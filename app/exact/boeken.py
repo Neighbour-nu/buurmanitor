@@ -41,7 +41,9 @@ def documenttype(c, soort):
                 _DOCTYPES.setdefault("inkoop", r["ID"])
             if "verkoopfactuur" in oms or oms == "sales invoice":
                 _DOCTYPES.setdefault("verkoop", r["ID"])
-    return _DOCTYPES.get(soort) or (20 if soort == "inkoop" else 10)
+            if oms.startswith("overig") or oms in ("miscellaneous", "other"):
+                _DOCTYPES.setdefault("overig", r["ID"])
+    return _DOCTYPES.get(soort) or {"inkoop": 20, "verkoop": 10}.get(soort, 55)
 
 
 def relatie_aanmaken(c, rel, soort, sid):
@@ -142,6 +144,64 @@ def boeking(gg, v, relatie_id, document_id):
     return "salesentry/SalesEntries", kop
 
 
+def memoriaal(gg, v, document_id=None):
+    """De memoriaalboeking zoals Exact hem wil (GeneralJournalEntries). Pure functie op de stamgegevens."""
+    datum = dt.date.fromisoformat(v["datum"])
+    regels = []
+    for r in v["regels"]:
+        rek = gg.rekeningen.get(r["rekening"])
+        if not rek or not rek.get("ID"):
+            raise BoekFout(f"Rekening {r['rekening']} bestaat niet in Exact.")
+        regel = {"GLAccount": rek["ID"], "AmountFC": _getal(Decimal(str(r["debet"])) - Decimal(str(r["credit"]))), "Date": f"{datum}T00:00:00",
+                 "Description": (r.get("omschrijving") or v.get("omschrijving") or "")[:60]}
+        if document_id:
+            regel["Document"] = document_id
+        regels.append(regel)
+    if not regels or round(sum(r["AmountFC"] for r in regels), 2) != 0:
+        raise BoekFout("De journaalpost is niet in evenwicht.")
+    return "generaljournalentry/GeneralJournalEntries", {"JournalCode": v["dagboek"], "FinancialYear": datum.year, "FinancialPeriod": datum.month,
+                                                         "GeneralJournalEntryLines": regels}
+
+
+def memoriaal_boeken(c, stuk, v, gg, door):
+    """Een loonjournaal boeken in het memoriaal. Er is geen factuurnummer om dubbel op te controleren: dat deed het
+    voorstel al (zelfde maand, zelfde totaal). Valt de verbinding weg, dan niet opnieuw versturen."""
+    sid = stuk["id"]
+    stukken.bewaar(c, sid, voorstel=v)
+    memoriaal(gg, v)  # eerst controleren (rekeningen, evenwicht), dan pas het document maken
+    document = None
+    try:
+        if not stuk["exact_document"]:
+            body_doc = {"Subject": v.get("omschrijving") or stuk["naam"], "Type": documenttype(c, "overig"),
+                        "DocumentDate": f"{v['datum']}T00:00:00"}
+            doc = api.schrijf(c, f"/{_d(c)}/documents/Documents", body_doc)
+            stukken.bewaar(c, sid, exact_document=doc["ID"])
+            api.schrijf(c, f"/{_d(c)}/documents/DocumentAttachments", {"Document": doc["ID"], "FileName": stuk["naam"][:100],
+                                                                      "Attachment": base64.b64encode(bytes(stuk["data"])).decode()})
+            document = doc["ID"]
+        else:
+            document = str(stuk["exact_document"])
+    except api.Onzeker:
+        raise
+    except api.ExactFout as e:  # zonder document kan de boeking nog steeds; het stuk staat in Buurmanitor
+        stukken.log(c, sid, f"document niet in Exact gezet: {e}", door)
+    pad, body = memoriaal(gg, v, document)
+    try:
+        rec = api.schrijf(c, f"/{_d(c)}/{pad}", body)
+    except api.Onzeker as e:
+        stukken.bewaar(c, sid, status="fout", fout=f"{e} Kijk in het memoriaal in Exact of de boeking er staat voordat je opnieuw boekt.")
+        stukken.log(c, sid, f"onzeker: {e}", door)
+        return "onzeker, kijk in Exact"
+    entry = rec.get("EntryID")
+    stukken.log(c, sid, "geboekt in Exact (memoriaal)", door, entry=entry, verzonden=body)
+    rijen = api.alles(c, f"/{_d(c)}/{pad}", {"$select": "EntryID,EntryNumber", "$filter": f"EntryID eq {api.guid(entry)}"}, maximum=1) if entry else []
+    boekstuk = (rijen[0].get("EntryNumber") if rijen else None) or rec.get("EntryNumber")
+    verschil = [] if rijen else ["De boeking is niet terug te vinden in Exact."]
+    stukken.bewaar(c, sid, status="controle" if verschil else "geboekt", exact_entry=entry, exact_boekstuk=boekstuk,
+                   geboekt=dt.datetime.now(dt.timezone.utc), fout="; ".join(verschil))
+    return f"geboekt, boekstuk {boekstuk}"
+
+
 def terugkijken(c, pad, entry_id, v):
     """De boeking teruglezen en vergelijken. Geeft (boekstuk, verschillen)."""
     rijen = api.alles(c, f"/{_d(c)}/{pad}", {"$select": "EntryID,EntryNumber,AmountFC,VATAmountFC,YourRef",
@@ -190,6 +250,8 @@ def boeken(c, sid, door="martijn"):
             raise BoekFout("Dit stuk staat op niet boeken.")
         if vragen:
             raise BoekFout("Er staan nog vragen open: " + vragen[0]["vraag"])
+        if v["soort"] == "memoriaal":
+            return memoriaal_boeken(c, stuk, v, gg, door)
         if v.get("dubbel"):
             raise BoekFout("Deze factuur staat al in Exact" + (f" (boekstuk {v['dubbel'].get('boekstuk')})" if v["dubbel"].get("boekstuk") else "")
                            + ". Kies 'Toch boeken' als dat niet zo is.")
@@ -266,6 +328,8 @@ def voorbeeld(c, sid):
     gg = vs.Gegevens(c)
     g = uitlezen.normaliseer(stuk["gelezen"])
     v, vragen = vs.maken(c, sid, g, (stuk["voorstel"] or {}).get("antwoorden") or {}, stuk["waarschuwingen"] or [], gg)
+    if v["soort"] == "memoriaal":
+        return _voorbeeld_memoriaal(gg, stuk, v, vragen)
     inkoop = v["soort"] == "inkoop"
     rel = v.get("relatie") or {}
     uit = {"stappen": [], "kop": [], "regels": [], "journaal": [], "fout": ""}
@@ -332,4 +396,24 @@ def voorbeeld(c, sid):
         boeking(gg, v, rel.get("id") or "(nieuw)", None)
     except BoekFout as e:
         uit["fout"] = uit["fout"] or str(e)
+    return uit
+
+
+def _voorbeeld_memoriaal(gg, stuk, v, vragen):
+    dagboek = gg.dagboeken.get(v.get("dagboek")) or {}
+    uit = {"stappen": [f"Het bestand {stuk['naam']} als document in Exact zetten.",
+                       (f"De journaalpost toevoegen in dagboek {v.get('dagboek')} {dagboek.get('Description') or ''}, periode "
+                        f"{(v.get('datum') or '????-??')[:7]}."),
+                       "De boeking teruglezen uit Exact.",
+                       "Er wordt niets gewijzigd of verwijderd in Exact, en er wordt niets betaald."],
+           "kop": [("Dagboek", f"{v.get('dagboek')} {dagboek.get('Description') or ''}"), ("Datum", v.get("datum") or "?"),
+                   ("Omschrijving", v.get("omschrijving") or "")],
+           "regels": [], "fout": "Eerst de vragen beantwoorden: " + vragen[0]["vraag"] if vragen else "",
+           "journaal": [{"rekening": r["rekening"], "naam": f"{gg.rekening_naam(r['rekening'])} · {r.get('omschrijving') or ''}",
+                         "debet": r["debet"] or None, "credit": r["credit"] or None} for r in v["regels"]]}
+    if not uit["fout"] and v.get("datum"):
+        try:
+            memoriaal(gg, v)
+        except BoekFout as e:
+            uit["fout"] = str(e)
     return uit

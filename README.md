@@ -211,6 +211,18 @@ Afschriften > Af te handelen), want dat kan niet via de API. Anders: factuur ont
 factuur die bij een betaling is geüpload, wordt als betaald gezien en gecontroleerd op bedrag en richting. Bankkosten,
 belasting en eigen rekening zet Martijn op "geen factuur nodig" (tabel `adm_bank`).
 
+Loonjournaal: bij het uploaden "Loonjournaal of loonstroken" kiezen. Claude leest het (met de laatste
+loonjournaalposten uit Exact als voorbeeld) en maakt een memoriaalboeking: debet en credit per rekening, in evenwicht.
+Na akkoord boekt Buurmanitor die via GeneralJournalEntries in het memoriaal (dagboek type 90), met het bestand als
+document. Een loonjournaal met hetzelfde totaal in dezelfde maand geeft eerst een vraag.
+
+Toewijzingsregels (Administratie > Toewijzingsregels): vaste bankposten zonder factuur (salaris, belasting, eigen
+rekening, bankkosten). Buurmanitor kijkt hoe de bankregels van de laatste anderhalf jaar verwerkt zijn: komt dezelfde
+omschrijving of tegenpartij minstens drie keer voor en is hij in minstens 80% van de gevallen op dezelfde rekening
+geboekt, dan wordt het een voorstel. Na akkoord maakt Claude de regel in Exact aan (Financieel > Bank en kas >
+Afschriften > Toewijzingsregels); de API daarvoor is nog beta en wordt niet gebruikt. Afletteren gebeurt op dezelfde
+manier: op verzoek loopt Claude de lijst "alleen nog afletteren" in Exact af terwijl Martijn meekijkt.
+
 De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
 gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 

@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block titel %}Toewijzingsregels · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Toewijzingsregels voor Exact</h1>
+    <p class="motto">Vaste bankposten zonder factuur (salaris, belasting, eigen rekening, bankkosten). Buurmanitor stelt per post een regel voor op
+      basis van hoe de bankregels eerder geboekt zijn. Na jouw akkoord maakt Claude de regel in Exact aan; daarna verwerkt Exact zulke
+      betalingen bij elke bankimport zelf. <a href="/administratie/betalingen">Betalingen zonder factuur</a> · <a href="/administratie">Administratie</a></p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+{% set akkoord = rijen | selectattr('status', 'equalto', 'akkoord') | list %}
+{% if akkoord %}
+<p class="item">{{ akkoord | length }} {{ 'regel staat' if akkoord | length == 1 else 'regels staan' }} klaar om in Exact te maken. Vraag Claude:
+  "maak de goedgekeurde toewijzingsregels in Exact". Exact: Financieel &gt; Bank en kas &gt; Afschriften &gt; Toewijzingsregels.</p>
+{% endif %}
+
+<section class="kaart">
+  <h2>Voorstellen en regels ({{ rijen | length }})</h2>
+  <p class="noot">Woorden: wat in de omschrijving van de bankregel moet staan. Pas ze aan als ze te ruim of te smal zijn. "Open nu": zoveel
+    bankregels staan nu nog open met deze woorden.</p>
+  {% if rijen %}
+  <table class="tabel">
+    <tr><th>Woorden in de omschrijving</th><th>Rekening</th><th>Btw-code</th><th class="getal">Eerder</th><th class="getal">Open nu</th><th>Status</th><th></th></tr>
+    {% for r in rijen %}
+    {% set f = 't' ~ r.id %}
+    <tr>
+      <td><input form="{{ f }}" type="text" name="woorden" value="{{ r.woorden }}" size="28" {{ 'disabled' if r.status == 'gemaakt' }}>
+        <br><span class="noot">{% for x in r.voorbeelden %}{{ x.datum }}: {{ x.omschrijving | truncate(50) }} ({{ euro(x.bedrag) }}){% if not loop.last %}<br>{% endif %}{% endfor %}</span></td>
+      <td><select form="{{ f }}" name="rekening" {{ 'disabled' if r.status == 'gemaakt' }}>
+        {% for k in rekeningen %}<option value="{{ k.code }}" {{ 'selected' if k.code == r.rekening }}>{{ k.code }} {{ k.naam }}</option>{% endfor %}</select></td>
+      <td><select form="{{ f }}" name="btw_code" {{ 'disabled' if r.status == 'gemaakt' }}><option value="">geen</option>
+        {% for k in codes %}<option value="{{ k.code }}" {{ 'selected' if k.code == r.btw_code }}>{{ k.code }} {{ k.naam }}</option>{% endfor %}</select></td>
+      <td class="getal">{{ r.aantal }}x <span class="noot">({{ r.vast }}%)</span></td>
+      <td class="getal">{{ r.open }}</td>
+      <td><span class="label{% if r.status == 'akkoord' %} groen{% elif r.status == 'afgewezen' %} rood{% endif %}">{{ {'voorstel': 'voorstel', 'akkoord': 'akkoord, nog maken', 'afgewezen': 'afgewezen', 'gemaakt': 'staat in Exact'}[r.status] }}</span></td>
+      <td><form id="{{ f }}" method="post" action="/administratie/toewijzing/{{ r.id }}" class="knoppenrij">
+        {% if r.status == 'voorstel' %}<button class="knop vol" name="actie" value="akkoord">Akkoord</button><button class="knop" name="actie" value="afwijzen">Niet doen</button>
+        {% elif r.status == 'akkoord' %}<button class="knop" name="actie" value="gemaakt">Staat in Exact</button><button class="knop" name="actie" value="terug">Terug</button>
+        {% else %}<button class="knop" name="actie" value="terug">Terug naar voorstel</button>{% endif %}</form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Nog geen voorstellen: er zijn (nog) geen bankregels die minstens drie keer op dezelfde manier zijn geboekt.</p>{% endif %}
+</section>
+{% endblock %}

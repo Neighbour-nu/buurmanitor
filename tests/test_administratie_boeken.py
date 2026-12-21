@@ -116,7 +116,8 @@ STAM = {
                 {"ID": "v4", "Code": "10", "Description": "Verwerving binnen de EU", "Percentage": 0.21, "Type": "E", "Charged": True,
                  "VATTransactionType": "P"},
                 {"ID": "v5", "Code": "1", "Description": "BTW 9% exclusief", "Percentage": 0.09, "Type": "E", "VATTransactionType": "B"}],
-    "dagboek": [{"ID": "j1", "Code": "70", "Description": "Verkoopboek", "Type": 20}, {"ID": "j2", "Code": "60", "Description": "Inkoopboek", "Type": 22}],
+    "dagboek": [{"ID": "j1", "Code": "70", "Description": "Verkoopboek", "Type": 20}, {"ID": "j2", "Code": "60", "Description": "Inkoopboek", "Type": 22},
+                {"ID": "j3", "Code": "90", "Description": "Memoriaal", "Type": 90}],
     "relatie": [{"ID": KPN_ID, "Code": "100", "Name": "KPN B.V.", "VATNumber": "NL009292056B01", "IsSupplier": True}],
 }
 
@@ -172,9 +173,9 @@ class NepExact:
             if "EntryID eq" in filt:
                 eid = filt.split("guid'")[1].rstrip("'")
                 e = next(x for x in self.entries if x[2] == eid)
-                regels = e[4].get("PurchaseEntryLines") or e[4].get("SalesEntryLines")
+                regels = e[4].get("PurchaseEntryLines") or e[4].get("SalesEntryLines") or e[4].get("GeneralJournalEntryLines")
                 btw_ = sum(r.get("VATAmountFC") or 0 for r in regels)
-                bedrag = sum(r["AmountFC"] + (0 if r["VATCode"] == "4" else r.get("VATAmountFC") or 0) for r in regels)
+                bedrag = sum(r["AmountFC"] + (0 if r.get("VATCode") == "4" else r.get("VATAmountFC") or 0) for r in regels)
                 return 200, {}, json.dumps({"d": {"results": [{"EntryID": eid, "EntryNumber": e[3], "AmountFC": bedrag, "VATAmountFC": btw_}]}}).encode()
         raise AssertionError(f"onverwacht: {verzoek.get_method()} {url.path} {filt}")
 
@@ -207,7 +208,7 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "exact_stam", "exact_regels", "exact_koppeling"):
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "exact_stam", "exact_regels", "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
         api.bewaar(c, {"toegang": "toegang-1", "refresh": "ververs-1", "tot": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=9)},
@@ -523,3 +524,93 @@ def test_betalingen_zonder_factuur(klant, exact):
         assert s["status"] == "vraag" and any(v["id"] == "controle" for v in s["vragen"])
         assert any("niet gelijk aan de betaling" in w for w in s["waarschuwingen"]) and any("ontvangen" in w for w in s["waarschuwingen"])
     assert klant.post("/administratie/betaling/geen-uuid/geen", headers=FORM).status_code == 404
+
+
+def test_toewijzing_woorden():
+    from app.exact import toewijzing  # pylint: disable=import-outside-toplevel
+    assert toewijzing.woorden("", "MJH Buurman Salaris M. Buurman november 2026") == "MJH Buurman Salaris"
+    assert toewijzing.woorden("Belastingdienst", "5819040576601100 Betaling loonheffing") == "Belastingdienst"
+    assert toewijzing.woorden("", "Transactiekosten 01-11-26 tot 01-12-26") == "Transactiekosten tot"
+
+
+def test_toewijzingsregels(klant, exact):
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    with _c() as c:
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+                     ('dagboek', '24', '{"Code": "24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "2299"}')""")
+        for i in range(4):  # vier maanden salaris, steeds op de rekening-courant geboekt
+            datum = vandaag - dt.timedelta(days=30 * (i + 1))
+            for regel, (rek, bedrag) in enumerate([("1100", -4068.33), ("17200", 4068.33)]):  # regel 0: de bank zelf
+                c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                             VALUES (%s, %s, %s, '24', %s, %s, %s, %s, %s)""",
+                          (f"00000000-0000-0000-0005-{i * 10 + regel:012d}", f"00000000-0000-0000-0006-{i:012d}", datum, 26250000 + i, regel, rek,
+                           f"MJH Buurman Salaris M. Buurman {datum:%B} 2026", bedrag))
+        # en één die nog openstaat (op de tussenrekening)
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                     VALUES ('00000000-0000-0000-0005-000000000999', '00000000-0000-0000-0006-000000000999', %s, '24', 26250099, 1, '2299',
+                             'MJH Buurman Salaris M. Buurman december 2026', -4068.33)""", (vandaag,))
+    r = klant.get("/administratie/toewijzing", headers=KOP)
+    assert r.status_code == 200 and "MJH Buurman Salaris" in r.text and "17200 R/c M.J.H. Buurman" in r.text
+    with _c() as c:
+        t = c.execute("SELECT * FROM adm_toewijzing").fetchone()
+        assert t["rekening"] == "17200" and t["aantal"] == 4 and t["vast"] == 100 and t["open"] == 1 and t["status"] == "voorstel"
+    klant.post(f"/administratie/toewijzing/{t['id']}", headers=FORM, data={"actie": "akkoord", "woorden": "Salaris M. Buurman", "rekening": "17200",
+                                                                          "btw_code": ""})
+    r = klant.get("/administratie/toewijzing", headers=KOP)
+    assert "klaar om in Exact te maken" in r.text
+    with _c() as c:
+        t = c.execute("SELECT * FROM adm_toewijzing").fetchone()
+        assert t["status"] == "akkoord" and t["woorden"] == "Salaris M. Buurman"
+    assert klant.post(f"/administratie/toewijzing/{t['id']}", headers=FORM, data={"actie": "akkoord", "rekening": "0000"},
+                      follow_redirects=False).status_code == 303
+    with _c() as c:
+        assert c.execute("SELECT rekening FROM adm_toewijzing").fetchone()["rekening"] == "17200"  # onbekende rekening geweigerd
+
+
+def test_loonjournaal(klant, exact, monkeypatch):
+    from app.exact import (  # pylint: disable=import-outside-toplevel
+        boeken,
+        stukken,
+        verwerken,
+    )
+    from app.exact import uitlezen as ul
+    gezien = {}
+
+    def claude(c, mime, data, schema="", notitie="", soort="factuur", voorbeelden=""):
+        gezien.update(soort=soort, schema=schema)
+        return {"soort": "memoriaal", "periode": "2026-11", "omschrijving": "Loonjournaal november 2026",
+                "regels": [{"rekening": "4500", "omschrijving": "Bruto loon", "debet": 1000, "credit": 0},
+                           {"rekening": "17200", "omschrijving": "Netto loon", "debet": 0, "credit": 800},
+                           {"rekening": "1510", "omschrijving": "Loonheffing", "debet": 0, "credit": 150}]}
+    monkeypatch.setattr(ul, "met_claude", claude)
+    r = klant.post("/administratie/stukken", headers=FORM, follow_redirects=False, data={"soort": "loonjournaal"},
+                   files=[("bestanden", ("loonjournaal-nov.pdf", b"%PDF-1.4 loon", "application/pdf"))])
+    assert r.status_code == 303
+    with _c() as c:
+        sid = c.execute("SELECT id FROM adm_stukken WHERE soort = 'loonjournaal'").fetchone()["id"]
+        verwerken.ronde(c)
+        s = stukken.haal(c, sid)
+        assert gezien["soort"] == "loonjournaal" and "17200: R/c M.J.H. Buurman" in gezien["schema"]  # ook balansrekeningen
+        assert s["gelezen"]["datum"] == "2026-11-30" and s["status"] == "vraag" and s["vragen"][0]["id"] == "memo_evenwicht"
+        assert "Loonjournaal" in verwerken.samenvatting(s)
+    # op het scherm de loonheffing verbeteren: dan in evenwicht
+    klant.post(f"/administratie/stuk/{sid}/aanpassen", headers=FORM, data={
+        "memoriaal": "1", "datum": "2026-11-30", "omschrijving": "Loonjournaal november 2026",
+        "rek_0": "4500", "oms_0": "Bruto loon", "debet_0": "1000,00", "credit_0": "", "rek_1": "17200", "oms_1": "Netto loon", "debet_1": "",
+        "credit_1": "800", "rek_2": "1510", "oms_2": "Loonheffing", "debet_2": "", "credit_2": "200", "rek_3": "", "debet_3": "", "credit_3": ""})
+    with _c() as c:
+        s = stukken.haal(c, sid)
+        assert s["status"] == "klaar", s["vragen"]
+        vb = boeken.voorbeeld(c, sid)
+        assert not vb["fout"] and [(j["rekening"], j["debet"], j["credit"]) for j in vb["journaal"]] == [
+            ("4500", Decimal("1000.00"), None), ("17200", None, Decimal("800.00")), ("1510", None, Decimal("200.00"))]
+    assert "Dit gebeurt er in Exact" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    with _c() as c:
+        assert verwerken.boek(c, sid).startswith("geboekt")
+    pad, body = exact.posts[-1]
+    assert pad == "generaljournalentry/GeneralJournalEntries" and body["JournalCode"] == "90"
+    assert body["FinancialYear"] == 2026 and body["FinancialPeriod"] == 11
+    assert [x["AmountFC"] for x in body["GeneralJournalEntryLines"]] == [1000.0, -800.0, -200.0]
+    assert body["GeneralJournalEntryLines"][0]["GLAccount"] == REK["4500"] and body["GeneralJournalEntryLines"][0]["Document"]
+    with _c() as c:
+        assert stukken.haal(c, sid)["status"] == "geboekt"

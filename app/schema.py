@@ -975,6 +975,21 @@ MIGRATIES = [
         door text NOT NULL DEFAULT 'buurmanitor',
         gegevens jsonb NOT NULL DEFAULT '{}')""",
     "CREATE INDEX IF NOT EXISTS adm_log_stuk ON adm_log (stuk_id, moment)",
+    # Soort stuk: een factuur of bon (inkoop of verkoop), of een loonjournaal (memoriaalboeking).
+    "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS soort text NOT NULL DEFAULT 'factuur'",
+    # Voorstellen voor toewijzingsregels in Exact (vaste bankposten zonder factuur), afgeleid uit eerdere bankboekingen.
+    """CREATE TABLE IF NOT EXISTS adm_toewijzing (
+        id serial PRIMARY KEY,
+        sleutel text NOT NULL UNIQUE,
+        woorden text NOT NULL,
+        rekening text NOT NULL,
+        btw_code text NOT NULL DEFAULT '',
+        aantal int NOT NULL DEFAULT 0,
+        vast int NOT NULL DEFAULT 0,
+        open int NOT NULL DEFAULT 0,
+        voorbeelden jsonb NOT NULL DEFAULT '[]',
+        status text NOT NULL DEFAULT 'voorstel',
+        bijgewerkt timestamptz NOT NULL DEFAULT now())""",
     # Bankregels zonder factuur die Martijn heeft afgedaan ("geen factuur nodig": bankkosten, belasting, eigen rekening).
     """CREATE TABLE IF NOT EXISTS adm_bank (
         regel uuid PRIMARY KEY,
