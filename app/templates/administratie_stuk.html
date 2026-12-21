@@ -72,6 +72,7 @@
         <input type="hidden" name="vraag" value="{{ q.id }}">
         {% for o in q.opties %}<button class="knop" type="submit" name="keuze" value="{{ loop.index0 }}">{{ o.label }}</button>{% endfor %}
       </form>
+      {% for o in q.opties if o.uitleg %}<p class="noot">{{ o.label }}: {{ o.uitleg }}</p>{% endfor %}
       {% endif %}
       {% if q.kiezen %}<p class="noot">Of kies hieronder zelf in het voorstel en klik op Opslaan.</p>{% endif %}
     {% endfor %}

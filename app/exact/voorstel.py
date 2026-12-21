@@ -209,8 +209,11 @@ def ander_stuk(c, stuk_id, relatie, g):
 
 # ---------------------------------------------------------------- het voorstel
 
-def _optie(label, waarde):
-    return {"label": label, "waarde": waarde}
+def _optie(label, waarde, uitleg=""):
+    o = {"label": label, "waarde": waarde}
+    if uitleg:
+        o["uitleg"] = uitleg
+    return o
 
 
 def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
@@ -339,11 +342,12 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
         for rek, _code, n in pat[:2]:
             if rek not in gezien and gg.is_resultaat(rek):
                 gezien.add(rek)
-                opties.append(_optie(f"{rek} {gg.rekening_naam(rek)} (eerder {n}x)", rek))
+                opties.append(_optie(f"{rek} {gg.rekening_naam(rek)} (eerder {n}x)", rek, f"Zo is deze relatie {n} keer eerder geboekt."))
         for x in g.get("rekeningen") or []:
             if x["code"] not in gezien and gg.is_resultaat(x["code"]):
                 gezien.add(x["code"])
-                opties.append(_optie(f"{x['code']} {gg.rekening_naam(x['code'])}" + (f": {x['reden']}" if x.get("reden") else ""), x["code"]))
+                opties.append(_optie(f"{x['code']} {gg.rekening_naam(x['code'])}", x["code"],
+                                     f"Rekening in Exact. Waarom Claude hem voorstelt: {x['reden']}" if x.get("reden") else "Rekening in Exact."))
         vragen.append({"id": "rekening", "vraag": f"Op welke rekening boek ik {g['omschrijving'] or 'dit'} van {tp.get('naam') or 'deze relatie'}?",
                        "opties": opties[:4], "kiezen": True})
     if rekening:
