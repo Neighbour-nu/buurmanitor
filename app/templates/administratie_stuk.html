@@ -20,11 +20,40 @@
   <section class="kaart">
     <h2>Het stuk</h2>
     {% if s.mime == 'application/pdf' %}
-      <iframe src="/administratie/stuk/{{ s.id }}/bestand" style="width:100%;height:720px;border:1px solid #ddd" title="{{ s.naam }}"></iframe>
+      {# Geen iframe: de server verbiedt inlijsten (X-Frame-Options: DENY). pdf.js tekent de pagina's zelf. #}
+      <div id="pdf" data-url="/administratie/stuk/{{ s.id }}/bestand" style="border:1px solid #ddd;max-height:760px;overflow:auto">
+        <p class="noot" style="padding:8px">De factuur wordt geladen…</p></div>
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+      <script>
+      (async () => {
+        const vak = document.getElementById('pdf');
+        try {
+          const lib = window['pdfjs-dist/build/pdf'];
+          lib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+          const data = await (await fetch(vak.dataset.url)).arrayBuffer();
+          const doc = await lib.getDocument({data, isEvalSupported: false}).promise;
+          vak.innerHTML = '';
+          for (let n = 1; n <= Math.min(doc.numPages, 6); n++) {
+            const pagina = await doc.getPage(n);
+            const breedte = vak.clientWidth || 600;
+            const kijk = pagina.getViewport({scale: 1});
+            const schaal = breedte / kijk.width;
+            const v = pagina.getViewport({scale: schaal * (window.devicePixelRatio || 1)});
+            const doek = document.createElement('canvas');
+            doek.width = v.width; doek.height = v.height; doek.style.width = '100%'; doek.style.display = 'block';
+            vak.appendChild(doek);
+            await pagina.render({canvasContext: doek.getContext('2d'), viewport: v}).promise;
+          }
+          if (doc.numPages > 6) vak.insertAdjacentHTML('beforeend', '<p class="noot" style="padding:8px">Alleen de eerste 6 pagina\'s; open de pdf voor de rest.</p>');
+        } catch (e) {
+          vak.innerHTML = '<p class="noot" style="padding:8px">De factuur kan hier niet getoond worden. Open hem via de link hieronder.</p>';
+        }
+      })();
+      </script>
     {% elif s.mime.startswith('image/') %}
       <img src="/administratie/stuk/{{ s.id }}/bestand" alt="{{ s.naam }}" style="max-width:100%">
     {% endif %}
-    <p class="noot"><a href="/administratie/stuk/{{ s.id }}/bestand">{{ s.naam }}</a>{% if s.notitie %} · {{ s.notitie }}{% endif %}</p>
+    <p class="noot"><a href="/administratie/stuk/{{ s.id }}/bestand" target="_blank" rel="noopener">{{ s.naam }}</a> (opent in een nieuw tabblad){% if s.notitie %} · {{ s.notitie }}{% endif %}</p>
     {% if g %}
     <p class="noot">Gelezen ({{ 'e-factuur' if g.bron == 'e-factuur' else 'door Claude' }}): {{ tp.naam }}{% if tp.btw_nummer %} · btw {{ tp.btw_nummer }}{% endif %}
       {% if tp.kvk %} · kvk {{ tp.kvk }}{% endif %}{% if tp.iban %} · {{ tp.iban }}{% endif %}{% if tp.land %} · {{ tp.land }}{% endif %}
