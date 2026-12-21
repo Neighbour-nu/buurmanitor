@@ -220,6 +220,13 @@ geboekt, dan wordt het een voorstel. Na akkoord maakt Claude de regel in Exact a
 Afschriften > Toewijzingsregels); de API daarvoor is nog beta en wordt niet gebruikt. Afletteren gebeurt op dezelfde
 manier: op verzoek loopt Claude de lijst "alleen nog afletteren" in Exact af terwijl Martijn meekijkt.
 
+Facturen uit Google Drive (bovenaan Betalingen zonder factuur): elk half uur leest Buurmanitor de nieuwe bestanden in
+de Drive-map waar Bram de factuurbijlagen opslaat (standaard de map uit die regel van Bram, aan te passen). Uit de pdf
+haalt hij de tekst en de bedragen, zonder Claude (tabel `adm_drive`). Per betaling zonder factuur staan de best
+passende bestanden erbij (zelfde bedrag, naam in de bestandsnaam of bovenaan de factuur, datum in de buurt) met een
+knop Koppelen. Met automatisch koppelen gaat een factuur die duidelijk past (bedrag en naam, en geen tweede kandidaat
+die bijna even goed is) meteen als stuk naar die betaling; boeken gebeurt ook dan pas na akkoord.
+
 De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
 gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 

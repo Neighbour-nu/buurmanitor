@@ -12,6 +12,28 @@
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 
+<section class="kaart" id="drive">
+  <h2>Facturen uit Google Drive</h2>
+  <p class="noot">Buurmanitor kijkt elk half uur in deze map, leest de bedragen uit de pdf's en zet passende facturen bij de betalingen hieronder.
+    Met automatisch koppelen gaat een factuur die duidelijk past (zelfde bedrag en naam, en geen tweede kandidaat) meteen naar Stukken;
+    geboekt wordt pas na jouw akkoord.</p>
+  <form method="post" action="/administratie/drive/instellingen" class="knoppenrij">
+    <label>Google-account <select name="koppeling">
+      {% for g in google %}<option value="{{ g.id }}" {{ 'selected' if drive_inst.koppeling == g.id }}>{{ g.naam }}{% if g.account and g.account != g.naam %} ({{ g.account }}){% endif %}{% if not g.drive %} (geen toegang tot Drive){% endif %}</option>{% endfor %}
+    </select></label>
+    <label>Map <input type="text" name="map" value="{{ drive_inst.map }}" size="34" placeholder="Administratie/Facturen/{jaar}"></label>
+    <label class="vink"><input type="checkbox" name="automatisch" value="1" {{ 'checked' if drive_inst.automatisch }}> automatisch koppelen</label>
+    <button class="knop" type="submit">Opslaan</button>
+  </form>
+  <form method="post" action="/administratie/drive/zoeken" class="knoppenrij">
+    <button class="knop" type="submit">Nu zoeken in Drive</button>
+    <span class="noot">{{ drive_tellers.n }} bestanden gelezen, {{ drive_tellers.gekoppeld }} gekoppeld.
+      {% if drive_taak and drive_taak.laatst %}Laatste keer {{ geleden(drive_taak.laatst) }}: {{ drive_taak.resultaat or '' }}{% endif %}
+      {% if drive_inst.uit_regel %}(Account en map komen uit je regel bij Post &gt; Regels.){% endif %}</span>
+  </form>
+  {% if drive_taak and drive_taak.fout %}<p class="item urgent">{{ drive_taak.fout.splitlines()[0] }}</p>{% endif %}
+</section>
+
 <section class="kaart">
   <h2>Factuur ontbreekt ({{ o.ontbreekt | length }})</h2>
   <p class="noot">Uit: geld dat je betaalde, dus een inkoopfactuur. In: geld dat je ontving, dus een verkoopfactuur (of een terugbetaling).
@@ -29,6 +51,12 @@
         {% if r.stuk %}
           <a href="/administratie/stuk/{{ r.stuk.id }}">Aangeleverd: {{ status.get(r.stuk.status, r.stuk.status) }}</a>
         {% else %}
+          {% for d in r.drive %}
+          <form method="post" action="/administratie/betaling/{{ r.id }}/drive/{{ d.id }}" class="knoppenrij">
+            <a href="https://drive.google.com/file/d/{{ d.id }}/view" target="_blank" rel="noopener">📄 {{ d.naam | truncate(50) }}</a>
+            <span class="noot">{{ d.redenen | join(', ') }}</span>
+            <button class="knop{% if loop.first %} vol{% endif %}" type="submit">Koppelen</button></form>
+          {% endfor %}
           <form method="post" action="/administratie/betaling/{{ r.id }}/factuur" enctype="multipart/form-data" class="knoppenrij">
             <input type="file" name="bestand" accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*" required>
             <button class="knop vol" type="submit">Factuur uploaden</button></form>

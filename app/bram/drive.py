@@ -145,3 +145,46 @@ def uploaden(toegang, map_, naam, soort, data):
 
 def map_link(map_):
     return f"https://drive.google.com/drive/folders/{map_}" if map_ != "root" else "https://drive.google.com/drive/my-drive"
+
+
+# ---------------------------------------------------------------- lezen (voor de administratie: facturen terugvinden)
+
+def zoek_map(toegang, map_tekst):
+    """Het id van een bestaande map (zonder iets aan te maken), of None als hij er niet is."""
+    ouder, namen = delen(map_tekst)
+    for naam in namen:
+        ouder = _kind(toegang, ouder, naam)
+        if not ouder:
+            return None
+    return ouder
+
+
+def lijst(toegang, map_, diepte=2, sinds=None, maximaal=2000):
+    """De bestanden in een map en (tot diepte) de mappen eronder: [{id, name, mimeType, size, modifiedTime, map}]."""
+    uit, te_doen = [], [(map_, 0)]
+    while te_doen and len(uit) < maximaal:
+        ouder, niveau = te_doen.pop(0)
+        q = f"'{_q(ouder)}' in parents and trashed = false"
+        token = None
+        while True:
+            params = {"q": q, "fields": "nextPageToken,files(id,name,mimeType,size,modifiedTime)", "pageSize": "200",
+                      "corpora": "allDrives"}
+            if token:
+                params["pageToken"] = token
+            r = _drive(toegang, "/files", params)
+            for f in r.get("files") or []:
+                if f.get("mimeType") == MAP:
+                    if niveau < diepte:
+                        te_doen.append((f["id"], niveau + 1))
+                elif not sinds or (f.get("modifiedTime") or "") >= sinds:
+                    uit.append(dict(f, map=ouder))
+            token = r.get("nextPageToken")
+            if not token:
+                break
+    return uit
+
+
+def downloaden(toegang, fid):
+    """De inhoud van een bestand als bytes."""
+    r = _drive(toegang, f"/files/{urllib.parse.quote(fid)}", {"alt": "media"}, timeout=90)
+    return r.get("_ruw") if isinstance(r, dict) and "_ruw" in r else json.dumps(r).encode()

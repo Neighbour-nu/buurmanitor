@@ -8,7 +8,16 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, betalingen, boeken, stukken, toewijzing, uitlezen, verwerken
+from . import (
+    api,
+    betalingen,
+    boeken,
+    drive_facturen,
+    stukken,
+    toewijzing,
+    uitlezen,
+    verwerken,
+)
 from . import voorstel as vs
 
 router = APIRouter()
@@ -244,8 +253,62 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
         o = betalingen.overzicht(c, start)
         bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort IN ('open_inkoop', 'open_verkoop')").fetchone()["t"]
+        vrij = drive_facturen.vrije_bestanden(c)
+        for r in o["ontbreekt"]:
+            r["drive"] = [] if r["stuk"] else drive_facturen.kandidaten(r, vrij)
+        drive_inst = drive_facturen.instellingen(c)
+        drive_tellers = c.execute("SELECT count(*) AS n, count(stuk_id) AS gekoppeld FROM adm_drive").fetchone()
+        google = c.execute("SELECT id, naam, account, drive FROM post_koppelingen WHERE soort = 'google' AND actief ORDER BY id").fetchall()
+        drive_taak = c.execute("SELECT laatst, resultaat, fout FROM taken WHERE naam = 'administratie_drive'").fetchone()
     return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(
-        request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout))
+        request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout,
+        drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak))
+
+
+@router.post("/administratie/drive/instellingen")
+async def drive_instellingen(request: Request):
+    controleer_herkomst(request)
+    f = await request.form()
+    try:
+        koppeling = int(f.get("koppeling") or 0) or None
+    except ValueError:
+        koppeling = None
+    with db.pool.connection() as c:
+        drive_facturen.bewaar_instellingen(c, koppeling, str(f.get("map") or "").strip(), f.get("automatisch") == "1")
+    _drive_op_achtergrond()
+    return _naar("/administratie/betalingen", melding="Opgeslagen. Buurmanitor kijkt nu in de map; ververs over een minuut.")
+
+
+@router.post("/administratie/drive/zoeken")
+async def drive_zoeken(request: Request):
+    controleer_herkomst(request)
+    _drive_op_achtergrond()
+    return _naar("/administratie/betalingen", melding="Buurmanitor kijkt nu in Google Drive. Ververs over een minuut.")
+
+
+def _drive_op_achtergrond():
+    import threading  # pylint: disable=import-outside-toplevel
+
+    from ..kern import planner  # pylint: disable=import-outside-toplevel
+    threading.Thread(target=lambda: planner.draai(db.achtergrond, "administratie_drive", forceer=True), daemon=True,
+                     name="administratie-drive").start()
+
+
+@router.post("/administratie/betaling/{regel}/drive/{fid}")
+async def betaling_drive(request: Request, regel: str, fid: str):
+    controleer_herkomst(request)
+    regel = _regel_id(regel)
+
+    def doe():
+        with db.pool.connection() as c:
+            return drive_facturen.koppelen(c, fid[:100], regel, "scherm")
+    try:
+        sid, nieuw = await asyncio.to_thread(doe)
+    except (drive_facturen.DriveFout, drive_facturen.drive.BronFout, stukken.StukFout) as e:
+        return _naar("/administratie/betalingen", fout=str(e))
+    if nieuw:
+        verwerken.op_achtergrond()
+    return _naar("/administratie/betalingen", melding=f"Gekoppeld (stuk {sid}). Buurmanitor leest de factuur uit; daarna zie je het voorstel.")
 
 
 @router.post("/administratie/betaling/{regel}/factuur")

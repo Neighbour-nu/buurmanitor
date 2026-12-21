@@ -988,6 +988,23 @@ MIGRATIES = [
         voorbeelden jsonb NOT NULL DEFAULT '[]',
         status text NOT NULL DEFAULT 'voorstel',
         bijgewerkt timestamptz NOT NULL DEFAULT now())""",
+    # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.
+    "ALTER TABLE adm_stukken DROP CONSTRAINT IF EXISTS adm_stukken_bron_check",
+    # Facturen in Google Drive: wat Buurmanitor erin las, om ze aan betalingen zonder factuur te koppelen.
+    """CREATE TABLE IF NOT EXISTS adm_drive (
+        id text PRIMARY KEY,
+        naam text NOT NULL,
+        mime text NOT NULL DEFAULT '',
+        map text NOT NULL DEFAULT '',
+        grootte int,
+        gewijzigd timestamptz,
+        datum date,
+        kop text NOT NULL DEFAULT '',
+        bedragen jsonb NOT NULL DEFAULT '[]',
+        totaal numeric(14,2),
+        stuk_id int,
+        fout text NOT NULL DEFAULT '',
+        gezien timestamptz NOT NULL DEFAULT now())""",
     # Bankregels zonder factuur die Martijn heeft afgedaan ("geen factuur nodig": bankkosten, belasting, eigen rekening).
     """CREATE TABLE IF NOT EXISTS adm_bank (
         regel uuid PRIMARY KEY,

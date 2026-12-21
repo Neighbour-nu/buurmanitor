@@ -28,6 +28,7 @@ STATUS = {
 }
 OPEN = ("nieuw", "vraag", "klaar", "boeken", "fout", "controle")
 MAX_GROOTTE = 15 * 1024 * 1024
+BRONNEN = ("upload", "mail", "telegram", "postbus", "drive")
 SOORTEN = {".pdf": "application/pdf", ".xml": "application/xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
            ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
 
@@ -53,6 +54,8 @@ def bruikbaar(naam, mime=""):
 
 def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None):
     """Een stuk in de inbox. Geeft (id, nieuw): bestond hetzelfde bestand al, dan het bestaande id en nieuw=False."""
+    if bron not in BRONNEN:
+        raise StukFout(f"Onbekende bron: {bron}")
     if not data:
         raise StukFout("Het bestand is leeg.")
     if len(data) > MAX_GROOTTE:

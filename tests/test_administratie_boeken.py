@@ -566,3 +566,70 @@ def test_toewijzingsregels(klant, exact):
     with _c() as c:
         assert c.execute("SELECT rekening FROM adm_toewijzing").fetchone()["rekening"] == "17200"  # onbekende rekening geweigerd
 
+
+
+def test_drive_puur():
+    from app.exact import (
+        drive_facturen as df,  # pylint: disable=import-outside-toplevel
+    )
+    assert df.mappen("Administratie/Facturen/{jaar}", {2026, 2025}) == [("Administratie/Facturen/2025", 1), ("Administratie/Facturen/2026", 1)]
+    assert df.mappen("Facturen/{jaar}/{afzender}", {2026}) == [("Facturen/2026", 2)]
+    kop, bedragen, totaal = df.lees_bestand("kpn.xml", "application/xml", ubl_factuur())
+    assert "121.00" in bedragen and "KPN" in kop and totaal == "121.00"
+    r = {"bedrag": Decimal("-121.00"), "datum": dt.date(2026, 12, 10), "relatie_naam": "KPN B.V.", "omschrijving": "Factuur december"}
+    goed = {"id": "f1", "naam": "2026-12-03 KPN factuur.pdf", "datum": dt.date(2026, 12, 3), "bedragen": ["100.00", "121.00"],
+            "totaal": Decimal("121.00"), "kop": "KPN B.V. Factuur"}
+    alleen_naam = {"id": "f2", "naam": "2026-10-01 KPN factuur.pdf", "datum": dt.date(2026, 10, 1), "bedragen": ["99.00"], "totaal": None, "kop": ""}
+    ander = {"id": "f3", "naam": "2026-12-05 Ziggo.pdf", "datum": dt.date(2026, 12, 5), "bedragen": ["55.00"], "totaal": None, "kop": "Ziggo"}
+    k = df.kandidaten(r, [ander, alleen_naam, goed])
+    assert [x["id"] for x in k] == ["f1", "f2"] and k[0]["score"] >= df.STERK
+    assert "totaal gelijk aan de betaling" in k[0]["redenen"] and "naam in de bestandsnaam" in k[0]["redenen"]
+
+
+def test_drive_koppelen(klant, exact, monkeypatch):
+    from app.bram import drive, sync  # pylint: disable=import-outside-toplevel
+    from app.exact import (  # pylint: disable=import-outside-toplevel
+        drive_facturen as df,
+    )
+    from app.exact import stukken, verwerken
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    regel = "00000000-0000-0000-0003-000000000011"
+    bestanden_drive = {"d1": ("KPN factuur.xml", ubl_factuur("F2026-1801")), "d2": ("Ziggo.xml", ubl_factuur("Z-1", naam="Ziggo", grondslag="50.00",
+                                                                                                             btw="10.50"))}
+    monkeypatch.setattr(sync, "toegang", lambda c, k: "tok")
+    monkeypatch.setattr(drive, "zoek_map", lambda tok, pad: "map-" + pad if pad.endswith(str(vandaag.year)) else None)
+    monkeypatch.setattr(drive, "lijst", lambda tok, mid, diepte=2: [
+        {"id": fid, "name": f"{vandaag:%Y-%m-%d} {naam}", "mimeType": "application/xml", "size": "2000",
+         "modifiedTime": f"{vandaag}T10:00:00Z"} for fid, (naam, _) in bestanden_drive.items()])
+    monkeypatch.setattr(drive, "downloaden", lambda tok, fid: bestanden_drive[fid][1])
+    with _c() as c:
+        c.execute("DELETE FROM adm_drive")
+        c.execute("DELETE FROM instellingen WHERE sleutel LIKE 'adm_drive_%%'")
+        kid = c.execute("""INSERT INTO post_koppelingen (soort, naam, account, drive) VALUES ('google', 'Neighbour', 'x', true) RETURNING id""").fetchone()["id"]
+        df.bewaar_instellingen(c, kid, "Administratie/Facturen/{jaar}", True)
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+                     ('dagboek', '24', '{"Code": "24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "2299"}')""")
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
+                     VALUES (%s, '00000000-0000-0000-0004-000000000011', %s, '24', 26240099, 1, '2299', 'KPN B.V.', 'Factuur', -121)""",
+                  (regel, vandaag))
+    try:
+        r = klant.get("/administratie/betalingen", headers=KOP)
+        assert "Facturen uit Google Drive" in r.text and "Administratie/Facturen/{jaar}" in r.text
+        with _c() as c:
+            uit = df.ronde(c)
+            assert "2 bestanden, 2 nieuw gelezen" in uit and "1 automatisch gekoppeld" in uit, uit
+            s = c.execute("SELECT * FROM adm_stukken WHERE bron = 'drive'").fetchone()
+            assert s["ref"] == f"bank:{regel}" and "al betaald" in s["notitie"]
+            assert c.execute("SELECT stuk_id FROM adm_drive WHERE id = 'd1'").fetchone()["stuk_id"] == s["id"]
+            assert c.execute("SELECT stuk_id FROM adm_drive WHERE id = 'd2'").fetchone()["stuk_id"] is None
+            verwerken.ronde(c)
+            assert stukken.haal(c, s["id"])["status"] == "klaar"  # boeken pas na akkoord
+            assert "0 nieuw gelezen" in df.ronde(c)  # niet nog een keer
+        # handmatig koppelen via de knop: Ziggo bij dezelfde betaling kan niet twee keer, wel een nieuwe koppeling
+        r = klant.post(f"/administratie/betaling/{regel}/drive/d2", headers=FORM, follow_redirects=False)
+        assert "Gekoppeld" in urllib.parse.unquote_plus(r.headers["location"])
+        r = klant.post(f"/administratie/betaling/{regel}/drive/onbekend", headers=FORM, follow_redirects=False)
+        assert "bestaat niet" in urllib.parse.unquote_plus(r.headers["location"])
+    finally:
+        with _c() as c:
+            c.execute("DELETE FROM post_koppelingen WHERE naam = 'Neighbour' AND account = 'x'")
