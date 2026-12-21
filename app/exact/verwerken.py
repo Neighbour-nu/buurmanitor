@@ -13,7 +13,7 @@ import threading
 import traceback
 
 from ..kern import claude, config, db, planner, telegram
-from . import api, boeken, stukken, uitlezen
+from . import api, betalingen, boeken, stukken, uitlezen
 from . import voorstel as vs
 
 PER_RONDE = 8
@@ -35,9 +35,38 @@ def uitlezen_en_voorstellen(c, sid, gg=None):
         stukken.log(c, sid, f"uitlezen lukte niet: {e}")
         melden(c, sid)
         return "fout"
+    controles += bij_betaling(c, stuk, g)
     stukken.bewaar(c, sid, gelezen=g, waarschuwingen=controles, fout="")
     stukken.log(c, sid, f"uitgelezen ({g.get('bron')}): {g['tegenpartij'].get('naam')} {g.get('factuurnummer')} {g.get('totaal')}")
     return herzien(c, sid, gg=gg)
+
+
+def bij_betaling(c, stuk, g):
+    """Hoort het stuk bij een betaling (geüpload bij Betalingen zonder factuur)? Dan is hij al betaald, en controleren
+    we bedrag en richting tegen de betaling. Geeft extra waarschuwingen."""
+    if not (stuk["ref"] or "").startswith("bank:"):
+        return []
+    r = betalingen.betaling(c, stuk["ref"].removeprefix("bank:"))
+    if not r:
+        return []
+    g["al_betaald"] = True
+    return betalingen.controles(r, g)
+
+
+def koppel_betaling(c, sid, regel_id, door="scherm"):
+    """Een stuk dat er al was (zelfde bestand) alsnog aan een betaling koppelen en opnieuw controleren."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] in ("boeken", "geboekt", "controle"):
+        return stuk["status"]
+    r = betalingen.betaling(c, regel_id)
+    stukken.bewaar(c, sid, ref=f"bank:{regel_id}", notitie=betalingen.notitie(r) if r else stuk["notitie"])
+    stukken.log(c, sid, "gekoppeld aan een betaling", door)
+    if not stuk["gelezen"]:
+        return stuk["status"]
+    g = uitlezen.normaliseer(stuk["gelezen"])
+    stuk = stukken.haal(c, sid)
+    stukken.bewaar(c, sid, gelezen=g, waarschuwingen=uitlezen.controleren(g) + bij_betaling(c, stuk, g))
+    return herzien(c, sid)
 
 
 def herzien(c, sid, antwoorden=None, gg=None, telegram_melden=True):

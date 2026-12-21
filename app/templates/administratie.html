@@ -15,7 +15,7 @@
 <section class="kaart" id="stukken">
   <h2>Stukken: aanleveren en boeken</h2>
   <p>{% for k, n in stuk_tellers.items() | sort %}{% if k in ('nieuw', 'vraag', 'klaar', 'fout', 'controle', 'boeken') %}<span class="label{% if k in ('vraag', 'fout') %} rood{% endif %}">{{ stuk_status.get(k, k) }}: {{ n }}</span> {% endif %}{% endfor %}
-    <a class="knop vol" href="/administratie/stukken">Naar de stukken</a></p>
+    <a class="knop vol" href="/administratie/stukken">Naar de stukken</a> <a class="knop" href="/administratie/betalingen">Betalingen zonder factuur</a></p>
   <p class="noot">Upload een factuur, stuur een foto of pdf naar de Telegram-bot, laat Bram facturen uit je mail doorzetten, of laat de digitale postbus van Exact ophalen.
     Vragen krijg je in Telegram en op het scherm; geboekt wordt pas na jouw akkoord.</p>
 </section>

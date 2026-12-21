@@ -25,6 +25,11 @@ STAM = {
     "relatie": ("/{d}/bulk/CRM/Accounts", "ID,Code,Name,VATNumber,ChamberOfCommerce,IsSupplier,IsSales,City,Website,Email", "ID"),
     "aangifte": ("/{d}/read/financial/Returns", ("DocumentID,Amount,Currency,Description,DueDate,Frequency,Period,"
                                                 "PeriodDescription,Status,Type,Year"), "DocumentID"),
+    # Openstaande posten: facturen die nog niet (helemaal) betaald of afgeletterd zijn. Om bankregels naast te leggen.
+    "open_inkoop": ("/{d}/read/financial/PayablesList", ("HID,AccountCode,AccountId,AccountName,Amount,Description,DueDate,EntryNumber,"
+                                                        "InvoiceDate,JournalCode,YourRef"), "HID"),
+    "open_verkoop": ("/{d}/read/financial/ReceivablesList", ("HID,AccountCode,AccountId,AccountName,Amount,Description,DueDate,EntryNumber,"
+                                                            "InvoiceDate,JournalCode,YourRef"), "HID"),
 }
 
 
@@ -74,7 +79,7 @@ def stamgegevens(c):
             c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens, bijgewerkt) VALUES (%s, %s, %s, now())
                          ON CONFLICT (soort, sleutel) DO UPDATE SET gegevens = EXCLUDED.gegevens, bijgewerkt = now()""",
                       (soort, k, json.dumps(r, default=str)))
-        if gezien:
+        if gezien or soort.startswith("open_"):  # openstaande posten mogen ook allemaal weg zijn (alles betaald)
             c.execute("DELETE FROM exact_stam WHERE soort = %s AND NOT (sleutel = ANY(%s))", (soort, gezien))
         aantallen[soort] = len(gezien)
     return aantallen

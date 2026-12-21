@@ -975,4 +975,10 @@ MIGRATIES = [
         door text NOT NULL DEFAULT 'buurmanitor',
         gegevens jsonb NOT NULL DEFAULT '{}')""",
     "CREATE INDEX IF NOT EXISTS adm_log_stuk ON adm_log (stuk_id, moment)",
+    # Bankregels zonder factuur die Martijn heeft afgedaan ("geen factuur nodig": bankkosten, belasting, eigen rekening).
+    """CREATE TABLE IF NOT EXISTS adm_bank (
+        regel uuid PRIMARY KEY,
+        status text NOT NULL DEFAULT 'geen_factuur',
+        notitie text NOT NULL DEFAULT '',
+        bijgewerkt timestamptz NOT NULL DEFAULT now())""",
 ] +tekst.sql_migraties("vera_berichten", ["titel", "samenvatting", "waarom"])

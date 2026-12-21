@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block titel %}Betalingen zonder factuur · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Betalingen zonder factuur</h1>
+    <p class="motto">Bankregels van SNS en Mollie vanaf {{ start.strftime('%d-%m-%Y') }} die in Exact nog niet verwerkt zijn, naast de openstaande
+      facturen gelegd. Upload bij een betaling de factuur; Buurmanitor maakt dan het voorstel en boekt na jouw akkoord.
+      <a href="/administratie/stukken">Stukken</a> · <a href="/administratie">Administratie</a></p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+<section class="kaart">
+  <h2>Factuur ontbreekt ({{ o.ontbreekt | length }})</h2>
+  <p class="noot">Uit: geld dat je betaalde, dus een inkoopfactuur. In: geld dat je ontving, dus een verkoopfactuur (of een terugbetaling).
+    Regels met "waarschijnlijk geen factuur" staan onderaan; klik daar op Geen factuur nodig als dat klopt.</p>
+  {% if o.ontbreekt %}
+  <table class="tabel">
+    <tr><th>Datum</th><th></th><th class="getal">Bedrag</th><th>Aan of van</th><th>Factuur</th></tr>
+    {% for r in o.ontbreekt %}
+    <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}<br><span class="noot">{{ r.dagboek_naam }}</span></td>
+      <td><span class="label{% if r.richting == 'in' %} groen{% endif %}">{{ r.richting }}</span></td>
+      <td class="getal">{{ euro(r.betaald) }}</td>
+      <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span>
+        {% if r.hint %}<br><span class="label">waarschijnlijk geen factuur</span>{% endif %}</td>
+      <td>
+        {% if r.stuk %}
+          <a href="/administratie/stuk/{{ r.stuk.id }}">Aangeleverd: {{ status.get(r.stuk.status, r.stuk.status) }}</a>
+        {% else %}
+          <form method="post" action="/administratie/betaling/{{ r.id }}/factuur" enctype="multipart/form-data" class="knoppenrij">
+            <input type="file" name="bestand" accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*" required>
+            <button class="knop vol" type="submit">Factuur uploaden</button></form>
+          <form method="post" action="/administratie/betaling/{{ r.id }}/geen" class="knoppenrij">
+            <input type="text" name="notitie" placeholder="waarom (mag leeg)" size="16">
+            <button class="knop" type="submit">Geen factuur nodig</button></form>
+        {% endif %}
+      </td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Geen: bij elke betaling staat een factuur in Exact, of de bankregels zijn nog niet opgehaald.</p>{% endif %}
+</section>
+
+<section class="kaart">
+  <h2>Factuur staat in Exact, alleen nog afletteren ({{ o.afletteren | length }})</h2>
+  <p class="noot">Dit kan niet via de koppeling. In Exact: <b>Financieel &gt; Bank en kas &gt; Afschriften &gt; Af te handelen</b>, en koppel de
+    regel aan de factuur hieronder. Vaak doet Exact het zelf als bedrag en factuurnummer kloppen. Openstaande facturen
+    {% if bijgewerkt %}bijgewerkt {{ geleden(bijgewerkt) }}{% else %}nog niet opgehaald (klik op Nu bijwerken bij Administratie){% endif %}.</p>
+  {% if o.afletteren %}
+  <table class="tabel">
+    <tr><th>Datum</th><th></th><th class="getal">Bedrag</th><th>Aan of van</th><th>Hoort bij</th></tr>
+    {% for r in o.afletteren %}
+    <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td><span class="label{% if r.richting == 'in' %} groen{% endif %}">{{ r.richting }}</span></td>
+      <td class="getal">{{ euro(r.betaald) }}</td>
+      <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span></td>
+      <td>{% if r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ r.stuk.exact_boekstuk }}
+        {% else %}{{ r.factuur.AccountName }} · factuur {{ r.factuur.YourRef or '' }} · boekstuk {{ r.factuur.EntryNumber }}
+          {% if r.hoe == 'bedrag' %}<span class="noot">(alleen op bedrag gevonden: kijk even na)</span>{% endif %}{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Geen.</p>{% endif %}
+</section>
+
+{% if o.geen %}
+<section class="kaart">
+  <details><summary><b>Geen factuur nodig ({{ o.geen | length }})</b></summary>
+  <table class="tabel">
+    {% for r in o.geen %}
+    <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td>{{ r.richting }}</td><td class="getal">{{ euro(r.betaald) }}</td>
+      <td>{{ r.relatie_naam or '' }} <span class="noot">{{ (r.omschrijving or '') | truncate(70) }}{% if r.notitie %} · {{ r.notitie }}{% endif %}</span></td>
+      <td><form method="post" action="/administratie/betaling/{{ r.id }}/terug"><button class="knop" type="submit">Terugzetten</button></form></td></tr>
+    {% endfor %}
+  </table></details>
+</section>
+{% endif %}
+{% endblock %}

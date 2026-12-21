@@ -458,3 +458,68 @@ def test_mailregel_naar_administratie(klant, exact):
         assert c.execute("SELECT ref FROM adm_stukken WHERE bron = 'mail' ORDER BY id").fetchone()["ref"] == "mail:77:factuur.pdf"
         with pytest.raises(regels.RegelFout):
             regels.naar_administratie(c, {"id": 78}, [{"naam": "a.docx", "soort": "", "data": b"x"}])
+
+
+def test_koppel_pure():
+    from app.exact import betalingen  # pylint: disable=import-outside-toplevel
+    posten = [{"AccountName": "TransIP B.V.", "Amount": -82.87, "YourRef": "F0000.2612", "EntryNumber": 1},
+              {"AccountName": "KPN B.V.", "Amount": -82.87, "YourRef": "K1", "EntryNumber": 2},
+              {"AccountName": "Myparcel", "Amount": -46.28, "YourRef": None, "EntryNumber": 3}]  # betaling, geen factuur
+    p, hoe = betalingen.koppel({"bedrag": Decimal("-82.87"), "relatie_naam": "TransIP BV", "omschrijving": "FACTUUR"}, posten)
+    assert p["EntryNumber"] == 1 and hoe == "naam"
+    assert betalingen.koppel({"bedrag": Decimal("-82.87"), "relatie_naam": "Iemand", "omschrijving": ""}, posten) == (None, None)
+    assert betalingen.koppel({"bedrag": Decimal("-46.28"), "relatie_naam": "Myparcel", "omschrijving": ""}, posten) == (None, None)
+    r = {"bedrag": Decimal("-121.00"), "datum": dt.date(2026, 12, 3), "relatie_naam": "KPN", "omschrijving": "x"}
+    assert betalingen.controles(r, {"totaal": Decimal("121.00"), "soort": "inkoop"}) == []
+    w = " ".join(betalingen.controles(r, {"totaal": Decimal("100.00"), "soort": "verkoop"}))
+    assert "niet gelijk aan de betaling" in w and "lijkt een verkoopfactuur" in w
+    assert "al betaald" in betalingen.notitie(r)
+
+
+def test_betalingen_zonder_factuur(klant, exact):
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    regels = {"kpn": "00000000-0000-0000-0003-000000000001", "transip": "00000000-0000-0000-0003-000000000002",
+              "bd": "00000000-0000-0000-0003-000000000003", "klant": "00000000-0000-0000-0003-000000000004"}
+    with _c() as c:
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+                     ('dagboek', '24', '{"Code": "24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "2299"}'),
+                     ('open_inkoop', '1', '{"HID": 1, "AccountName": "TransIP B.V.", "Amount": -82.87, "YourRef": "F0000.2612", "EntryNumber": 26600050}')""")
+        for i, (sleutel, bedrag, naam, oms) in enumerate([("kpn", -121, "KPN B.V.", "Factuur december"), ("transip", -82.87, "TransIP BV", "FACTUUR"),
+                                                          ("bd", -500, "Belastingdienst", "Betaling loonheffing"), ("klant", 250, "Club X", "Lezing")]):
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
+                         VALUES (%s, %s, %s, '24', %s, 1, '2299', %s, %s, %s)""",
+                      (regels[sleutel], f"00000000-0000-0000-0004-{i:012d}", vandaag, 26240000 + i, naam, oms, bedrag))
+    r = klant.get("/administratie/betalingen", headers=KOP)
+    assert r.status_code == 200
+    ontbreekt, _, rest = r.text.partition("alleen nog afletteren")
+    assert "KPN B.V." in ontbreekt and "Club X" in ontbreekt and "waarschijnlijk geen factuur" in ontbreekt
+    assert "TransIP" in rest and "26600050" in rest
+    # Belastingdienst: geen factuur nodig, en weer terug
+    klant.post(f"/administratie/betaling/{regels['bd']}/geen", headers=FORM, data={"notitie": "loonheffing"})
+    ontbreekt = klant.get("/administratie/betalingen", headers=KOP).text.partition("alleen nog afletteren")[0]
+    assert "Belastingdienst" not in ontbreekt
+    klant.post(f"/administratie/betaling/{regels['bd']}/terug", headers=FORM)
+    assert "Belastingdienst" in klant.get("/administratie/betalingen", headers=KOP).text.partition("alleen nog afletteren")[0]
+    # factuur uploaden bij de betaling aan KPN: uitgelezen, gecontroleerd tegen de betaling, en geboekt
+    r = klant.post(f"/administratie/betaling/{regels['kpn']}/factuur", headers=FORM, follow_redirects=False,
+                   files={"bestand": ("kpn.xml", ubl_factuur("F2026-1601"), "application/xml")})
+    assert "Factuur ontvangen" in urllib.parse.unquote_plus(r.headers["location"])
+    with _c() as c:
+        s = c.execute("SELECT * FROM adm_stukken WHERE ref = %s", (f"bank:{regels['kpn']}",)).fetchone()
+        assert "al betaald" in s["notitie"]
+        verwerken.ronde(c)
+        s = stukken.haal(c, s["id"])
+        assert s["status"] == "klaar" and s["gelezen"]["al_betaald"] and s["waarschuwingen"] == []
+        assert verwerken.boek(c, s["id"]).startswith("geboekt")
+    r = klant.get("/administratie/betalingen", headers=KOP).text
+    assert "KPN B.V." in r.partition("alleen nog afletteren")[2]  # nu alleen nog afletteren
+    # een factuur met een ander bedrag dan de betaling geeft een vraag
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "transip.xml", "application/xml", ubl_factuur("F2026-1701", grondslag="80.00", btw="16.80"),
+                                   ref=f"bank:{regels['klant']}")
+        verwerken.ronde(c)
+        s = stukken.haal(c, sid)
+        assert s["status"] == "vraag" and any(v["id"] == "controle" for v in s["vragen"])
+        assert any("niet gelijk aan de betaling" in w for w in s["waarschuwingen"]) and any("ontvangen" in w for w in s["waarschuwingen"])
+    assert klant.post("/administratie/betaling/geen-uuid/geen", headers=FORM).status_code == 404

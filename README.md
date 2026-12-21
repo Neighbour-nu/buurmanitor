@@ -203,8 +203,16 @@ moet, pdf als document, de boeking (PurchaseEntries of SalesEntries), en de boek
 alleen POST naar Exact; Buurmanitor wijzigt en verwijdert niets. Valt de verbinding weg tijdens het boeken, dan wordt
 er niet opnieuw verstuurd. Alles staat in het logboek (tabel `adm_log`).
 
-Voor boeken heeft de app-registratie in Exact schrijfrechten nodig op Financieel (boekingen), Documenten en CRM
-(relaties). Na het aanpassen van de rechten: Administratie > Koppeling verwijderen en opnieuw koppelen.
+Betalingen zonder factuur (Administratie > Betalingen zonder factuur): de bankregels van de laatste drie maanden die
+in Exact nog niet verwerkt zijn (uitgaand en ontvangen), naast de openstaande posten (PayablesList en
+ReceivablesList, elke nacht en met Nu bijwerken opgehaald). Staat er een factuur met hetzelfde bedrag (en liefst
+dezelfde naam), dan hoeft alleen nog afgeletterd te worden: dat doet Martijn in Exact (Financieel > Bank en kas >
+Afschriften > Af te handelen), want dat kan niet via de API. Anders: factuur ontbreekt, met een uploadknop. Een
+factuur die bij een betaling is geüpload, wordt als betaald gezien en gecontroleerd op bedrag en richting. Bankkosten,
+belasting en eigen rekening zet Martijn op "geen factuur nodig" (tabel `adm_bank`).
+
+De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
+gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 
 ## Overstap van Promonitor naar /politiek
 

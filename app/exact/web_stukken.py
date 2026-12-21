@@ -1,5 +1,6 @@
 """Schermen voor de stukken: aanleveren, voorstel bekijken en aanpassen, vragen beantwoorden, boeken na akkoord."""
 import asyncio
+import uuid
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Request
@@ -7,7 +8,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, boeken, stukken, uitlezen, verwerken
+from . import api, betalingen, boeken, stukken, uitlezen, verwerken
 from . import voorstel as vs
 
 router = APIRouter()
@@ -225,3 +226,71 @@ async def regel(request: Request, relatie: str):
             c.execute("UPDATE adm_regels SET automatisch = %s, bijgewerkt = now() WHERE relatie::text = %s", (aan, relatie))
             stukken.log(c, None, f"automatisch boeken {'aan' if aan else 'uit'} voor relatie {relatie}", "scherm")
     return _naar(terug_naar, melding="Bijgewerkt.")
+
+
+# ---------------------------------------------------------------- betalingen zonder factuur
+
+def _regel_id(regel):
+    try:
+        return str(uuid.UUID(regel))
+    except ValueError:
+        raise HTTPException(404) from None
+
+
+@router.get("/administratie/betalingen", response_class=HTMLResponse)
+def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
+    from .web import venster  # pylint: disable=import-outside-toplevel
+    _, start = venster()
+    with db.pool.connection() as c:
+        o = betalingen.overzicht(c, start)
+        bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort IN ('open_inkoop', 'open_verkoop')").fetchone()["t"]
+    return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(
+        request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout))
+
+
+@router.post("/administratie/betaling/{regel}/factuur")
+async def betaling_factuur(request: Request, regel: str):
+    controleer_herkomst(request)
+    regel = _regel_id(regel)
+    f = await request.form()
+    b = f.get("bestand")
+    if not b or not getattr(b, "filename", ""):
+        return _naar("/administratie/betalingen", fout="Kies eerst het bestand met de factuur.")
+    data = await b.read()
+    with db.pool.connection() as c:
+        r = betalingen.betaling(c, regel)
+        if not r:
+            return _naar("/administratie/betalingen", fout="Deze betaling staat niet meer open in Exact.")
+        try:
+            sid, nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"bank:{regel}",
+                                           notitie=betalingen.notitie(r))
+        except stukken.StukFout as e:
+            return _naar("/administratie/betalingen", fout=str(e))
+        if not nieuw:
+            verwerken.koppel_betaling(c, sid, regel)
+    if nieuw:
+        verwerken.op_achtergrond()
+    return _naar("/administratie/betalingen", melding=f"Factuur ontvangen (stuk {sid}). Buurmanitor leest hem uit; daarna zie je het voorstel "
+                                                      "bij Stukken en in Telegram.")
+
+
+@router.post("/administratie/betaling/{regel}/geen")
+async def betaling_geen(request: Request, regel: str):
+    controleer_herkomst(request)
+    regel = _regel_id(regel)
+    f = await request.form()
+    with db.pool.connection() as c:
+        c.execute("""INSERT INTO adm_bank (regel, status, notitie) VALUES (%s, 'geen_factuur', %s)
+                     ON CONFLICT (regel) DO UPDATE SET status = EXCLUDED.status, notitie = EXCLUDED.notitie, bijgewerkt = now()""",
+                  (regel, str(f.get("notitie") or "")[:200]))
+        stukken.log(c, None, f"betaling {regel}: geen factuur nodig", "scherm")
+    return _naar("/administratie/betalingen", melding="Gemarkeerd: geen factuur nodig.")
+
+
+@router.post("/administratie/betaling/{regel}/terug")
+async def betaling_terug(request: Request, regel: str):
+    controleer_herkomst(request)
+    regel = _regel_id(regel)
+    with db.pool.connection() as c:
+        c.execute("DELETE FROM adm_bank WHERE regel = %s", (regel,))
+    return _naar("/administratie/betalingen", melding="De betaling staat weer bij 'factuur ontbreekt'.")

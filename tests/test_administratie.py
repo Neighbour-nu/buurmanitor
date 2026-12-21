@@ -147,6 +147,8 @@ STAM = {
                            {"ID": "j4", "Code": "90", "Description": "Memoriaal", "Type": 30}],
     "bulk/CRM/Accounts": [{"ID": "a1", "Code": "  100", "Name": "KPN B.V.", "IsSupplier": True}],
     "read/financial/Returns": [],
+    "read/financial/PayablesList": [{"HID": 7, "AccountName": "KPN B.V.", "Amount": -121, "YourRef": "K1", "EntryNumber": 12}],
+    "read/financial/ReceivablesList": [],
 }
 
 
