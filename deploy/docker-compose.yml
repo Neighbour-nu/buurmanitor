@@ -28,6 +28,10 @@ services:
       MS_CLIENT_SECRET: ${MS_CLIENT_SECRET:-}
       ORS_API_KEY: ${ORS_API_KEY:-}
       GOOGLE_MAPS_KEY: ${GOOGLE_MAPS_KEY:-}
+      # Administratie: de eigen app in Exact Online en een Mollie-token met alleen leesrechten (deploy/administratie.sh).
+      EXACT_CLIENT_ID: ${EXACT_CLIENT_ID:-}
+      EXACT_CLIENT_SECRET: ${EXACT_CLIENT_SECRET:-}
+      MOLLIE_TOKEN: ${MOLLIE_TOKEN:-}
       # Werkruimte Politiek (Promonitor, fase 1). Leeg = nog niet overgestapt; de portal linkt dan naar Promonitor.
       # deploy/overstap-politiek.sh vult deze waarden vanuit ~/promonitor/.env.
       POLITIEK_DATABASE_URL: ${POLITIEK_DATABASE_URL:-}
