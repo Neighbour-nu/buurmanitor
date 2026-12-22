@@ -169,6 +169,9 @@ def geld(p, uitbetaling=None):
         if b:
             delen.append(f"€ {b} {woord}".replace(".", ","))
             let_op = True
+    if p.get("method") == "paypal":  # Mollie regelt alleen de betaling; het geld gaat rechtstreeks naar de PayPal-rekening
+        delen.append("betaald met PayPal: het geld staat op je PayPal-rekening en komt niet via Mollie op de bank")
+        return {"tekst": ", ".join(delen), "let_op": let_op}
     if uitbetaling and uitbetaling["moment"]:
         delen.append(f"uitbetaald op {uitbetaling['moment'].astimezone(config.TZ):%d-%m-%Y} ({uitbetaling['omschrijving'] or p.get('settlementId')})")
     elif p.get("settlementId"):

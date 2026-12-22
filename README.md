@@ -264,6 +264,7 @@ voor oninbare debiteuren. Een webwinkelorder staat standaard op geannuleerd, de 
 
 Bij een gekoppelde Mollie-betaling staat of het geld ook op de bank is gekomen: de uitbetaling met datum, of "let op" als
 de betaling is terugbetaald, gestorneerd, een test was of na 45 dagen nog niet is uitbetaald. Dan niet zomaar afletteren.
+PayPal-betalingen gaan rechtstreeks naar de PayPal-rekening en zitten nooit in een Mollie-uitbetaling; dat staat erbij.
 
 Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
 Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het

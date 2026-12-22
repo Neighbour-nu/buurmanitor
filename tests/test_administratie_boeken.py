@@ -1012,6 +1012,8 @@ def test_mollie_geld_echt_ontvangen(klant, exact):
     uit = {"moment": dt.datetime(2024, 8, 1, 10, tzinfo=dt.timezone.utc), "omschrijving": "19102121.2408.01"}
     assert mollie.geld({"settlementId": "stl_1", "method": "ideal"}, uit) == {"tekst": "uitbetaald op 01-08-2024 (19102121.2408.01), methode ideal", "let_op": False}
     assert mollie.geld({"mode": "test"})["let_op"]
+    paypal = mollie.geld({"method": "paypal", "createdAt": "2024-07-15T10:00:00+00:00"})
+    assert "op je PayPal-rekening" in paypal["tekst"] and not paypal["let_op"]
     g = mollie.geld({"amountRefunded": {"value": "66.90"}, "settlementId": "stl_1"}, uit)
     assert g["let_op"] and g["tekst"].startswith("€ 66,90 terugbetaald aan de klant, uitbetaald op")
     assert not mollie.geld({"createdAt": nu.isoformat()})["let_op"] and mollie.geld({"createdAt": "2024-07-15T10:00:00+00:00"})["let_op"]
