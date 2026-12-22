@@ -130,24 +130,56 @@ def _betalingen(tot):
         yield from _pagina_s("/payments", "payments", {"profileId": profiel} if profiel else None, tot=tot)
 
 
+def _uitbetalingen(tot):
+    return _pagina_s("/settlements", "settlements", tot=tot)
+
+
 DELEN = [("betalingen", "betaling", _betalingen, _betaling),
-         ("uitbetalingen", "uitbetaling", lambda tot: _pagina_s("/settlements", "settlements", tot=tot), _uitbetaling),
+         ("uitbetalingen", "uitbetaling", _uitbetalingen, _uitbetaling),
          ("facturen", "factuur", lambda tot: _pagina_s("/invoices", "invoices", tot=tot), _factuur),
          ("saldomutaties", "mutatie", lambda tot: _pagina_s("/balances/primary/transactions", "balance_transactions", tot=tot), _mutatie)]
 
 
 def historie(c, vanaf):
-    """Eenmalig oudere betalingen ophalen (standaard gaan we niet verder terug dan 1 januari vorig jaar), voor oude open
-    verkoopfacturen. De stand in exact_sync is de datum als negatief getal: hoe verder terug, hoe hoger. Geeft het aantal."""
-    dag = int(f"{vanaf:%Y%m%d}")
-    r = c.execute("SELECT stand FROM exact_sync WHERE bron = 'mollie_historie'").fetchone()
-    if r and -r["stand"] <= dag:
-        return 0
+    """Eenmalig oudere betalingen en uitbetalingen ophalen (standaard gaan we niet verder terug dan 1 januari vorig jaar),
+    voor oude open verkoopfacturen. De stand in exact_sync is de datum als negatief getal: hoe verder terug, hoe hoger.
+    Geeft het aantal nieuwe betalingen."""
+    dag, aantal = int(f"{vanaf:%Y%m%d}"), 0
     tot = dt.datetime(vanaf.year, vanaf.month, vanaf.day, tzinfo=dt.timezone.utc)
-    n = sum(_betaling(c, p) for p in _betalingen(tot))
-    c.execute("""INSERT INTO exact_sync (bron, stand, bijgewerkt) VALUES ('mollie_historie', %s, now())
-                 ON CONFLICT (bron) DO UPDATE SET stand = EXCLUDED.stand, bijgewerkt = now()""", (-dag,))
-    return n
+    for bron, soort in (("mollie_historie", "betaling"), ("mollie_historie_uitbetaling", "uitbetaling")):
+        r = c.execute("SELECT stand FROM exact_sync WHERE bron = %s", (bron,)).fetchone()
+        if r and -r["stand"] <= dag:
+            continue
+        items, bewaar = (_betalingen, _betaling) if soort == "betaling" else (_uitbetalingen, _uitbetaling)
+        n = sum(bewaar(c, item) for item in items(tot))
+        aantal += n if soort == "betaling" else 0
+        c.execute("""INSERT INTO exact_sync (bron, stand, bijgewerkt) VALUES (%s, %s, now())
+                     ON CONFLICT (bron) DO UPDATE SET stand = EXCLUDED.stand, bijgewerkt = now()""", (bron, -dag))
+    return aantal
+
+
+def geld(p, uitbetaling=None):
+    """Is het geld van deze betaling ook echt op de bank gekomen? {'tekst', 'let_op'}. p: de betaling zoals Mollie hem
+    geeft; uitbetaling: de rij uit mollie_items met soort 'uitbetaling', als die bekend is. Pure functie."""
+    delen, let_op = [], False
+    if p.get("mode") == "test":
+        return {"tekst": "testbetaling: er is geen echt geld betaald", "let_op": True}
+    for veld, woord in (("amountRefunded", "terugbetaald aan de klant"), ("amountChargedBack", "teruggeboekt door de klant (storno)")):
+        b = _bedrag(p.get(veld))
+        if b:
+            delen.append(f"€ {b} {woord}".replace(".", ","))
+            let_op = True
+    if uitbetaling and uitbetaling["moment"]:
+        delen.append(f"uitbetaald op {uitbetaling['moment'].astimezone(config.TZ):%d-%m-%Y} ({uitbetaling['omschrijving'] or p.get('settlementId')})")
+    elif p.get("settlementId"):
+        delen.append(f"hoort bij uitbetaling {p['settlementId']}")
+    else:
+        delen.append("nog niet uitbetaald door Mollie")
+        moment = _tijd(p.get("paidAt") or p.get("createdAt"))
+        let_op = let_op or bool(moment and moment < dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=45))
+    if p.get("method"):
+        delen.append(f"methode {p['method']}")
+    return {"tekst": ", ".join(delen), "let_op": let_op}
 
 
 def ophalen(c):

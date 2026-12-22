@@ -262,6 +262,9 @@ Bij Afschrijven kiest Martijn waarom: "Order geannuleerd" of "Factuur was ontere
 rekeningen en btw-codes van de factuur zelf (boek en verzendkosten apart); "Oninbaar" boekt een verlies op de rekening
 voor oninbare debiteuren. Een webwinkelorder staat standaard op geannuleerd, de rest op oninbaar.
 
+Bij een gekoppelde Mollie-betaling staat of het geld ook op de bank is gekomen: de uitbetaling met datum, of "let op" als
+de betaling is terugbetaald, gestorneerd, een test was of na 45 dagen nog niet is uitbetaald. Dan niet zomaar afletteren.
+
 Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
 Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het
 factuurnummer in de betaling staat. Lijken de namen op elkaar, dan geldt het alleen voor die ene factuur. Koppelen leert

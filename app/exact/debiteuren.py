@@ -100,6 +100,12 @@ def overzicht(c, vandaag=None):
         facturen.append(f)
     facturen.sort(key=lambda f: (-f["dagen"], f["klant"].casefold()))
     afgedaan = [f for f in facturen if f["afgehandeld"]]
+    for f in afgedaan:
+        a = f["afgehandeld"]
+        if a["status"] == "betaald" and a["bron"] == "mollie":
+            m = c.execute("SELECT gegevens, koppel FROM mollie_items WHERE soort = 'betaling' AND id = %s", (a["ref"],)).fetchone()
+            u = c.execute("SELECT moment, omschrijving FROM mollie_items WHERE soort = 'uitbetaling' AND id = %s", (m["koppel"],)).fetchone() if m else None
+            f["geld"] = mollie.geld(m["gegevens"] or {}, u) if m else None
     facturen = [f for f in facturen if not f["afgehandeld"]]
     groepen = {naam: sum((f["open"] for f in facturen if f["groep"] == naam and not f["credit"]), Decimal(0)) for naam, _v, _t in GROEPEN}
     per_klant = {}
@@ -236,7 +242,7 @@ def kandidaten_betaling(f, van_mollie, bank, gebruikt, leer=None, aantal=4):
         dag = moment.date() if isinstance(moment, dt.datetime) else moment
         if not past(f, dag, m["omschrijving"]) or geen_match(f, "mollie", m["id"], naam, tekst, leer):
             continue
-        terug = Decimal(str((g.get("amountRefunded") or {}).get("value") or 0))
+        terug = sum(Decimal(str((g.get(veld) or {}).get("value") or 0)) for veld in ("amountRefunded", "amountChargedBack"))
         zelfde_order = bool(order) and order in ORDER.findall(m["omschrijving"] or "")
         score += 4 if zelfde_order else 0
         uit.append({"bron": "mollie", "ref": m["id"], "datum": dag, "bedrag": m["bedrag"], "score": score + bekend(naam), "waarom": _waarom(score, bekend(naam)),

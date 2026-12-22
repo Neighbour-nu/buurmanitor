@@ -965,13 +965,14 @@ def test_match_op_ordernummer(klant, exact, monkeypatch):
         vraag.append(tot.date())
         yield {"id": "tr_oud", "createdAt": "2024-07-15T10:00:00+00:00", "amount": {"value": "66.90"}, "description": "Order 1356", "status": "paid"}
     monkeypatch.setattr(mollie, "_betalingen", betalingen_)
+    monkeypatch.setattr(mollie, "_uitbetalingen", lambda tot: iter([]))
     with _c() as c:
-        c.execute("DELETE FROM exact_sync WHERE bron = 'mollie_historie'")
+        c.execute("DELETE FROM exact_sync WHERE bron LIKE 'mollie_historie%'")
         assert mollie.historie(c, dt.date(2024, 6, 15)) == 1 and mollie.historie(c, dt.date(2024, 9, 1)) == 0
         assert mollie.historie(c, dt.date(2024, 5, 1)) == 0 and vraag == [dt.date(2024, 6, 15), dt.date(2024, 5, 1)]
         f = next(x for x in debiteuren.overzicht(c, vandaag)["facturen"] if x["hid"] == 43)
         assert f["kandidaten"][0]["zeker"] and f["betaling"].startswith("betaald: order 1356")
-        c.execute("DELETE FROM exact_sync WHERE bron = 'mollie_historie'")
+        c.execute("DELETE FROM exact_sync WHERE bron LIKE 'mollie_historie%'")
 
 
 def test_order_geannuleerd_neemt_rekeningen_van_factuur_over(klant, exact):
@@ -1003,3 +1004,24 @@ def test_order_geannuleerd_neemt_rekeningen_van_factuur_over(klant, exact):
     assert [(x["AmountFC"], x["VATCode"], x["VATAmountFC"]) for x in body["SalesEntryLines"]] == [(-39.95, "93", -3.3), (-6.95, "93", -0.57)]
     assert len({x["GLAccount"] for x in body["SalesEntryLines"]}) == 2
     assert "order geannuleerd</span>" in klant.get("/administratie/debiteuren", headers=KOP).text
+
+
+def test_mollie_geld_echt_ontvangen(klant, exact):
+    from app.exact import mollie  # pylint: disable=import-outside-toplevel
+    nu = dt.datetime.now(dt.timezone.utc)
+    uit = {"moment": dt.datetime(2024, 8, 1, 10, tzinfo=dt.timezone.utc), "omschrijving": "19102121.2408.01"}
+    assert mollie.geld({"settlementId": "stl_1", "method": "ideal"}, uit) == {"tekst": "uitbetaald op 01-08-2024 (19102121.2408.01), methode ideal", "let_op": False}
+    assert mollie.geld({"mode": "test"})["let_op"]
+    g = mollie.geld({"amountRefunded": {"value": "66.90"}, "settlementId": "stl_1"}, uit)
+    assert g["let_op"] and g["tekst"].startswith("€ 66,90 terugbetaald aan de klant, uitbetaald op")
+    assert not mollie.geld({"createdAt": nu.isoformat()})["let_op"] and mollie.geld({"createdAt": "2024-07-15T10:00:00+00:00"})["let_op"]
+    with _c() as c:
+        c.execute("DELETE FROM mollie_items")
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', '61', %s)", (json.dumps(
+            {"HID": 61, "AccountName": "Keep it Goal", "Amount": 66.9, "JournalCode": "70", "InvoiceNumber": 24700023, "EntryNumber": 24700023,
+             "Description": "1356", "InvoiceDate": "/Date(1721001600000)/", "DueDate": "/Date(1721692800000)/"}),))
+        c.execute("""INSERT INTO mollie_items (soort, id, moment, bedrag, omschrijving, gegevens) VALUES ('betaling', 'tr_kig', '2024-07-15', 66.90,
+                     'Order 1356', '{"status": "paid", "createdAt": "2024-07-15T10:00:00+00:00"}')""")
+    klant.post("/administratie/debiteuren/61/koppelen", headers=FORM, data={"bron": "mollie", "ref": "tr_kig"}, follow_redirects=False)
+    tekst = klant.get("/administratie/debiteuren", headers=KOP).text
+    assert "let op</span>" in tekst and "nog niet uitbetaald door Mollie" in tekst
