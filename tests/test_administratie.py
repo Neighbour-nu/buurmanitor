@@ -48,6 +48,12 @@ def test_rubriek_van():
     assert btw.rubriek_van("2", hoog, "verkoop") == "1a" and btw.rubriek_van("2", hoog, "inkoop") == "5b"
     assert btw.rubriek_van("3", {"Description": "laag", "Percentage": 0.09}, "verkoop") == "1b"
     assert btw.rubriek_van("0", {"Description": "Geen btw", "Percentage": 0}, "verkoop") == "1e"
+    # Kosten zonder btw in een verkoopboeking (Stripe) zijn geen omzet; echte omzet zonder btw staat wel in 1e
+    ind = {"codes": {"0": {"Description": "Geen btw", "Percentage": 0}}, "dagboeken": {"70": {"Type": 20}}, "btw_rekeningen": set(),
+           "overschrijven": {}, "rekeningen": {"55400": {"BalanceType": "W", "Type": 121}, "80080": {"BalanceType": "W", "Type": 110}}}
+    regel = {"dagboek": "70", "btw_code": "0", "btw_bedrag": Decimal(0)}
+    assert btw.rubriceer({**regel, "rekening": "55400", "bedrag": Decimal("0.29")}, ind) is None
+    assert btw.rubriceer({**regel, "rekening": "80080", "bedrag": Decimal("-50")}, ind)[:2] == ("1e", Decimal(50))
     assert btw.rubriek_van("7", {"Description": "Verlegd", "Charged": True, "Percentage": 21}, "inkoop") == "2a"
     assert btw.rubriek_van("8", {"Description": "Diensten binnen EU", "Percentage": 21}, "inkoop") == "4b"
     assert btw.rubriek_van("9", {"Description": "Import buiten EU", "Percentage": 21}, "inkoop") == "4a"

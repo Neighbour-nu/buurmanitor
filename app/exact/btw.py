@@ -107,7 +107,11 @@ def rubriceer(r, ind):
         zijde = "verkoop" if bedrag < 0 else "inkoop"
     grondslag = -bedrag if zijde == "verkoop" else bedrag
     btw = abs(r["btw_bedrag"] or NUL) * (1 if grondslag >= 0 else -1)
-    return (rubriek_van(_code(r["btw_code"]), info, zijde, ind["overschrijven"]), grondslag, btw, zijde)
+    rubriek = rubriek_van(_code(r["btw_code"]), info, zijde, ind["overschrijven"])
+    if rubriek == "1e" and not btw and rekening.get("BalanceType") == "W" and _int(rekening.get("Type"), 110) != 110:
+        # Kosten zonder btw in een verkoopboeking (bijvoorbeeld de kosten van Stripe): geen omzet, dus niet in 1e.
+        return None
+    return (rubriek, grondslag, btw, zijde)
 
 
 def berekenen(c, jaar):
