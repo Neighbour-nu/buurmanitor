@@ -478,12 +478,10 @@ def test_mailregel_naar_administratie(klant, exact):
 def test_koppel_pure():
     from app.exact import betalingen  # pylint: disable=import-outside-toplevel
     posten = [{"AccountName": "TransIP B.V.", "Amount": -82.87, "YourRef": "F0000.2612", "EntryNumber": 1},
-              {"AccountName": "KPN B.V.", "Amount": -82.87, "YourRef": "K1", "EntryNumber": 2},
-              {"AccountName": "Myparcel", "Amount": -46.28, "YourRef": None, "EntryNumber": 3}]  # betaling, geen factuur
+              {"AccountName": "KPN B.V.", "Amount": -82.87, "YourRef": "K1", "EntryNumber": 2}]
     p, hoe = betalingen.koppel({"bedrag": Decimal("-82.87"), "relatie_naam": "TransIP BV", "omschrijving": "FACTUUR"}, posten)
     assert p["EntryNumber"] == 1 and hoe == "naam"
     assert betalingen.koppel({"bedrag": Decimal("-82.87"), "relatie_naam": "Iemand", "omschrijving": ""}, posten) == (None, None)
-    assert betalingen.koppel({"bedrag": Decimal("-46.28"), "relatie_naam": "Myparcel", "omschrijving": ""}, posten) == (None, None)
     r = {"bedrag": Decimal("-121.00"), "datum": dt.date(2026, 12, 3), "relatie_naam": "KPN", "omschrijving": "x"}
     assert betalingen.controles(r, {"totaal": Decimal("121.00"), "soort": "inkoop"}) == []
     w = " ".join(betalingen.controles(r, {"totaal": Decimal("100.00"), "soort": "verkoop"}))
@@ -499,7 +497,8 @@ def test_betalingen_zonder_factuur(klant, exact):
     with _c() as c:
         c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
                      ('dagboek', '24', '{"Code": "24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "2299"}'),
-                     ('open_inkoop', '1', '{"HID": 1, "AccountName": "TransIP B.V.", "Amount": -82.87, "YourRef": "F0000.2612", "EntryNumber": 26600050}')""")
+                     ('open_inkoop', '1', '{"HID": 1, "AccountName": "TransIP B.V.", "Amount": -82.87, "YourRef": "F0000.2612", "EntryNumber": 26600050,
+                       "JournalCode": "60"}')""")
         for i, (sleutel, bedrag, naam, oms) in enumerate([("kpn", -121, "KPN B.V.", "Factuur december"), ("transip", -82.87, "TransIP BV", "FACTUUR"),
                                                           ("bd", -500, "Belastingdienst", "Betaling loonheffing"), ("klant", 250, "Club X", "Lezing")]):
             c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
@@ -730,3 +729,52 @@ def test_periode_btw(klant, exact):
     with _c() as c:
         assert betalingen.periode(c, dt.date(2027, 1, 5))["start"] == dt.date(2026, 11, 1)
         c.execute("DELETE FROM adm_btw_ingediend")
+
+
+def test_verkoopfacturen_en_koppelen(klant, exact):
+    from app.exact import (  # pylint: disable=import-outside-toplevel
+        betalingen,
+        debiteuren,
+    )
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    ms = lambda d: f"/Date({int(dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc).timestamp() * 1000)})/"
+    klant_id = "cccccccc-0000-0000-0000-0000000000c1"
+    with _c() as c:
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+                     ('dagboek', '24', '{"Code": "24", "Description": "Zakelijke rekening SNS", "Type": 12, "GLAccountCode": "2299"}'),
+                     ('relatie', %s, %s)""", (klant_id, json.dumps({"ID": klant_id, "Code": "500", "Name": "Club X", "Email": "penningmeester@clubx.nl"})))
+        for hid, bedrag, dagen, nr in [(1, 250.0, 40, 26700101), (2, 99.0, 5, 26700102), (3, 300.0, -10, 26700103)]:
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', %s, %s)", (str(hid), json.dumps({
+                "HID": hid, "AccountId": klant_id, "AccountName": "Club X", "Amount": bedrag, "JournalCode": "70", "InvoiceNumber": nr,
+                "EntryNumber": nr, "InvoiceDate": ms(vandaag - dt.timedelta(days=dagen + 14)), "DueDate": ms(vandaag - dt.timedelta(days=dagen))})))
+        # een losse ontvangst op debiteuren (geen factuur) telt niet mee
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', '9',
+                     '{"HID": 9, "AccountName": "Stripe", "Amount": -88.71, "JournalCode": "24"}')""")
+        # binnengekomen: 99 (met hetzelfde bedrag als factuur 2) en 120 (deelbetaling, geen factuur met dat bedrag)
+        for i, bedrag, oms in [(1, 99, "Club X lezing"), (2, 120, "Club X deel")]:
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
+                         VALUES (%s, %s, %s, '24', %s, 1, '2299', '', %s, %s)""",
+                      (f"00000000-0000-0000-0009-{i:012d}", f"00000000-0000-0000-0010-{i:012d}", vandaag, 26249000 + i, oms, bedrag))
+        o = debiteuren.overzicht(c, vandaag)
+        assert [f["nummer"] for f in o["facturen"]] == ["26700101", "26700102", "26700103"] and o["totaal"] == Decimal("649.00")
+        f1, f2, f3 = o["facturen"]
+        assert f1["dagen"] == 40 and f1["groep"] == "31 tot 60 dagen te laat" and "penningmeester%40clubx.nl" in f1["mailto"]
+        assert "waarschijnlijk betaald" in f2["betaling"] and f3["groep"] == "niet vervallen"
+        onderwerp, tekst = debiteuren.herinnering(f1)
+        assert onderwerp == "Herinnering factuur 26700101" and "€ 250,00" in tekst and "—" not in tekst
+        b = betalingen.overzicht(c, vandaag - dt.timedelta(days=5))
+        assert [r["omschrijving"] for r in b["afletteren"]] == ["Club X lezing"]
+        deel = next(r for r in b["ontbreekt"] if r["omschrijving"] == "Club X deel")
+        assert [p["HID"] for p in deel["exact_facturen"]] == [2, 1, 3]  # niets met hetzelfde bedrag: op naam, dan kleinste verschil
+    pagina = klant.get("/administratie/debiteuren", headers=KOP).text
+    assert "Openstaande verkoopfacturen" in pagina and "40 dagen te laat" in pagina and "Herinnering" in pagina
+    # de deelbetaling koppelen aan factuur 1
+    r = klant.post("/administratie/betaling/00000000-0000-0000-0009-000000000002/exact-factuur", headers=FORM, data={"hid": "1"},
+                   follow_redirects=False)
+    assert "Gekoppeld aan factuur 26700101" in urllib.parse.unquote_plus(r.headers["location"])
+    with _c() as c:
+        b = betalingen.overzicht(c, vandaag - dt.timedelta(days=5))
+        r = next(x for x in b["afletteren"] if x["omschrijving"] == "Club X deel")
+        assert r["hoe"] == "gekozen" and r["deel"]
+        assert debiteuren.overzicht(c, vandaag)["facturen"][0]["betaling"] == "door jou gekoppeld aan een ontvangst"
+    assert "deelbetaling?" in klant.get("/administratie/betalingen", headers=KOP).text

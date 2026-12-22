@@ -30,7 +30,7 @@ STAM = {
     "open_inkoop": ("/{d}/read/financial/PayablesList", ("HID,AccountCode,AccountId,AccountName,Amount,Description,DueDate,EntryNumber,"
                                                         "InvoiceDate,JournalCode,YourRef"), "HID"),
     "open_verkoop": ("/{d}/read/financial/ReceivablesList", ("HID,AccountCode,AccountId,AccountName,Amount,Description,DueDate,EntryNumber,"
-                                                            "InvoiceDate,JournalCode,YourRef"), "HID"),
+                                                            "InvoiceDate,InvoiceNumber,JournalCode,YourRef"), "HID"),
 }
 
 

@@ -236,6 +236,16 @@ KvK, adres, e-mail, IBAN). Met de knop Aanvullen in Exact vult Buurmanitor allee
 relatie) en voegt hij het IBAN toe als dat er nog niet is. Wat al in Exact staat, wordt nooit overschreven; vlak voor
 het aanvullen leest Buurmanitor de relatie opnieuw uit Exact.
 
+Betalingen koppelen aan facturen in Exact: bij een betaling zonder factuur kan Martijn een openstaande factuur uit
+Exact kiezen (ontvangsten: verkoopfacturen; betalingen: inkoopfacturen; facturen met hetzelfde bedrag en dezelfde naam
+bovenaan). Buurmanitor legt dat vast (`adm_bank`, status 'factuur') en zet de betaling bij "alleen nog afletteren",
+met een melding als het bedrag afwijkt (deelbetaling). Afletteren zelf gebeurt in Exact.
+
+Openstaande verkoopfacturen (Administratie > Openstaande verkoopfacturen): de openstaande posten uit verkoopdagboeken,
+met vervaldatum, dagen te laat, totalen per ouderdom en per klant, en of er al een ontvangst lijkt te zijn
+(zelfde bedrag, of gekoppeld). Bij een te late factuur maakt Buurmanitor een herinnering klaar als mailto-link naar
+het e-mailadres van de relatie in Exact; er wordt niets vanzelf verstuurd.
+
 De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
 gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 

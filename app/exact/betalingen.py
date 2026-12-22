@@ -98,7 +98,31 @@ def _woorden(t):
 
 
 def _open_posten(c, soort):
-    return [r["gegevens"] for r in c.execute("SELECT gegevens FROM exact_stam WHERE soort = %s", (soort,))]
+    """Openstaande facturen (geen losse betalingen): alleen posten uit een inkoop- of verkoopdagboek."""
+    dagboeken = {k for k, i in btw.stam(c, "dagboek").items() if btw._int(i.get("Type")) == (22 if soort == "open_inkoop" else 20)}  # pylint: disable=protected-access
+    rijen = [r["gegevens"] for r in c.execute("SELECT gegevens FROM exact_stam WHERE soort = %s", (soort,))]
+    if not dagboeken:
+        return [p for p in rijen if p.get("YourRef") is not None]
+    return [p for p in rijen if str(p.get("JournalCode") or "").strip() in dagboeken]
+
+
+def factuurnummer(p):
+    """Het nummer om een openstaande post aan te herkennen: bij verkoop het factuurnummer, anders uw ref. Pure functie."""
+    return str(p.get("InvoiceNumber") or "").strip() or str(p.get("YourRef") or "").strip() or str(p.get("EntryNumber") or "")
+
+
+def kandidaat_facturen(r, posten, aantal=8):
+    """Openstaande facturen om uit te kiezen bij een betaling: eerst met hetzelfde bedrag of dezelfde naam. Pure functie."""
+    bedrag = abs(Decimal(str(r["bedrag"] or 0)))
+    woorden = _woorden(f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}")
+    tekst = f"{r.get('omschrijving') or ''}".casefold()
+
+    def score(p):
+        verschil = abs(abs(Decimal(str(p.get("Amount") or 0))) - bedrag)
+        nr = factuurnummer(p)
+        return (0 if verschil <= CENT else 1, 0 if (woorden & _woorden(p.get("AccountName"))) or (len(nr) >= 4 and nr.casefold() in tekst) else 1,
+                verschil)
+    return sorted(posten, key=score)[:aantal]
 
 
 def koppel(r, posten):
@@ -107,10 +131,9 @@ def koppel(r, posten):
     bedrag = abs(Decimal(str(r["bedrag"] or 0)))
     tekst = f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}"
     woorden = _woorden(tekst)
-    kandidaten = [p for p in posten if p.get("YourRef") is not None
-                  and abs(abs(Decimal(str(p.get("Amount") or 0))) - bedrag) <= CENT]
+    kandidaten = [p for p in posten if abs(abs(Decimal(str(p.get("Amount") or 0))) - bedrag) <= CENT]
     for p in kandidaten:
-        ref = str(p.get("YourRef") or "").strip()
+        ref = factuurnummer(p)
         if (woorden & _woorden(p.get("AccountName"))) or (len(ref) >= 4 and ref.casefold() in tekst.casefold()):
             return p, "naam"
     if len(kandidaten) == 1:
@@ -135,6 +158,11 @@ def overzicht(c, start):
         r["stuk"] = stukken.get(rid)
         r["hint"] = bool(GEEN_FACTUUR.search(f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}"))
         r["reden_voorstel"] = reden_voorstel(r)
+        if rid in afgedaan and afgedaan[rid]["status"] == "factuur" and afgedaan[rid]["factuur"]:
+            r["factuur"], r["hoe"] = afgedaan[rid]["factuur"], "gekozen"
+            r["deel"] = abs(abs(Decimal(str(r["factuur"].get("Amount") or 0))) - r["betaald"]) > CENT
+            uit["afletteren"].append(r)
+            continue
         if rid in afgedaan:
             r["notitie"] = afgedaan[rid]["notitie"]
             r["reden"] = afgedaan[rid]["reden"]
@@ -149,6 +177,7 @@ def overzicht(c, start):
             r["factuur"], r["hoe"] = factuur, hoe
             uit["afletteren"].append(r)
         else:
+            r["exact_facturen"] = [] if r["stuk"] else kandidaat_facturen(r, inkoop if r["richting"] == "uit" else verkoop)
             uit["ontbreekt"].append(r)
     uit["ontbreekt"].sort(key=lambda r: (r["hint"], r["stuk"] is not None, -r["datum"].toordinal()))
     uit["geen"].sort(key=lambda r: (r.get("reden") or "zzz", -r["datum"].toordinal()))

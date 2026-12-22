@@ -6,7 +6,7 @@
     <h1>Betalingen zonder factuur</h1>
     <p class="motto">Bankregels van SNS en Mollie die in Exact nog niet verwerkt zijn, uit de maanden waarvan de btw-aangifte nog moet
       ({{ per.maanden | join(' en ') if per.maanden | length <= 2 else per.maanden | join(', ') }}), naast de openstaande facturen gelegd. Upload bij een betaling de factuur; Buurmanitor maakt dan het voorstel en boekt na jouw akkoord.
-      <a href="/administratie/stukken">Stukken</a> · <a href="/administratie/toewijzing">Toewijzingsregels</a> · <a href="/administratie">Administratie</a></p>
+      <a href="/administratie/stukken">Stukken</a> · <a href="/administratie/toewijzing">Toewijzingsregels</a> · <a href="/administratie/debiteuren">Openstaande verkoopfacturen</a> · <a href="/administratie">Administratie</a></p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
@@ -74,6 +74,14 @@
             <span class="noot">{{ d.redenen | join(', ') }}</span>
             <button class="knop{% if loop.first %} vol{% endif %}" type="submit">Koppelen</button></form>
           {% endfor %}
+          {% if r.exact_facturen %}
+          <form method="post" action="/administratie/betaling/{{ r.id }}/exact-factuur" class="knoppenrij">
+            <select name="hid" required>
+              <option value="">{{ 'verkoopfactuur' if r.richting == 'in' else 'inkoopfactuur' }} in Exact kiezen...</option>
+              {% for p in r.exact_facturen %}<option value="{{ p.HID }}">{{ p.AccountName }} · {{ p.InvoiceNumber or p.YourRef or p.EntryNumber }} · {{ euro(p.Amount | abs) }}{% if (p.Amount | float | abs - r.betaald | float) | abs < 0.01 %} (zelfde bedrag){% endif %}</option>{% endfor %}
+            </select>
+            <button class="knop" type="submit">Koppelen aan factuur</button></form>
+          {% endif %}
           <form method="post" action="/administratie/betaling/{{ r.id }}/factuur" enctype="multipart/form-data" class="knoppenrij">
             <input type="file" name="bestand" accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*" required>
             <button class="knop vol" type="submit">Factuur uploaden</button></form>
@@ -106,7 +114,9 @@
       {% set nr = r.factuur.EntryNumber if r.hoe != 'stuk' else r.stuk.exact_boekstuk %}
       {% set bs %}{% if links.get(nr) %}<a href="{{ links[nr] }}" target="_blank" rel="noopener">{{ nr }}</a>{% else %}{{ nr }}{% endif %}{% endset %}
       <td>{% if r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ bs }}
-        {% else %}{{ r.factuur.AccountName }} · factuur {{ r.factuur.YourRef or '' }} · boekstuk {{ bs }}
+        {% else %}{{ r.factuur.AccountName }} · factuur {{ r.factuur.InvoiceNumber or r.factuur.YourRef or '' }} · boekstuk {{ bs }}
+          {% if r.hoe == 'gekozen' %}<span class="noot">(door jou gekoppeld{% if r.deel %}; bedrag wijkt af van de factuur ({{ euro(r.factuur.Amount | abs) }}): deelbetaling?{% endif %})</span>
+          <form method="post" action="/administratie/betaling/{{ r.id }}/terug" style="display:inline"><button class="knop" type="submit">Ontkoppelen</button></form>{% endif %}
           {% if r.hoe == 'bedrag' %}<span class="noot">(alleen op bedrag gevonden: kijk even na)</span>{% endif %}{% endif %}</td></tr>
     {% endfor %}
   </table>

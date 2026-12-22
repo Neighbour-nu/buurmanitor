@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block titel %}Openstaande verkoopfacturen · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Openstaande verkoopfacturen</h1>
+    <p class="motto">Wie moet nog betalen, en hoe lang al te laat. Uit de openstaande posten in Exact{% if bijgewerkt %}, bijgewerkt {{ geleden(bijgewerkt) }}{% endif %}.
+      <a href="/administratie/betalingen">Betalingen zonder factuur</a> · <a href="/administratie">Administratie</a></p>
+  </div>
+</section>
+
+<div class="raster">
+  <section class="kaart">
+    <h2>Totaal open: {{ euro(o.totaal) }}</h2>
+    <table class="tabel">
+      {% for naam, bedrag in o.groepen.items() %}
+      <tr><td>{{ naam }}</td><td class="getal">{% if bedrag %}{{ euro(bedrag) }}{% else %}<span class="noot">€ 0</span>{% endif %}</td></tr>
+      {% endfor %}
+    </table>
+  </section>
+  <section class="kaart">
+    <h2>Per klant</h2>
+    <table class="tabel">
+      {% for k in o.per_klant %}
+      <tr><td>{{ k.klant }}</td><td class="noot">{{ k.aantal }} {{ 'factuur' if k.aantal == 1 else 'facturen' }}{% if k.oudste > 0 %}, oudste {{ k.oudste }} dagen te laat{% endif %}</td>
+        <td class="getal">{{ euro(k.open) }}</td></tr>
+      {% else %}<tr><td class="noot">Geen openstaande verkoopfacturen.</td></tr>{% endfor %}
+    </table>
+  </section>
+</div>
+
+<section class="kaart">
+  <h2>Facturen ({{ o.facturen | length }})</h2>
+  <p class="noot">Staat er "waarschijnlijk betaald", dan is er een ontvangst met hetzelfde bedrag die in Exact nog niet is afgeletterd: eerst
+    nakijken voordat je iemand aanspreekt. De herinnering opent in je eigen mailprogramma; er wordt niets vanzelf verstuurd.</p>
+  {% if o.facturen %}
+  <table class="tabel">
+    <tr><th>Klant</th><th>Factuur</th><th>Datum</th><th>Vervalt</th><th class="getal">Open</th><th>Stand</th><th></th></tr>
+    {% for f in o.facturen %}
+    <tr><td>{{ f.klant }}{% if not f.email %}<br><span class="noot">geen e-mailadres in Exact</span>{% endif %}</td>
+      <td>{% if links.get(f.boekstuk) %}<a href="{{ links[f.boekstuk] }}" target="_blank" rel="noopener">{{ f.nummer }}</a>{% else %}{{ f.nummer }}{% endif %}
+        {% if f.omschrijving %}<br><span class="noot">{{ f.omschrijving | truncate(50) }}</span>{% endif %}</td>
+      <td>{{ f.datum.strftime('%d-%m-%Y') }}</td>
+      <td>{{ f.verval.strftime('%d-%m-%Y') if f.verval else '' }}</td>
+      <td class="getal">{{ '-' if f.credit }}{{ euro(f.open) }}</td>
+      <td>{% if f.credit %}<span class="label">creditnota</span>
+        {% elif f.betaling %}<span class="label groen">{{ f.betaling }}</span>
+        {% elif f.dagen > 0 %}<span class="label rood">{{ f.dagen }} dagen te laat</span>
+        {% else %}<span class="noot">nog {{ -f.dagen }} dagen</span>{% endif %}</td>
+      <td>{% if not f.credit and f.dagen > 0 and not f.betaling %}<a class="knop" href="{{ f.mailto }}">Herinnering</a>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="noot">Geen openstaande verkoopfacturen, of ze zijn nog niet opgehaald (klik bij Administratie op Nu bijwerken).</p>{% endif %}
+</section>
+{% endblock %}

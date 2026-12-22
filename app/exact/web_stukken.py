@@ -1,5 +1,6 @@
 """Schermen voor de stukken: aanleveren, voorstel bekijken en aanpassen, vragen beantwoorden, boeken na akkoord."""
 import asyncio
+import json
 import uuid
 from urllib.parse import quote, urlencode
 
@@ -12,6 +13,7 @@ from . import (
     api,
     betalingen,
     boeken,
+    debiteuren,
     drive_facturen,
     stukken,
     toewijzing,
@@ -405,13 +407,38 @@ async def betaling_geen(request: Request, regel: str):
     return _naar("/administratie/betalingen", melding=f"Gemarkeerd: {betalingen.REDENEN[reden][0]}.")
 
 
+@router.post("/administratie/betaling/{regel}/exact-factuur")
+async def betaling_exact_factuur(request: Request, regel: str):
+    """Een betaling koppelen aan een openstaande factuur die al in Exact staat (bijvoorbeeld een verkoopfactuur die in
+    Exact is gemaakt). Buurmanitor legt het vast en zet hem bij 'alleen nog afletteren'; afletteren gebeurt in Exact."""
+    controleer_herkomst(request)
+    regel = _regel_id(regel)
+    f = await request.form()
+    hid = str(f.get("hid") or "")
+    with db.pool.connection() as c:
+        r = betalingen.betaling(c, regel)
+        if not r:
+            return _naar("/administratie/betalingen", fout="Deze betaling staat niet meer open in Exact.")
+        soort = "open_inkoop" if r["bedrag"] < 0 else "open_verkoop"
+        post = c.execute("SELECT gegevens FROM exact_stam WHERE soort = %s AND sleutel = %s", (soort, hid)).fetchone()
+        if not post:
+            return _naar("/administratie/betalingen", fout="Die factuur staat niet (meer) open in Exact. Klik bij Administratie op Nu bijwerken.")
+        p = post["gegevens"]
+        c.execute("""INSERT INTO adm_bank (regel, status, factuur) VALUES (%s, 'factuur', %s)
+                     ON CONFLICT (regel) DO UPDATE SET status = 'factuur', factuur = EXCLUDED.factuur, reden = '', bijgewerkt = now()""",
+                  (regel, json.dumps(p)))
+        stukken.log(c, None, f"betaling {regel} gekoppeld aan factuur {betalingen.factuurnummer(p)} van {p.get('AccountName')}", "scherm")
+    return _naar("/administratie/betalingen", melding=f"Gekoppeld aan factuur {betalingen.factuurnummer(p)} van {p.get('AccountName')}. "
+                                                      "Hij staat nu bij 'alleen nog afletteren'.")
+
+
 @router.post("/administratie/betaling/{regel}/terug")
 async def betaling_terug(request: Request, regel: str):
     controleer_herkomst(request)
     regel = _regel_id(regel)
     with db.pool.connection() as c:
         c.execute("DELETE FROM adm_bank WHERE regel = %s", (regel,))
-    return _naar("/administratie/betalingen", melding="De betaling staat weer bij 'factuur ontbreekt'.")
+    return _naar("/administratie/betalingen", melding="De betaling staat weer bij 'factuur ontbreekt' (koppeling of reden weggehaald).")
 
 
 # ---------------------------------------------------------------- toewijzingsregels voor Exact
@@ -450,3 +477,15 @@ async def toewijzing_actie(request: Request, tid: int):
                   (status, woorden, rekening, code, tid))
         stukken.log(c, None, f"toewijzingsregel '{woorden}': {status}", "scherm", rekening=rekening, btw_code=code)
     return _naar("/administratie/toewijzing", melding="Bijgewerkt.")
+
+
+# ---------------------------------------------------------------- openstaande verkoopfacturen
+
+@router.get("/administratie/debiteuren", response_class=HTMLResponse)
+def debiteuren_lijst(request: Request):
+    with db.pool.connection() as c:
+        o = debiteuren.overzicht(c)
+        links = api.boeking_links(c, [f["boekstuk"] for f in o["facturen"]])
+        bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort = 'open_verkoop'").fetchone()["t"]
+    return templates.TemplateResponse(request, "administratie_debiteuren.html", ctx(
+        request, "administratie", o=o, links=links, bijgewerkt=bijgewerkt))
