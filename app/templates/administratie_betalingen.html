@@ -34,6 +34,7 @@
   <p>Ingediend tot en met <b>{{ per.laatst_naam }}</b> <span class="noot">({{ per.bron }})</span>. Hieronder staan de betalingen vanaf
     {{ per.start.strftime('%d-%m-%Y') }}.</p>
   <div class="knoppenrij">
+    <a class="knop vol" href="/administratie/aangifte">Aangifte {{ per.volgende_naam }} invullen</a>
     <form method="post" action="/administratie/btw-ingediend">
       <input type="hidden" name="jaar" value="{{ per.volgende[0] }}"><input type="hidden" name="maand" value="{{ per.volgende[1] }}">
       <button class="knop" type="submit">Btw over {{ per.volgende_naam }} is ingediend</button></form>

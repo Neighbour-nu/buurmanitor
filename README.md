@@ -185,6 +185,15 @@ Tokens staan versleuteld in de database (kluis). Ophalen gaat via het sync-endpo
 gewijzigd is). Bankregels die nog op de tussenrekening van hun dagboek staan, zijn de regels die nog verwerkt moeten
 worden.
 
+### Btw-aangifte invullen
+
+Administratie > Btw-aangifte invullen (`app/exact/aangifte.py`) toont per vak welk bedrag Martijn bij Mijn Belastingdienst
+Zakelijk invult: hele euro's, afgerond in zijn voordeel. Bovenaan staat wat eerst nog moet (facturen, stukken, Stripe, cijfers
+die niet vers zijn). Is er na het indienen van een eerdere maand nog iets in Exact veranderd, dan staat dat er als correctie; tot
+en met 1.000 euro btw mag die mee, daarboven moet een suppletie. Na "Ik heb deze aangifte ingediend" bewaart Buurmanitor de
+cijfers (tabel `adm_aangifte`) en vergelijkt hij latere wijzigingen daarmee. Voor maanden van voor die tijd geldt Petra's Excel.
+Eigen regels en correcties staan in `adm_aangifte_extra`. Buurmanitor verstuurt zelf niets naar de Belastingdienst.
+
 ### Stukken aanleveren en boeken (fase 2 en 3)
 
 Facturen en bonnetjes komen binnen via Administratie > Stukken (upload), een foto of pdf naar de Telegram-bot van

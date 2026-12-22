@@ -21,7 +21,7 @@ from .overzichten import verzenden as overzichten_verzenden, web as overzichten_
 from .advies import maken as advies_maken, web as advies_web  # noqa: F401  (maken registreert de planner-taak)
 from .signaal import teams as signaal_teams, verwerken as signaal_verwerken, web as signaal_web  # noqa: F401  (planner-taken)
 from .taken import noor, web as taken_web
-from .exact import drive_facturen as exact_drive, ophalen as exact_ophalen, verwerken as exact_verwerken, web as exact_web, web_stukken as exact_stukken  # noqa: F401  (planner-taken en Telegram)
+from .exact import drive_facturen as exact_drive, ophalen as exact_ophalen, verwerken as exact_verwerken, web as exact_web, web_aangifte as exact_aangifte, web_stukken as exact_stukken  # noqa: F401  (planner-taken en Telegram)
 from .jesse import luisteren as jesse_luisteren, web as jesse_web  # noqa: F401  (luisteren registreert de planner-taak)
 from .vera import nieuws as vera_nieuws, web as vera_web  # noqa: F401  (nieuws registreert de planner-taak)
 from .kern import claude, config, db, gezondheid, meldingen, planner, prefix, snelheid, spraak, telegram, web
@@ -111,6 +111,7 @@ app.include_router(spraak.maak_router(web.controleer_herkomst))
 app.include_router(standup.router)
 app.include_router(exact_web.router)
 app.include_router(exact_stukken.router)
+app.include_router(exact_aangifte.router)
 if politiek:
     app.mount("/politiek", prefix.Voorvoegsel(politiek.app, "/politiek"))
 if zerohero:

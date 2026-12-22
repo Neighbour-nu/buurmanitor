@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
 from . import (
+    aangifte,
     api,
     betalingen,
     boeken,
@@ -358,12 +359,10 @@ async def btw_ingediend(request: Request):
         raise HTTPException(400)
     with db.pool.connection() as c:
         if f.get("actie") == "terug":
-            c.execute("DELETE FROM adm_btw_ingediend WHERE jaar = %s AND maand = %s", (jaar, maand))
-            stukken.log(c, None, f"btw-aangifte {maand}-{jaar}: toch niet ingediend", "scherm")
+            aangifte.terugzetten(c, jaar, maand)
             melding = "Teruggezet."
         else:
-            c.execute("INSERT INTO adm_btw_ingediend (jaar, maand) VALUES (%s, %s) ON CONFLICT DO NOTHING", (jaar, maand))
-            stukken.log(c, None, f"btw-aangifte {maand}-{jaar} ingediend", "scherm")
+            aangifte.indienen(c, jaar, maand)
             melding = "Genoteerd. De betalingen van die maand verdwijnen uit de lijst."
     return _naar("/administratie/betalingen", melding=melding)
 

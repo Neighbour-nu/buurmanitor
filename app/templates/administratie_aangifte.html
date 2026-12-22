@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block titel %}Btw-aangifte {{ a.naam }} · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<style>
+  .aangifte td.vul { text-align: right; white-space: nowrap; }
+  .aangifte button.getal { font: inherit; font-weight: 700; font-size: 18px; min-width: 84px; text-align: right; padding: 3px 10px; border: 1px solid var(--lijn); background: var(--wit); cursor: pointer; }
+  .aangifte button.getal:hover, .aangifte button.getal.klaar { background: var(--ijs); }
+  .aangifte tr.leeg td { opacity: .5; }
+  .aangifte tr.kopje td { font-weight: 700; padding-top: 14px; }
+  .aangifte tr.som td { font-weight: 700; border-top: 2px solid var(--lijn); }
+  .aangifte input.klein { width: 90px; text-align: right; }
+</style>
+<section class="kopregel">
+  <div>
+    <h1>Btw-aangifte {{ a.naam }}</h1>
+    <p class="motto">{% if a.gedaan %}Deze aangifte is ingediend{% if a.moment %} (vastgelegd op {{ a.moment.strftime('%d-%m-%Y') }}){% endif %}.
+      {% else %}Neem deze bedragen over bij Mijn Belastingdienst Zakelijk. Uiterlijk <b>{{ a.uiterlijk.strftime('%d-%m-%Y') }}</b> indienen.{% endif %}</p>
+  </div>
+</section>
+<p><a href="/administratie">Terug naar Administratie</a> · <a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a></p>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+{% if not a.gedaan %}
+<section class="kaart" id="controle">
+  <h2>1. Eerst nog doen{% if a.controles %} ({{ a.controles | length }}){% endif %}</h2>
+  {% for x in a.controles %}<p class="item urgent">{{ x.tekst }}{% if x.link %} <a href="{{ x.link }}">Bekijken</a>{% endif %}</p>
+  {% else %}<p><span class="label groen">compleet</span> Er is niets meer dat deze maand nog kan veranderen.</p>{% endfor %}
+  <form method="post" action="/administratie/bijwerken"><button class="knop" type="submit">Nu bijwerken</button></form>
+</section>
+
+{% if a.correcties or a.vorige %}
+<section class="kaart" id="correcties">
+  <h2>2. Correcties van eerdere maanden</h2>
+  <p class="noot">Na het indienen is er in Exact nog iets bijgekomen of veranderd. Tot en met € 1.000 btw mag dat mee in deze aangifte.</p>
+  {% if a.vorige %}<p class="item urgent">Volgens de bank ging er over {{ a.vorige.naam }} {{ euro(a.vorige.bank | abs) }} {{ 'terug' if a.vorige.bank < 0 else 'naar de Belastingdienst' }}, maar volgens
+    de cijfers die ik heb was dat {{ euro(a.vorige.saldo | abs) }}. Leg eerst vast wat je toen echt hebt ingevuld:
+    <a href="/administratie/aangifte/{{ a.vorige.jaar }}/{{ a.vorige.maand }}">{{ a.vorige.naam }}</a>.</p>{% endif %}
+  {% for k in a.correcties %}
+  <h3>{{ k.naam }} <span class="noot">(vergeleken met: {{ k.bron }})</span></h3>
+  <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/correctie">
+    <input type="hidden" name="van_jaar" value="{{ k.jaar }}"><input type="hidden" name="van_maand" value="{{ k.maand }}">
+    <table class="tabel">
+      <tr><th></th><th>Rubriek</th><th class="getal">Omzet erbij</th><th class="getal">Btw erbij</th></tr>
+      {% for r in k.regels %}<tr><td><input type="checkbox" name="rubriek" value="{{ r.rubriek }}" checked aria-label="{{ r.rubriek }} meenemen"></td><td>{{ r.rubriek }} {{ r.naam }}</td>
+        <td class="getal">{{ euro(r.omzet) if r.rubriek != '5b' else '' }}</td><td class="getal">{{ euro(r.btw) if r.rubriek in met_btw else '' }}</td></tr>{% endfor %}
+    </table>
+    {% if k.suppletie %}<p class="item urgent">Dit is meer dan € 1.000 btw. Dat mag niet in deze aangifte: doe een suppletie bij Mijn Belastingdienst Zakelijk.</p>
+    {% else %}<p><button class="knop vol" type="submit">Meenemen in deze aangifte</button> <a href="/administratie/btw/{{ k.jaar }}/{{ k.maand }}">Regels van {{ k.naam }}</a></p>{% endif %}
+  </form>
+  {% endfor %}
+</section>
+{% endif %}
+{% endif %}
+
+<section class="kaart" id="invullen">
+  <h2>{{ 'Ingevuld' if a.gedaan else '3. Dit vul je in' }}</h2>
+  {% if not a.gedaan %}<p class="noot">Hele euro's, afgerond in je voordeel. Klik op een bedrag om het te kopiëren. Grijze vakken laat je leeg.</p>
+  {% elif a.bron and not a.vast %}<p class="noot">Bron: {{ a.bron }}. Heb je iets anders ingevuld, pas het dan hieronder aan en leg het vast.</p>{% endif %}
+  {% if a.bank is not none %}<p class="item{% if a.bank_anders %} urgent{% endif %}">Volgens de bank: {{ euro(a.bank | abs) }} {{ 'teruggekregen' if a.bank < 0 else 'betaald' }}.
+    {% if a.bank_anders %}Dat past niet bij deze cijfers. Kijk bij Mijn Belastingdienst Zakelijk wat je hebt ingediend en pas het hieronder aan.{% endif %}</p>{% endif %}
+  <table class="tabel aangifte">
+    <tr><th>Vak</th><th>Omschrijving</th><th class="getal">Omzet</th><th class="getal">Btw</th><th class="getal">Precies</th></tr>
+    {% set vorig = namespace(kop='') %}
+    {% for r, kop, tekst, heeft_btw in a.velden %}
+    {% if kop != vorig.kop %}<tr class="kopje"><td colspan="5">{{ kop }}</td></tr>{% set vorig.kop = kop %}{% endif %}
+    {% set v = a.cijfers[r] %}{% set p = a.precies[r] %}
+    <tr{% if not v.omzet and not v.btw %} class="leeg"{% endif %}><td>{{ r }}</td><td>{{ tekst }}</td>
+      <td class="vul">{% if v.omzet or v.btw %}<button type="button" class="getal" data-kopie="{{ v.omzet }}">{{ v.omzet }}</button>{% endif %}</td>
+      <td class="vul">{% if heeft_btw and (v.omzet or v.btw) %}<button type="button" class="getal" data-kopie="{{ v.btw }}">{{ v.btw }}</button>{% endif %}</td>
+      <td class="getal noot">{% if (p.omzet or p.btw) and not a.gedaan %}{{ euro(p.omzet) }}{% if heeft_btw %} / {{ euro(p.btw) }}{% endif %}{% endif %}</td></tr>
+    {% endfor %}
+    <tr class="kopje"><td colspan="5">5. Berekening</td></tr>
+    <tr><td>5a</td><td>Verschuldigde btw <span class="noot">(telt de Belastingdienst zelf op)</span></td><td></td><td class="vul"><b>{{ a.totalen['5a'] }}</b></td><td></td></tr>
+    <tr><td>5b</td><td>Voorbelasting</td><td></td><td class="vul"><button type="button" class="getal" data-kopie="{{ a.totalen['5b'] }}">{{ a.totalen['5b'] }}</button></td>
+      <td class="getal noot">{% if not a.gedaan %}{{ euro(a.precies['5b'].btw) }}{% endif %}</td></tr>
+    <tr class="som"><td></td><td>{{ 'Terug te krijgen' if a.totalen.saldo < 0 else 'Te betalen' }}</td><td></td><td class="vul">{{ a.totalen.saldo | abs }}</td><td></td></tr>
+  </table>
+
+  {% if a.extras %}
+  <h3>Bovenop de boekingen van {{ a.naam }}</h3>
+  <table class="tabel">
+    <tr><th>Vak</th><th>Waarom</th><th class="getal">Omzet</th><th class="getal">Btw</th><th></th></tr>
+    {% for e in a.extras %}<tr><td>{{ e.rubriek }}</td><td>{{ e.omschrijving }}</td><td class="getal">{{ euro(e.omzet) }}</td><td class="getal">{{ euro(e.btw) }}</td>
+      <td>{% if not a.gedaan %}<form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/extra/{{ e.id }}/weg"><button class="knop klein" type="submit">Weghalen</button></form>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if not a.gedaan %}
+  <details><summary>Zelf een bedrag toevoegen (bijvoorbeeld privégebruik auto)</summary>
+    <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/extra" class="knoppenrij">
+      <select name="rubriek" aria-label="Vak">{% for r in rubrieken %}<option value="{{ r }}"{% if r == '1d' %} selected{% endif %}>{{ r }} {{ namen[r] | truncate(45) }}</option>{% endfor %}</select>
+      <input type="text" name="omzet" inputmode="decimal" placeholder="omzet" aria-label="Omzet" size="8">
+      <input type="text" name="btw" inputmode="decimal" placeholder="btw" aria-label="Btw" size="8">
+      <input type="text" name="omschrijving" placeholder="waar komt dit vandaan" aria-label="Omschrijving">
+      <button class="knop" type="submit">Toevoegen</button>
+    </form></details>
+  {% endif %}
+</section>
+
+<section class="kaart" id="indienen">
+  {% if a.vast %}
+  <h2>Toch nog niet ingediend?</h2>
+  <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/terug"><button class="knop" type="submit">Terugzetten</button></form>
+  {% else %}
+  <h2>{{ 'Vastleggen wat je hebt ingevuld' if a.gedaan else '4. Ingediend? Leg het vast' }}</h2>
+  <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/ingediend">
+    <p class="noot">Zo weet Buurmanitor wat er is opgegeven en ziet hij latere wijzigingen als correctie.</p>
+    <details{% if a.gedaan %} open{% endif %}><summary>Ik heb iets anders ingevuld</summary>
+      <table class="tabel aangifte">
+        <tr><th>Vak</th><th class="getal">Omzet</th><th class="getal">Btw</th></tr>
+        {% for r in rubrieken %}<tr><td>{{ r }} <span class="noot">{{ namen[r] }}</span></td>
+          <td class="vul">{% if r != '5b' %}<input class="klein" type="text" inputmode="numeric" name="omzet_{{ r }}" value="{{ a.cijfers[r].omzet or '' }}" aria-label="Omzet {{ r }}">{% endif %}</td>
+          <td class="vul">{% if r in met_btw %}<input class="klein" type="text" inputmode="numeric" name="btw_{{ r }}" value="{{ a.cijfers[r].btw or '' }}" aria-label="Btw {{ r }}">{% endif %}</td></tr>{% endfor %}
+      </table></details>
+    <p><button class="knop vol" type="submit">{{ 'Vastleggen' if a.gedaan else 'Ik heb deze aangifte ingediend' }}</button></p>
+  </form>
+  {% endif %}
+</section>
+<script>
+document.querySelectorAll("button[data-kopie]").forEach(function (b) {
+  b.addEventListener("click", function () {
+    navigator.clipboard.writeText(b.dataset.kopie).then(function () { b.classList.add("klaar"); b.title = "Gekopieerd"; });
+  });
+});
+</script>
+{% endblock %}

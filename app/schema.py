@@ -1041,6 +1041,26 @@ MIGRATIES = [
         bron text NOT NULL DEFAULT 'handmatig',
         moment timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (jaar, maand))""",
+    # Wat er precies bij de Belastingdienst is ingevuld: {rubriek: {omzet, btw}} in hele euro's, 5b als voorbelasting.
+    """CREATE TABLE IF NOT EXISTS adm_aangifte (
+        jaar int NOT NULL,
+        maand int NOT NULL,
+        cijfers jsonb NOT NULL,
+        moment timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (jaar, maand))""",
+    # Bedragen die bovenop de boekingen van de maand in een aangifte gaan: een correctie op een eerdere maand (van_jaar en
+    # van_maand gevuld) of een eigen regel (bijvoorbeeld privégebruik auto in december).
+    """CREATE TABLE IF NOT EXISTS adm_aangifte_extra (
+        id bigserial PRIMARY KEY,
+        jaar int NOT NULL,
+        maand int NOT NULL,
+        rubriek text NOT NULL,
+        omzet numeric(14,2) NOT NULL DEFAULT 0,
+        btw numeric(14,2) NOT NULL DEFAULT 0,
+        omschrijving text NOT NULL DEFAULT '',
+        van_jaar int,
+        van_maand int,
+        moment timestamptz NOT NULL DEFAULT now())""",
     # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.
     "ALTER TABLE adm_stukken DROP CONSTRAINT IF EXISTS adm_stukken_bron_check",
     # Facturen in Google Drive: wat Buurmanitor erin las, om ze aan betalingen zonder factuur te koppelen.

@@ -223,7 +223,7 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "exact_stam", "exact_regels",
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
@@ -955,6 +955,82 @@ def test_periode_btw(klant, exact):
     klant.post("/administratie/btw-ingediend", headers=FORM, data={"jaar": "2026", "maand": "11", "actie": "terug"})
     with _c() as c:
         assert betalingen.periode(c, dt.date(2027, 1, 5))["start"] == dt.date(2026, 11, 1)
+        c.execute("DELETE FROM adm_btw_ingediend")
+
+
+def test_aangifte_afronden():
+    from app.exact import aangifte, web_aangifte  # pylint: disable=import-outside-toplevel
+    a = aangifte.afronden({"1a": {"omzet": Decimal("1995.12"), "btw": Decimal("418.99")}, "1b": {"omzet": Decimal("-0.18"), "btw": Decimal("-0.02")},
+                           "1e": {"omzet": 50, "btw": 9}, "5b": {"omzet": 7, "btw": Decimal("2069.30")}})
+    assert a["1a"] == {"omzet": 1995, "btw": 418} and a["1b"] == {"omzet": -1, "btw": -1} and a["1e"] == {"omzet": 50, "btw": 0}
+    assert a["5b"] == {"omzet": 0, "btw": 2070} and aangifte.totalen(a) == {"5a": 417, "5b": 2070, "saldo": -1653}
+    assert [web_aangifte.bedrag(x) for x in ("1.234,56", "1234.56", "€ 12", "", "-3,5")] == [Decimal(x) for x in ("1234.56", "1234.56", "12", "0", "-3.5")]
+    for fout in ("abc", "NaN", "1e99"):
+        with pytest.raises(aangifte.AangifteFout):
+            web_aangifte.bedrag(fout)
+
+
+def test_aangifte_invullen(klant, exact):
+    """November invullen: de boekingen, een correctie op oktober (na het indienen geboekt), afronden, vastleggen."""
+    from app.exact import aangifte, btw  # pylint: disable=import-outside-toplevel
+    n = 0
+
+    def boek(c, maand, dagboek, rek, bedrag, btw_, code):
+        nonlocal n
+        n += 1
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, bedrag, btw_bedrag, btw_code)
+                     VALUES (%s, %s, %s, 2026, %s, %s, %s, 1, %s, %s, %s, %s)""",
+                  (f"00000000-0000-0000-0066-{n:012d}", f"00000000-0000-0000-0065-{n:012d}", dt.date(2026, maand, 5), maand, dagboek, 26600900 + n, rek, bedrag, btw_, code))
+    with _c() as c:
+        c.execute("DELETE FROM exact_regels")
+        c.execute("DELETE FROM btw_petra WHERE jaar = 2026")
+        c.execute("DELETE FROM stripe_uitbetaling")
+        dagboeken = {btw._int(g.get("Type")): k for k, g in btw.stam(c, "dagboek").items()}  # pylint: disable=protected-access
+        omzet = next(k for k, g in btw.stam(c, "rekening").items() if btw._int(g.get("Type")) == 110)  # pylint: disable=protected-access
+        inkoop, verkoop = dagboeken[22], dagboeken[20]
+        btw.bewaar_petra(c, 2026, {10: {"grondslag_1a": Decimal(1000), "btw_1a": Decimal(210), "voorbelasting": Decimal(100)}, 11: {"btw_1a": Decimal(0)}}, "petra.xlsx")
+        c.execute("INSERT INTO adm_btw_ingediend (jaar, maand) VALUES (2026, 10)")
+        boek(c, 10, verkoop, omzet, -1000, -210, "2")
+        boek(c, 10, inkoop, "4500", 476.67, 100.10, "2")
+        boek(c, 11, verkoop, omzet, -1995.12, -418.99, "2")
+        boek(c, 11, inkoop, "4500", 500, 105.30, "2")
+        assert aangifte.correcties(c, 2026, 11) == []  # tien cent is afronding
+        boek(c, 10, inkoop, "4500", 1116.45, 234.45, "2")
+        k = aangifte.correcties(c, 2026, 11)
+        assert [(r["rubriek"], r["btw"]) for r in k[0]["regels"]] == [("5b", Decimal("234.55"))] and k[0]["bron"] == "Petra's Excel" and not k[0]["suppletie"]
+        assert aangifte.ingediend(c, 2026, 11) is None  # Petra's lege maand telt niet
+    r = klant.get("/administratie/aangifte", headers=KOP, follow_redirects=False)
+    assert r.headers["location"] == "/administratie/aangifte/2026/11"
+    pad = "/administratie/aangifte/2026/11"
+    pagina = klant.get(pad, headers=KOP).text
+    assert 'data-kopie="1995"' in pagina and 'data-kopie="418"' in pagina and 'data-kopie="106"' in pagina
+    assert "Correcties van eerdere maanden" in pagina and "Meenemen in deze aangifte" in pagina and "31-12-2026" in pagina
+    klant.post(f"{pad}/correctie", headers=FORM, data={"van_jaar": "2026", "van_maand": "10", "rubriek": "5b"})
+    klant.post(f"{pad}/extra", headers=FORM, data={"rubriek": "1d", "btw": "29,40", "omschrijving": "Auto"})
+    r = klant.post(f"{pad}/extra", headers=FORM, data={"rubriek": "1d", "btw": "x", "omschrijving": "Auto"}, follow_redirects=False)
+    assert "geen bedrag" in urllib.parse.unquote_plus(r.headers["location"])
+    pagina = klant.get(pad, headers=KOP).text
+    assert 'data-kopie="340"' in pagina and 'data-kopie="29"' in pagina and "Meenemen in deze aangifte" not in pagina  # 105,30 + 234,55 = 339,85
+    klant.post(f"{pad}/ingediend", headers=FORM, data={"omzet_1a": "1995", "btw_1a": "418", "btw_1d": "29", "btw_5b": "340"})
+    with _c() as c:
+        assert aangifte.totalen(aangifte.ingediend(c, 2026, 11)["cijfers"])["saldo"] == 107
+        assert aangifte.correcties(c, 2026, 12) == []  # niets veranderd: ook oktober komt niet terug
+        boek(c, 11, inkoop, "4500", 100, 21, "2")
+        assert [(x["maand"], [(r["rubriek"], r["btw"] > 20) for r in x["regels"]]) for x in aangifte.correcties(c, 2026, 12)] == [(11, [("5b", True)])]
+        boek(c, 11, inkoop, "4500", 10000, 2100, "2")
+        assert aangifte.correcties(c, 2026, 12)[0]["suppletie"]
+        with pytest.raises(aangifte.AangifteFout):
+            aangifte.neem_mee(c, 2026, 12, 2026, 11, {"5b"})
+        with pytest.raises(aangifte.AangifteFout):
+            aangifte.haal_weg(c, 2026, 11, 1)
+    assert "is ingediend" in klant.get(pad, headers=KOP).text
+    dec = klant.get("/administratie/aangifte/2026/12", headers=KOP).text
+    assert "suppletie" in dec and "privégebruik" in dec
+    assert klant.get("/administratie/aangifte/2026/10", headers=KOP).status_code == 200
+    klant.post(f"{pad}/terug", headers=FORM)
+    with _c() as c:
+        assert not c.execute("SELECT 1 FROM adm_btw_ingediend WHERE maand = 11").fetchone()
+        c.execute("DELETE FROM btw_petra WHERE jaar = 2026")
         c.execute("DELETE FROM adm_btw_ingediend")
 
 

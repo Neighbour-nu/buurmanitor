@@ -15,7 +15,7 @@
 <section class="kaart" id="stukken">
   <h2>Stukken: aanleveren en boeken</h2>
   <p>{% for k, n in stuk_tellers.items() | sort %}{% if k in ('nieuw', 'vraag', 'klaar', 'fout', 'controle', 'boeken') %}<span class="label{% if k in ('vraag', 'fout') %} rood{% endif %}">{{ stuk_status.get(k, k) }}: {{ n }}</span> {% endif %}{% endfor %}
-    <a class="knop vol" href="/administratie/stukken">Naar de stukken</a> <a class="knop" href="/administratie/betalingen">Betalingen zonder factuur</a> <a class="knop" href="/administratie/toewijzing">Toewijzingsregels</a> <a class="knop" href="/administratie/debiteuren">Openstaande verkoopfacturen</a> <a class="knop" href="/administratie/stripe">Stripe-uitbetalingen</a></p>
+    <a class="knop vol" href="/administratie/stukken">Naar de stukken</a> <a class="knop" href="/administratie/betalingen">Betalingen zonder factuur</a> <a class="knop" href="/administratie/aangifte">Btw-aangifte invullen</a> <a class="knop" href="/administratie/toewijzing">Toewijzingsregels</a> <a class="knop" href="/administratie/debiteuren">Openstaande verkoopfacturen</a> <a class="knop" href="/administratie/stripe">Stripe-uitbetalingen</a></p>
   <p class="noot">Upload een factuur, stuur een foto of pdf naar de Telegram-bot, laat Bram facturen uit je mail doorzetten, of laat de digitale postbus van Exact ophalen.
     Vragen krijg je in Telegram en op het scherm; geboekt wordt pas na jouw akkoord.</p>
 </section>
@@ -77,7 +77,7 @@
   {% for m in vergelijking %}
     <h3>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }}{% if m.jaar %} {{ m.jaar }}{% endif %}
       {% if m.petra %}{% if m.klopt %}<span class="label groen">klopt</span>{% else %}<span class="label rood">verschil</span>{% endif %}{% endif %}
-      <a class="klein" href="/administratie/btw/{{ m.jaar or jaar }}/{{ m.maand }}">regels bekijken</a></h3>
+      <a class="klein" href="/administratie/btw/{{ m.jaar or jaar }}/{{ m.maand }}">regels bekijken</a> <a class="klein" href="/administratie/aangifte/{{ m.jaar or jaar }}/{{ m.maand }}">aangifte</a></h3>
     <table class="tabel btwtabel">
       <tr><th>Post</th><th class="getal">Buurmanitor</th><th class="getal">Petra</th><th class="getal">Verschil</th></tr>
       {% for r in m.regels %}
