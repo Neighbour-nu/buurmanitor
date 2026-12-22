@@ -84,9 +84,11 @@ def al_in_exact(c, soort, relatie_id, factuurnummer):
     if not factuurnummer or not relatie_id:
         return None
     pad, veld = ("purchaseentry/PurchaseEntries", "Supplier") if soort == "inkoop" else ("salesentry/SalesEntries", "Customer")
-    rijen = api.alles(c, f"/{_d(c)}/{pad}", {"$select": "EntryID,EntryNumber",
-                                             "$filter": f"{veld} eq {api.guid(relatie_id)} and YourRef eq {api.tekst_filter(factuurnummer[:30])}"},
-                      maximum=1)
+    rijen = []
+    for nummer in dict.fromkeys((factuurnummer[:30], "".join(factuurnummer.split())[:30])):  # ook zonder spaties
+        rijen = rijen or api.alles(c, f"/{_d(c)}/{pad}", {"$select": "EntryID,EntryNumber",
+                                                          "$filter": f"{veld} eq {api.guid(relatie_id)} and YourRef eq {api.tekst_filter(nummer)}"},
+                                   maximum=1)
     return (rijen[0].get("EntryNumber") or -1) if rijen else None
 
 

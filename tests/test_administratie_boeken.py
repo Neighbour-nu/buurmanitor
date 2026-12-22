@@ -708,6 +708,24 @@ def test_factuur_over_meer_rekeningen(klant, exact, monkeypatch):
     assert "zoals je eerder voor deze relatie deed" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
 
 
+def test_dubbel_met_spaties_en_op_bedrag(klant, exact):
+    """NS: '44 300 48 680 35' stond als 443004868035 al in Exact en werd toch nog eens geboekt."""
+    from app.exact import boeken, stukken, verwerken  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        c.execute("UPDATE exact_regels SET uw_ref = '443004868035' WHERE boekstuk = 26600002")
+        sid, _ = stukken.toevoegen(c, "upload", "ns.xml", "application/xml", ubl_factuur("44 300 48 680 35"))
+        verwerken.ronde(c)
+        assert _stuk(c, sid)["status"] == "dubbel" and "26600002" in _stuk(c, sid)["fout"]
+        exact.bestaand = {"443004868035": 26600283}
+        assert boeken.al_in_exact(c, "inkoop", KPN_ID, "44 300 48 680 35") == 26600283
+        # ander nummer, zelfde bedrag en datum: een vraag. De crediteurenregel is in Exact regel 0.
+        c.execute("UPDATE exact_regels SET datum = '2026-12-02' WHERE boekstuk = 26600002")
+        c.execute("UPDATE exact_regels SET regel = 0 WHERE boekstuk = 26600002 AND rekening = '1600'")
+        sid, _ = stukken.toevoegen(c, "upload", "ns2.xml", "application/xml", ubl_factuur("ANDERS-1"))
+        verwerken.ronde(c)
+        assert [q["id"] for q in _stuk(c, sid)["vragen"]] == ["dubbel"]
+
+
 def test_toewijzing_woorden():
     from app.exact import toewijzing  # pylint: disable=import-outside-toplevel
     assert toewijzing.woorden("", "MJH Buurman Salaris M. Buurman november 2026") == "MJH Buurman Salaris"

@@ -179,21 +179,26 @@ def patroon(c, gg, relatie_code, soort):
     return uit, totaal
 
 
+def nummer_kaal(nummer):
+    """'44 300 48 680 35' en '443004868035' zijn hetzelfde factuurnummer: alleen letters en cijfers tellen. Pure functie."""
+    return re.sub(r"[^0-9a-z]", "", (nummer or "").casefold())
+
+
 def dubbel(c, gg, g, relatie, soort):
     """Staat deze factuur al in Exact? ('zeker', boekstuk), ('mogelijk', boekstuk) of (None, None)."""
     if not relatie or not relatie.get("code"):
         return None, None
     dagboeken = [k for k in gg.dagboeken if gg.soort_dagboek(k) == soort]
     nr = (g.get("factuurnummer") or "").strip()
-    if nr:
+    if nummer_kaal(nr):
         r = c.execute("""SELECT boekstuk, datum FROM exact_regels WHERE relatie_code = %s AND dagboek = ANY(%s)
-                         AND (lower(btrim(uw_ref)) = lower(%s) OR (%s <> '' AND omschrijving ILIKE %s)) LIMIT 1""",
-                      (relatie["code"], dagboeken, nr, nr if len(nr) >= 5 else "", f"%{nr}%")).fetchone()
+                         AND (regexp_replace(lower(uw_ref), '[^0-9a-z]', '', 'g') = %s OR (%s <> '' AND omschrijving ILIKE %s)) LIMIT 1""",
+                      (relatie["code"], dagboeken, nummer_kaal(nr), nr if len(nr) >= 5 else "", f"%{nr}%")).fetchone()
         if r:
             return "zeker", r["boekstuk"]
     if g.get("totaal") and g.get("factuurdatum"):
         d = dt.date.fromisoformat(g["factuurdatum"])
-        r = c.execute("""SELECT boekstuk FROM exact_regels WHERE relatie_code = %s AND dagboek = ANY(%s) AND regel > 0
+        r = c.execute("""SELECT boekstuk FROM exact_regels WHERE relatie_code = %s AND dagboek = ANY(%s)
                          AND abs(abs(bedrag) - %s) < 0.01 AND datum BETWEEN %s AND %s
                          AND rekening IN (SELECT sleutel FROM exact_stam WHERE soort = 'rekening'
                                           AND (gegevens->>'Type')::int IN (20, 22)) LIMIT 1""",
@@ -209,8 +214,9 @@ def ander_stuk(c, stuk_id, relatie, g):
     if not nr or not relatie or not relatie.get("id"):
         return None
     return c.execute("""SELECT id, status, exact_boekstuk FROM adm_stukken WHERE id <> %s AND status NOT IN ('genegeerd', 'dubbel')
-                        AND voorstel->'relatie'->>'id' = %s AND gelezen->>'factuurnummer' = %s ORDER BY id LIMIT 1""",
-                     (stuk_id, relatie["id"], nr)).fetchone()
+                        AND voorstel->'relatie'->>'id' = %s
+                        AND regexp_replace(lower(gelezen->>'factuurnummer'), '[^0-9a-z]', '', 'g') = %s ORDER BY id LIMIT 1""",
+                     (stuk_id, relatie["id"], nummer_kaal(nr))).fetchone()
 
 
 # ---------------------------------------------------------------- verschil tussen factuur en betaling
