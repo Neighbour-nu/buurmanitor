@@ -184,6 +184,8 @@
   </table>
   {% if voorbeeld.betaling %}{% set b = voorbeeld.betaling %}
   <h3>De betaling waar deze factuur bij hoort</h3>
+  {% if b.kosten %}<p class="item urgent">Let op: Exact heeft deze betaling al direct als kosten geboekt op {% for k, n in b.kosten %}{{ k }} {{ n }}{{ ', ' if not loop.last }}{% endfor %}.
+    Boek je deze factuur ook, zet dan daarna in Exact de bankregel om naar Crediteuren. Anders staan de kosten er twee keer.</p>{% endif %}
   <table class="tabel">
     <tr><th>Datum</th><td>{{ b.datum.strftime('%d-%m-%Y') }} <span class="noot">(Exact geeft bij bankregels geen tijdstip)</span></td></tr>
     <tr><th>Rekening</th><td>{{ b.dagboek_naam or b.dagboek }}, boekstuk {{ b.boekstuk }}</td></tr>

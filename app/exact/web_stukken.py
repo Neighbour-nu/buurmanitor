@@ -295,6 +295,7 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
         start = per["start"]
         o = betalingen.overzicht(c, start)
         bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort IN ('open_inkoop', 'open_verkoop')").fetchone()["t"]
+        dubbel = betalingen.dubbel_geboekt(c)
         vrij = drive_facturen.vrije_bestanden(c)
         for r in o["ontbreekt"]:
             r["drive"] = [] if r["stuk"] else drive_facturen.kandidaten(r, vrij)
@@ -306,7 +307,7 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
                                       for r in o["afletteren"]])
     return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(
         request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout,
-        drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak, links=links, per=per,
+        dubbel=dubbel, drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak, links=links, per=per,
         redenen=betalingen.REDENEN))
 
 

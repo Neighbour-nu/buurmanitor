@@ -188,7 +188,29 @@ def overzicht(c, start):
 
 def betaling(c, regel_id):
     """Eén open bankregel (voor het uploaden van de factuur erbij)."""
-    return next((dict(r) for r in ophalen.bank_open(c) if str(r["id"]) == str(regel_id)), None)
+    return next(iter(ophalen.bank_open(c, regel_id)), None)
+
+
+def al_als_kosten(c, regel_id):
+    """De kostenrekening(en) waarop deze bankbetaling in Exact al direct geboekt is, als [(code, naam)]. Komt er dan ook nog een
+    factuur in het inkoopboek, dan staan de kosten er twee keer."""
+    gg = vs.Gegevens(c)
+    r = next(iter(ophalen.bank_regels(c, regel_id)), None)
+    return [(k, gg.rekening_naam(k)) for k in (r or {}).get("tegen") or [] if gg.is_resultaat(k)
+            and gg.rekeningen[k].get("BalanceType") != "B" and not any(w in gg.rekening_naam(k).casefold() for w in ophalen.ONBESTEMD)]
+
+
+def dubbel_geboekt(c):
+    """Facturen die Buurmanitor boekte bij een betaling die in Exact al direct op een kostenrekening stond."""
+    uit = []
+    for s in c.execute("""SELECT id, ref, exact_boekstuk, gelezen->'tegenpartij'->>'naam' AS naam, gelezen->>'factuurnummer' AS nummer
+                          FROM adm_stukken WHERE ref LIKE 'bank:%%' AND status IN ('geboekt', 'controle') ORDER BY id DESC""").fetchall():
+        regel = s["ref"].removeprefix("bank:")
+        rekeningen = al_als_kosten(c, regel)
+        if rekeningen:
+            r = next(iter(ophalen.bank_regels(c, regel)))
+            uit.append(dict(s, rekeningen=rekeningen, datum=r["datum"], bedrag=abs(r["bedrag"]), bank_boekstuk=r["boekstuk"]))
+    return uit
 
 
 def notitie(r):
@@ -224,4 +246,5 @@ def betaling_info(c, regel_id):
     r["richting"] = "uit" if (r["bedrag"] or 0) < 0 else "in"
     r["betaald"] = abs(r["bedrag"] or 0)
     r["open"] = betaling(c, regel_id) is not None
+    r["kosten"] = al_als_kosten(c, regel_id)
     return r

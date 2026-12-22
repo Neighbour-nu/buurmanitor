@@ -99,7 +99,7 @@
 
 <section class="kaart" id="bank">
   <h2>Bankregels die nog niet verwerkt zijn ({{ bank_aantal }})</h2>
-  <p class="noot">Regels uit {{ dagboeken.values() | map(attribute='Description') | join(', ') or 'de bankdagboeken' }} die nog op de tussenrekening
+  <p class="noot">Regels uit {{ dagboeken.values() | map(attribute='Description') | join(', ') or 'de bankdagboeken' }} waar in Exact nog iets mee moet: nog niet verwerkt, of nog niet afgeletterd
     van hun dagboek staan{% if not alles %}, vanaf {{ start.strftime('%d-%m-%Y') }}{% endif %}. Dit is de lijst die Petra nu met de hand afhandelt.</p>
   {% if bank %}
   <table class="tabel">

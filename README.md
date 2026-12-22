@@ -215,6 +215,11 @@ belasting en eigen rekening zet Martijn op "geen factuur nodig", met een vaste r
 salaris, eigen rekening, bankkosten, uitbetaling Mollie of Stripe, terugbetaling, anders) en wat er in Exact mee moet
 (tabel `adm_bank`).
 
+Wanneer een bankregel "open" is: Exact boekt elke mutatie met twee regels, de bank en de tegenrekening. Open is hij zonder
+tegenrekening, op "nog te matchen" of vraagposten, of op crediteuren of debiteuren zolang de betaling zelf nog in de
+openstaande posten staat. Direct op kosten, rekening-courant of kruisposten, of afgeletterd tegen een factuur: verwerkt.
+Is er een factuur geboekt bij een betaling die al direct op kosten stond, dan staat hij onder "Mogelijk dubbel in de kosten".
+
 Loonjournaalposten boekt Buurmanitor niet: die verwerkt de accountant (ZAAM) aan het eind van het jaar in Exact.
 
 Toewijzingsregels (Administratie > Toewijzingsregels): vaste bankposten zonder factuur (salaris, belasting, eigen

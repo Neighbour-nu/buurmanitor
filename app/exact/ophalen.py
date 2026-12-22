@@ -3,11 +3,12 @@
 - Stamgegevens (rekeningschema, btw-codes, dagboeken, relaties, btw-aangiften): elke nacht volledig.
 - Boekingsregels: via het sync-endpoint van Exact, dat alleen nieuwe en gewijzigde regels geeft sinds de vorige keer
   (op 'Timestamp'). De eerste keer komt de hele historie binnen. Verwijderde regels komen via sync/Deleted.
-- Bankregels zijn gewone boekingsregels in de bankdagboeken (SNS 24, Mollie 1). Een ingelezen regel die nog niet
-  verwerkt is, staat op de tussenrekening van dat dagboek: zo ziet Buurmanitor wat Petra nu met de hand afhandelt.
+- Bankregels zijn gewone boekingsregels in de bankdagboeken (SNS 24, Mollie 1). Elke mutatie heeft twee
+  regels: de bank zelf en de tegenrekening. Aan die tegenrekening ziet Buurmanitor of er nog iets mee moet (bank_open).
 """
 import datetime as dt
 import json
+import uuid
 from decimal import Decimal
 
 from ..kern import config, planner
@@ -171,13 +172,60 @@ def verwijderd(c, d):
     return weg
 
 
-def bank_open(c):
-    """Bankregels die nog op de tussenrekening van hun dagboek staan: nog niet verwerkt."""
-    return c.execute("""SELECT r.*, s.gegevens->>'Description' AS dagboek_naam FROM exact_regels r
-                        JOIN exact_stam s ON s.soort = 'dagboek' AND s.sleutel = r.dagboek
-                        WHERE (s.gegevens->>'Type') IN ('12', '16') AND r.regel > 0
-                          AND r.rekening <> '' AND r.rekening = btrim(s.gegevens->>'GLAccountCode')
-                        ORDER BY r.datum DESC, r.boekstuk DESC""").fetchall()
+ONBESTEMD = ("nog te matchen", "vraagpost")  # rekeningen waar Exact een bankregel parkeert die nog niemand verwerkt heeft
+
+
+def bank_regels(c, alleen_id=None):
+    """Elke bankregel met de tegenrekening(en) uit dezelfde boeking in 'tegen'. Exact boekt een bankmutatie altijd met twee
+    regels: de bankrekening zelf en de tegenrekening, met dezelfde omschrijving en het omgekeerde bedrag. Bij een gesplitste
+    mutatie (bijvoorbeeld kosten en btw) klopt het bedrag niet een op een; dan tellen alle regels met die omschrijving."""
+    try:
+        nummer = uuid.UUID(str(alleen_id)) if alleen_id else None
+    except ValueError:
+        return []
+    return [dict(r) for r in c.execute("""
+        SELECT r.*, s.gegevens->>'Description' AS dagboek_naam, coalesce(een.tegen, alle.tegen, '{}') AS tegen,
+               coalesce(een.nr, alle.nr) AS tegen_factuur
+        FROM exact_regels r
+        JOIN exact_stam s ON s.soort = 'dagboek' AND s.sleutel = r.dagboek
+        LEFT JOIN LATERAL (SELECT array_agg(DISTINCT t.rekening) AS tegen, max(t.factuurnummer) AS nr FROM exact_regels t
+            WHERE t.entry_id = r.entry_id AND t.regel > 0 AND t.rekening NOT IN ('', r.rekening)
+              AND coalesce(t.omschrijving, '') = coalesce(r.omschrijving, '') AND t.bedrag = -r.bedrag) een ON true
+        LEFT JOIN LATERAL (SELECT array_agg(DISTINCT t.rekening) AS tegen, max(t.factuurnummer) AS nr FROM exact_regels t
+            WHERE een.tegen IS NULL AND t.entry_id = r.entry_id AND t.regel > 0 AND t.rekening NOT IN ('', r.rekening)
+              AND coalesce(t.omschrijving, '') = coalesce(r.omschrijving, '')) alle ON true
+        WHERE (s.gegevens->>'Type') IN ('12', '16') AND r.regel > 0
+          AND r.rekening <> '' AND r.rekening = btrim(s.gegevens->>'GLAccountCode')
+        """ + ("AND r.id = %(id)s" if nummer else "") + """
+        ORDER BY r.datum DESC, r.boekstuk DESC""", {"id": nummer} if nummer else {})]
+
+
+def bank_open(c, alleen_id=None):
+    """Bankregels waar nog iets mee moet:
+    - er is nog geen tegenrekening, of hij staat op de rekening 'nog te matchen' of vraagposten;
+    - hij staat op crediteuren of debiteuren, maar is nog niet afgeletterd: de betaling staat zelf nog in de openstaande posten.
+    Staat hij op een kostenrekening, de rekening-courant of een kruispost, of is hij tegen een factuur afgeletterd, dan is hij
+    verwerkt en komt hij hier niet terug."""
+    soorten = {str(r["sleutel"]).strip(): (str(r["type"] or ""), (r["naam"] or "").casefold()) for r in c.execute(
+        "SELECT sleutel, gegevens->>'Type' AS type, gegevens->>'Description' AS naam FROM exact_stam WHERE soort = 'rekening'")}
+    dagboeken = {r["sleutel"] for r in c.execute("SELECT sleutel FROM exact_stam WHERE soort = 'dagboek' AND gegevens->>'Type' IN ('12', '16')")}
+    posten = {}
+    for r in c.execute("SELECT gegevens FROM exact_stam WHERE soort IN ('open_inkoop', 'open_verkoop')"):
+        p = r["gegevens"]
+        if str(p.get("JournalCode") or "").strip() in dagboeken:
+            posten.setdefault(str(p.get("EntryNumber")), []).append((abs(Decimal(str(p.get("Amount") or 0))), (p.get("Description") or "").strip()))
+
+    def is_open(r):
+        tegen = [soorten.get(k, ("", "")) for k in r["tegen"]]
+        if not tegen or any(any(w in naam for w in ONBESTEMD) or soort in ("10", "12") for soort, naam in tegen):
+            return True
+        if not any(soort in ("20", "22") for soort, _ in tegen):
+            return False
+        if posten:
+            bedrag, oms = abs(Decimal(str(r["bedrag"] or 0))), (r["omschrijving"] or "").strip()
+            return any(abs(b - bedrag) < Decimal("0.01") or (o and oms.startswith(o[:40])) for b, o in posten.get(str(r["boekstuk"]), []))
+        return not r["tegen_factuur"]
+    return [r for r in bank_regels(c, alleen_id) if is_open(r)]
 
 
 def alles_ophalen(c):

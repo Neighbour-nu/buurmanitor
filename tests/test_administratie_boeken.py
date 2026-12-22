@@ -609,6 +609,51 @@ def test_verschil_met_betaling(klant, exact, monkeypatch):
         assert c.execute("SELECT rekening, codes FROM adm_regels").fetchone()["rekening"] == "45300"
 
 
+def test_bankregel_open_of_verwerkt(klant, exact):
+    """Exact boekt elke bankmutatie dubbel: aan de tegenrekening is te zien of hij al verwerkt is."""
+    from app.exact import betalingen, ophalen, stukken  # pylint: disable=import-outside-toplevel
+    eid, vandaag = "00000000-0000-0000-0009-000000000001", dt.datetime.now(dt.timezone.utc).date()
+    gevallen = [("parkeren", 1.00, "4600", "Q-Park betaling"), ("parkeren2", 15.40, "4600", "Q-Park betaling"), ("afgeletterd", 119.79, "1600", "ExactOnlineNL"),
+                ("vodafone", 1680.56, "1600", "VODAFONE LIBERTEL"), ("onbekend", 24.70, "21100", "ovpay"), ("prive", 50, "17200", "Pellopay"),
+                ("split", 12.10, None, "Bon met btw"), ("los", 7, "", "Geen tegenregel")]
+    ids = {}
+    with _c() as c:
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+            ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}'),
+            ('rekening', '21100', '{"Code": "21100", "Description": "Tussenrekening nog te matchen bankmutaties", "Type": 90, "BalanceType": "B"}'),
+            ('open_inkoop', '9', '{"HID": 9, "Amount": -1680.56, "Description": "VODAFONE LIBERTEL", "EntryNumber": 26240502, "JournalCode": " 24"}')""")
+        n = 0
+
+        def regel(rek, bedrag, oms):
+            nonlocal n
+            n += 1
+            rid = f"00000000-0000-0000-0099-{n:012d}"
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                         VALUES (%s, %s, %s, '24', 26240502, %s, %s, %s, %s)""", (rid, eid, vandaag, n, rek, oms, bedrag))
+            return rid
+        for naam, bedrag, tegen, oms in gevallen:
+            if tegen is None:
+                regel("4500", 10, oms)
+                regel("1500", 2.10, oms)
+            elif tegen:
+                regel(tegen, bedrag, oms)
+            ids[regel("11004", -bedrag, oms)] = naam
+        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los"}
+        per_naam = {v: k for k, v in ids.items()}
+        assert betalingen.betaling(c, per_naam["parkeren"]) is None and betalingen.betaling(c, per_naam["vodafone"])["bedrag"] < 0
+        assert betalingen.al_als_kosten(c, per_naam["parkeren2"]) == [("4600", "Software")] and betalingen.al_als_kosten(c, per_naam["prive"]) == []
+        # zonder bankposten in de openstaande lijst: dan telt het factuurnummer op de regel
+        c.execute("DELETE FROM exact_stam WHERE soort = 'open_inkoop'")
+        c.execute("UPDATE exact_regels SET factuurnummer = 26600284 WHERE omschrijving = 'ExactOnlineNL'")
+        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los"}
+        # een factuur geboekt bij een betaling die al op kosten stond
+        sid, _ = stukken.toevoegen(c, "upload", "kpn.xml", "application/xml", ubl_factuur("F-DUBBEL"), ref=f"bank:{per_naam['parkeren2']}")
+        stukken.bewaar(c, sid, status="geboekt", exact_boekstuk=26600294, gelezen={"tegenpartij": {"naam": "KPN"}, "factuurnummer": "F-DUBBEL"})
+    pagina = klant.get("/administratie/betalingen", headers=KOP).text
+    assert "Mogelijk dubbel in de kosten (1)" in pagina and "26600294" in pagina and "ExactOnlineNL" not in pagina
+    assert klant.get("/administratie", headers=KOP).status_code == 200
+
+
 def test_toewijzing_woorden():
     from app.exact import toewijzing  # pylint: disable=import-outside-toplevel
     assert toewijzing.woorden("", "MJH Buurman Salaris M. Buurman november 2026") == "MJH Buurman Salaris"
