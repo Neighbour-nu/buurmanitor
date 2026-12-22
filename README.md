@@ -258,6 +258,10 @@ Klopt dat nummer en het bedrag, dan is de match zeker ("Koppel deze" doet ze in 
 ordernummer, of van ruim voor de factuurdatum, wordt niet voorgesteld. Is er niets gevonden, dan staat erbij wat Mollie
 over de order weet. "Ververs uit Exact" haalt eenmalig oudere Mollie-betalingen op, tot de oudste open webwinkelfactuur.
 
+Bij Afschrijven kiest Martijn waarom: "Order geannuleerd" of "Factuur was onterecht" draait de omzet terug op de
+rekeningen en btw-codes van de factuur zelf (boek en verzendkosten apart); "Oninbaar" boekt een verlies op de rekening
+voor oninbare debiteuren. Een webwinkelorder staat standaard op geannuleerd, de rest op oninbaar.
+
 Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
 Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het
 factuurnummer in de betaling staat. Lijken de namen op elkaar, dan geldt het alleen voor die ene factuur. Koppelen leert

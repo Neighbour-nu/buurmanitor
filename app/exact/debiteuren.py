@@ -364,16 +364,29 @@ def afboekrekening(gg):
     return ""
 
 
-def afschrijf_voorstel(c, hid, rekening="", met_btw=True, reden=""):
-    """De creditnota die de factuur afschrijft: zelfde klant en btw-codes, op de afboekrekening, naar rato van het open
-    bedrag. Geeft (voorstel, fout). Het voorstel heeft de vorm die boeken.boeking() gebruikt."""
+# Waarom de factuur weg moet: (tekst in de keuzelijst, begin van de omschrijving in Exact). Bij oninbaar is er wel geleverd:
+# een verlies op de afboekrekening. Bij de andere twee was er geen verkoop: de omzet terug, op de rekeningen van de factuur.
+SOORTEN = {"geannuleerd": ("Order geannuleerd", "Order geannuleerd"),
+           "onterecht": ("Factuur was onterecht", "Creditering onterechte factuur"),
+           "oninbaar": ("Oninbaar (geleverd, maar klant betaalt niet)", "Oninbaar")}
+
+
+def afschrijf_voorstel(c, hid, rekening="", met_btw=True, reden="", soort="oninbaar"):
+    """De creditnota die de factuur afschrijft: zelfde klant en btw-codes, naar rato van het open bedrag. Oninbaar: op de
+    afboekrekening. Geannuleerd of onterecht: op de omzetrekeningen van de factuur zelf (dus ook de verzendkosten apart),
+    altijd met btw. Zonder soort: een webwinkelorder is geannuleerd, de rest oninbaar. Geeft (voorstel, fout). Het
+    voorstel heeft de vorm die boeken.boeking() gebruikt."""
     from . import voorstel as vs  # pylint: disable=import-outside-toplevel
     post = c.execute("SELECT gegevens FROM exact_stam WHERE soort = 'open_verkoop' AND sleutel = %s", (str(hid),)).fetchone()
     if not post:
         return None, "Deze factuur staat niet (meer) open in Exact."
     p = post["gegevens"]
     gg = vs.Gegevens(c)
-    rekening = rekening or afboekrekening(gg)
+    if soort not in SOORTEN:
+        soort = "geannuleerd" if ordernummer(p.get("Description")) else "oninbaar"
+    omzet_terug = soort != "oninbaar"
+    met_btw = met_btw or omzet_terug
+    rekening = "" if omzet_terug else rekening or afboekrekening(gg)
     open_ = abs(Decimal(str(p.get("Amount") or 0)))
     nr = betalingen.factuurnummer(p)
     dagboeken = [k for k in gg.dagboeken if gg.soort_dagboek(k) == "verkoop"]
@@ -384,15 +397,16 @@ def afschrijf_voorstel(c, hid, rekening="", met_btw=True, reden=""):
         return None, f"Ik vind de regels van factuur {nr} niet in de opgehaalde boekingen. Klik bij Administratie op Nu bijwerken."
     per_code = {}
     for r in omzet:
-        per_code[r["btw_code"] or ""] = per_code.get(r["btw_code"] or "", Decimal(0)) + abs(Decimal(str(r["bedrag"] or 0)))
+        sleutel = (r["btw_code"] or "", r["rekening"] if omzet_terug else rekening)
+        per_code[sleutel] = per_code.get(sleutel, Decimal(0)) - Decimal(str(r["bedrag"] or 0))  # omzet staat credit (min)
     regels, totaal_factuur = [], Decimal(0)
-    for code, netto in per_code.items():
+    for (code, _rek), netto in per_code.items():
         perc = Decimal(str((gg.code_info(code) or {}).get("Percentage") or 0))
         perc = perc if perc < 1 else perc / 100
         totaal_factuur += netto * (1 + perc) if gg.code_type(code) in ("E", "I") else netto
     factor = (open_ / totaal_factuur) if totaal_factuur else Decimal(1)
     geen_btw = gg.code_voor(0, "verkoop")
-    for code, netto in per_code.items():
+    for (code, rek), netto in per_code.items():
         perc = Decimal(str((gg.code_info(code) or {}).get("Percentage") or 0))
         perc = perc if perc < 1 else perc / 100
         grond = (netto * factor).quantize(CENT)
@@ -401,31 +415,32 @@ def afschrijf_voorstel(c, hid, rekening="", met_btw=True, reden=""):
             # exclusieve code: bedrag zonder btw en de btw apart; inclusieve code: bedrag met btw
             bedrag_exact = -(grond + btw_) if gg.code_type(code) == "I" else -grond
             regels.append({"tarief": round(perc * 100), "grondslag": grond, "btw": btw_, "code": code, "code_type": gg.code_type(code),
-                           "rekening": rekening, "bedrag_exact": bedrag_exact, "btw_exact": -btw_,
+                           "rekening": rek, "rekening_naam": gg.rekening_naam(rek), "bedrag_exact": bedrag_exact, "btw_exact": -btw_,
                            "code_naam": gg.code_info(code).get("Description") or ""})
         else:
-            regels.append({"tarief": 0, "grondslag": grond + btw_, "btw": Decimal(0), "code": geen_btw, "code_type": "N", "rekening": rekening,
-                           "bedrag_exact": -(grond + btw_), "btw_exact": None, "code_naam": gg.code_info(geen_btw).get("Description") or ""})
+            regels.append({"tarief": 0, "grondslag": grond + btw_, "btw": Decimal(0), "code": geen_btw, "code_type": "N", "rekening": rek,
+                           "rekening_naam": gg.rekening_naam(rek), "bedrag_exact": -(grond + btw_), "btw_exact": None, "code_naam": gg.code_info(geen_btw).get("Description") or ""})
     verschil = open_ - sum((r["grondslag"] + r["btw"] for r in regels), Decimal(0))
     if regels and abs(verschil) <= Decimal("0.05"):  # afronding: op de eerste regel
         regels[0]["grondslag"] += verschil
         regels[0]["bedrag_exact"] -= verschil
     v = {"soort": "verkoop", "dagboek": gg.dagboek("verkoop"), "datum": dt.datetime.now(config.TZ).date().isoformat(), "creditnota": True,
-         "omschrijving": f"Oninbaar: factuur {nr}" + (f" ({reden})" if reden else ""), "factuurnummer": f"Afboeking {nr}"[:30],
+         "soort_afboeking": soort, "met_btw": met_btw,
+         "omschrijving": SOORTEN[soort][1] + (" " if soort == "onterecht" else ": factuur ") + nr + (f" ({reden})" if reden else ""), "factuurnummer": f"Afboeking {nr}"[:30],
          "valuta": "EUR", "regels": regels, "rekening": rekening, "rekening_naam": gg.rekening_naam(rekening), "klant": p.get("AccountName"),
          "klant_id": p.get("AccountId"), "open": open_, "nummer": nr, "boekstuk_factuur": p.get("EntryNumber")}
-    if not rekening:
+    if not rekening and not omzet_terug:
         return v, "Kies de rekening waarop de afschrijving komt (in Exact is geen rekening voor oninbare debiteuren gevonden)."
     return v, ""
 
 
-def afschrijven(c, hid, rekening, met_btw, reden, door="scherm"):
+def afschrijven(c, hid, rekening, met_btw, reden, soort="oninbaar", door="scherm"):
     """Na akkoord: de creditnota boeken in Exact en vastleggen. Geeft een korte uitslag."""
     from . import boeken, stukken  # pylint: disable=import-outside-toplevel
     from . import voorstel as vs
     if c.execute("SELECT 1 FROM adm_debiteur WHERE hid = %s AND status = 'oninbaar'", (str(hid),)).fetchone():
         return "Deze factuur is al afgeschreven."
-    v, fout = afschrijf_voorstel(c, hid, rekening, met_btw, reden)
+    v, fout = afschrijf_voorstel(c, hid, rekening, met_btw, reden, soort)
     if fout:
         return fout
     al = boeken.al_in_exact(c, "verkoop", v["klant_id"], v["factuurnummer"])
@@ -434,12 +449,13 @@ def afschrijven(c, hid, rekening, met_btw, reden, door="scherm"):
     pad, body = boeken.boeking(vs.Gegevens(c), v, v["klant_id"], None)
     rec = api.schrijf(c, f"/{api.divisie(c)}/{pad}", body)
     boekstuk, verschillen = boeken.terugkijken(c, pad, rec.get("EntryID"), v)
-    info = {"boekstuk": boekstuk or rec.get("EntryNumber"), "entry": rec.get("EntryID"), "reden": reden, "rekening": v["rekening"],
-            "bedrag": str(v["open"]), "met_btw": bool(met_btw), "verschillen": verschillen}
+    info = {"boekstuk": boekstuk or rec.get("EntryNumber"), "entry": rec.get("EntryID"), "reden": reden,
+            "soort": v["soort_afboeking"], "rekening": ", ".join(dict.fromkeys(x["rekening"] for x in v["regels"])),
+            "bedrag": str(v["open"]), "met_btw": v["met_btw"], "verschillen": verschillen}
     c.execute("""INSERT INTO adm_debiteur (hid, status, bron, ref, info) VALUES (%s, 'oninbaar', 'creditnota', %s, %s)
                  ON CONFLICT (hid) DO UPDATE SET status = 'oninbaar', bron = 'creditnota', ref = EXCLUDED.ref, info = EXCLUDED.info,
                    bijgewerkt = now()""", (str(hid), str(info["boekstuk"] or ""), json.dumps(info, default=str)))
-    stukken.log(c, None, f"verkoopfactuur {v['nummer']} van {v['klant']} afgeschreven als oninbaar: creditnota boekstuk {info['boekstuk']}",
+    stukken.log(c, None, f"verkoopfactuur {v['nummer']} van {v['klant']} afgeschreven ({v['soort_afboeking']}): creditnota boekstuk {info['boekstuk']}",
                 door, verzonden=body)
     return f"Afgeschreven: creditnota boekstuk {info['boekstuk']} voor factuur {v['nummer']}." + (
         " Nakijken: " + "; ".join(verschillen) if verschillen else "")

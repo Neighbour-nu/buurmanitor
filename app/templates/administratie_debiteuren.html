@@ -93,7 +93,7 @@
     <tr><td>{{ f.klant }}</td>
       <td>{% if links.get(f.boekstuk) %}<a href="{{ links[f.boekstuk] }}" target="_blank" rel="noopener">{{ f.nummer }}</a>{% else %}{{ f.nummer }}{% endif %}</td>
       <td class="getal">{{ euro(f.open) }}</td>
-      <td>{% if a.status == 'oninbaar' %}<span class="label">afgeschreven{% if a.info.reden %} ({{ a.info.reden }}){% endif %}</span>
+      <td>{% if a.status == 'oninbaar' %}<span class="label">{{ {'geannuleerd': 'order geannuleerd', 'onterecht': 'onterechte factuur'}.get(a.info.soort, 'afgeschreven') }}{% if a.info.reden %} ({{ a.info.reden }}){% endif %}</span>
           creditnota boekstuk {% if links.get(a.info.boekstuk) %}<a href="{{ links[a.info.boekstuk] }}" target="_blank" rel="noopener">{{ a.info.boekstuk }}</a>{% else %}{{ a.info.boekstuk }}{% endif %}
         {% else %}<span class="label groen">betaald</span> {{ a.info.tekst }}{% endif %}</td>
       <td>{% if a.status == 'betaald' %}<form method="post" action="/administratie/debiteuren/{{ f.hid }}/terug"><button class="knop" type="submit">Ontkoppelen</button></form>{% endif %}</td></tr>

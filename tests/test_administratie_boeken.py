@@ -972,3 +972,34 @@ def test_match_op_ordernummer(klant, exact, monkeypatch):
         f = next(x for x in debiteuren.overzicht(c, vandaag)["facturen"] if x["hid"] == 43)
         assert f["kandidaten"][0]["zeker"] and f["betaling"].startswith("betaald: order 1356")
         c.execute("DELETE FROM exact_sync WHERE bron = 'mollie_historie'")
+
+
+def test_order_geannuleerd_neemt_rekeningen_van_factuur_over(klant, exact):
+    from app.exact import debiteuren  # pylint: disable=import-outside-toplevel
+    iv = "cccccccc-0000-0000-0000-0000000000d2"
+    dag = dt.date(2026, 3, 16)
+    with _c() as c:
+        # 9% inclusief, zoals in de administratie; boek op 8000 en verzendkosten op 8010
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('btwcode', '93', %s)", (json.dumps(
+            {"ID": "v93", "Code": "93", "Description": "BTW 9% inclusief", "Percentage": 0.09, "VATTransactionType": "S", "Type": "I"}),))
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('rekening', '8010', %s)", (json.dumps(
+            {"ID": "8010aaaa-0000-0000-0000-000000000001", "Code": "8010", "Description": "Omzet overig", "Type": 110, "BalanceType": "W"}),))
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', '51', %s)", (json.dumps(
+            {"HID": 51, "AccountId": iv, "AccountName": "Ingrid Nannings", "Amount": 46.9, "JournalCode": "70", "InvoiceNumber": 26700026,
+             "EntryNumber": 26700026, "Description": "2678", "InvoiceDate": "/Date(1773619200000)/", "DueDate": "/Date(1774310400000)/"}),))
+        for regel, (rek, bedrag, code) in enumerate([("1300", 46.9, ""), ("8000", -36.65, "93"), ("8010", -6.38, "93"), ("1510", -3.87, "93")], 1):
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, bedrag, btw_code)
+                         VALUES (%s, '00000000-0000-0000-0051-000000000001', %s, '70', 26700026, %s, %s, %s, %s)""",
+                      (f"00000000-0000-0000-0052-{regel:012d}", dag, regel, rek, bedrag, code))
+        assert debiteuren.afschrijf_voorstel(c, 51, soort="")[0]["soort_afboeking"] == "geannuleerd"  # webwinkelorder
+        assert debiteuren.afschrijf_voorstel(c, 51, soort="onterecht")[0]["omschrijving"] == "Creditering onterechte factuur 26700026"
+        assert debiteuren.afschrijf_voorstel(c, 51, soort="oninbaar", rekening="45300")[0]["regels"][0]["rekening"] == "45300"
+    tekst = klant.get("/administratie/debiteuren/51/afschrijven", headers=KOP).text
+    assert "Order geannuleerd: factuur 26700026" in tekst and "8010 Omzet overig" in tekst and 'name="rekening"><' not in tekst.replace("\n", "")
+    r = klant.post("/administratie/debiteuren/51/afschrijven", headers=FORM, data={"soort": "geannuleerd", "met_btw": "0", "reden": ""}, follow_redirects=False)
+    assert "Afgeschreven: creditnota boekstuk" in urllib.parse.unquote_plus(r.headers["location"]), r.headers["location"]
+    _pad, body = exact.posts[-1]
+    assert body["Type"] == 21 and body["YourRef"] == "Afboeking 26700026" and body["Description"] == "Order geannuleerd: factuur 26700026"
+    assert [(x["AmountFC"], x["VATCode"], x["VATAmountFC"]) for x in body["SalesEntryLines"]] == [(-39.95, "93", -3.3), (-6.95, "93", -0.57)]
+    assert len({x["GLAccount"] for x in body["SalesEntryLines"]}) == 2
+    assert "order geannuleerd</span>" in klant.get("/administratie/debiteuren", headers=KOP).text

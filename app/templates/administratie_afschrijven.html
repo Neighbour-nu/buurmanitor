@@ -3,7 +3,7 @@
 {% block inhoud %}
 <section class="kopregel">
   <div>
-    <h1>Factuur afschrijven als oninbaar</h1>
+    <h1>Factuur afschrijven</h1>
     <p class="motto"><a href="/administratie/debiteuren">Terug naar de openstaande verkoopfacturen</a></p>
   </div>
 </section>
@@ -12,7 +12,11 @@
 <section class="kaart">
   <h2>{{ v.klant }} · factuur {% if links.get(v.boekstuk_factuur) %}<a href="{{ links[v.boekstuk_factuur] }}" target="_blank" rel="noopener">{{ v.nummer }}</a>{% else %}{{ v.nummer }}{% endif %} · open {{ euro(v.open) }}</h2>
   <form method="get" action="/administratie/debiteuren/{{ hid }}/afschrijven" class="knoppenrij">
-    <label>Reden <input type="text" name="reden" value="{{ reden }}" size="18"></label>
+    <label>Waarom <select name="soort" onchange="this.form.submit()">
+      {% for k, s in soorten.items() %}<option value="{{ k }}" {{ 'selected' if k == v.soort_afboeking }}>{{ s[0] }}</option>{% endfor %}
+    </select></label>
+    <label>Toelichting <input type="text" name="reden" value="{{ reden }}" size="18" maxlength="60" placeholder="{{ 'bijv. failliet' if v.soort_afboeking == 'oninbaar' else 'niet verplicht' }}"></label>
+    {% if v.soort_afboeking == 'oninbaar' %}
     <label>Rekening <select name="rekening">
       {% if not v.rekening %}<option value="">kies...</option>{% endif %}
       {% for r in rekeningen %}<option value="{{ r.code }}" {{ 'selected' if r.code == v.rekening }}>{{ r.code }} {{ r.naam }}</option>{% endfor %}
@@ -20,10 +24,12 @@
     <label>Btw <select name="met_btw">
       <option value="1" {{ 'selected' if met_btw }}>btw terugvragen (zelfde btw-code als de factuur)</option>
       <option value="0" {{ 'selected' if not met_btw }}>zonder btw-correctie</option></select></label>
+    {% endif %}
     <button class="knop" type="submit">Voorstel bijwerken</button>
   </form>
   {% if probleem %}<p class="item urgent">{{ probleem }}</p>{% endif %}
 
+  <p class="noot">Omschrijving in Exact: <b>{{ v.omschrijving }}</b></p>
   <h3>Dit gebeurt er in Exact als je akkoord geeft</h3>
   <ol>
     <li>Eerst kijken of er voor deze factuur al een afboeking staat (uw ref. "{{ v.factuurnummer }}"). Zo ja: niets doen.</li>
@@ -35,15 +41,21 @@
   <table class="tabel">
     <tr><th>Rekening</th><th>Btw-code</th><th class="getal">Bedrag</th><th class="getal">Btw</th></tr>
     {% for r in v.regels %}
-    <tr><td>{{ r.rekening }} {{ v.rekening_naam }}</td><td>{{ r.code }} {{ r.code_naam }}</td>
+    <tr><td>{{ r.rekening }} {{ r.rekening_naam }}</td><td>{{ r.code }} {{ r.code_naam }}</td>
       <td class="getal">-{{ euro(r.grondslag) }}</td><td class="getal">{% if r.btw %}-{{ euro(r.btw) }}{% endif %}</td></tr>
     {% endfor %}
   </table>
+  {% if v.soort_afboeking != 'oninbaar' %}
+  <p class="noot">De omzet gaat terug op dezelfde rekeningen en met dezelfde btw-code als de factuur. De af te dragen btw wordt lager in de
+    aangifte van deze maand. Kijk eerst in je webwinkel of de order echt niet is betaald of verstuurd.</p>
+  {% else %}
   <p class="noot">Met "btw terugvragen" verlaagt de creditnota de af te dragen btw (rubriek 1a) in de aangifte van deze maand. Bij een
     faillissement mag dat; laat Wilfried meekijken als je twijfelt. Dien de vordering ook in bij de curator.</p>
+  {% endif %}
   {% if not probleem %}
   <form method="post" action="/administratie/debiteuren/{{ hid }}/afschrijven" onsubmit="this.querySelector('button').disabled = true">
     <input type="hidden" name="rekening" value="{{ v.rekening }}"><input type="hidden" name="met_btw" value="{{ '1' if met_btw else '0' }}">
+    <input type="hidden" name="soort" value="{{ v.soort_afboeking }}">
     <input type="hidden" name="reden" value="{{ reden }}">
     <button class="knop vol" type="submit">Akkoord: creditnota boeken in Exact</button>
   </form>
