@@ -223,7 +223,7 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "exact_stam", "exact_regels",
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
@@ -679,6 +679,26 @@ def test_bankregel_open_of_verwerkt(klant, exact):
         stukken.bewaar(c, sid, status="geboekt", exact_boekstuk=26600294, gelezen={"tegenpartij": {"naam": "KPN"}, "factuurnummer": "F-DUBBEL"})
     pagina = klant.get("/administratie/betalingen", headers=KOP).text
     assert "Mogelijk dubbel in de kosten (1)" in pagina and "26600294" in pagina and "ExactOnlineNL" not in pagina
+    # 'Is niet dubbel': de melding verdwijnt voor deze betaling. Een latere betaling van hetzelfde bedrag bij de factuur die nog
+    # openstaat, wordt wel gemeld; een betaling van voor de factuurdatum niet.
+    klant.post(f"/administratie/betaling/{per_naam['parkeren2']}/niet-dubbel", headers=FORM, data={"boekstuk": "26600294"})
+    with _c() as c:
+        assert betalingen.dubbel_geboekt(c) == []
+        inkoop = next(r["sleutel"] for r in c.execute("SELECT sleutel FROM exact_stam WHERE soort = 'dagboek' AND gegevens->>'Type' = '22'"))
+        ms = int(dt.datetime.combine(vandaag, dt.time(), dt.timezone.utc).timestamp() * 1000)
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_inkoop', '55', %s)", (json.dumps(
+            {"HID": 55, "AccountName": "Q-Park Nederland", "Amount": -15.40, "EntryNumber": 26600294, "YourRef": "F-DUBBEL", "JournalCode": inkoop,
+             "InvoiceDate": f"/Date({ms})/"}),))
+        assert betalingen.dubbel_geboekt(c) == []
+        for dagen, nr in ((-3, 1), (10, 2)):
+            for rek, bedrag, x in (("4600", 15.40, 1), ("11004", -15.40, 2)):
+                c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                             VALUES (%s, %s, %s, '24', %s, %s, %s, 'Q-Park betaling', %s)""",
+                          (f"00000000-0000-0000-0077-00000000{nr:02d}{x:02d}", f"00000000-0000-0000-0077-0000000000{nr:02d}",
+                           vandaag + dt.timedelta(days=dagen), 26240700 + nr, x, rek, bedrag))
+        d = betalingen.dubbel_geboekt(c)
+        assert [(x["bank_boekstuk"], x["exact_boekstuk"], x["id"]) for x in d] == [(26240702, "26600294", sid)]
+    assert "Is niet dubbel" in klant.get("/administratie/betalingen", headers=KOP).text
     assert klant.get("/administratie", headers=KOP).status_code == 200
 
 

@@ -16,12 +16,15 @@
 <section class="kaart" id="dubbel">
   <h2>Mogelijk dubbel in de kosten ({{ dubbel | length }})</h2>
   <p class="noot">Bij deze betalingen is een factuur geboekt, maar Exact had de betaling zelf al direct als kosten verwerkt. Zet in Exact de
-    bankregel om naar Crediteuren en letter hem af tegen de factuur; dan staan de kosten er één keer. Vraag Claude om dat te doen.</p>
+    bankregel om naar Crediteuren en letter hem af tegen de factuur; dan staan de kosten er één keer. Vraag Claude om dat te doen.
+    Is de betaling voor iets anders dan de factuur, bijvoorbeeld een andere maand? Klik dan op Is niet dubbel.</p>
   <table class="tabel">
-    <tr><th>Betaling</th><th class="getal">Bedrag</th><th>Staat al op</th><th>Factuur</th></tr>
+    <tr><th>Betaling</th><th class="getal">Bedrag</th><th>Staat al op</th><th>Factuur</th><th></th></tr>
     {% for d in dubbel %}<tr><td>{{ d.datum.strftime('%d-%m-%Y') }}, boekstuk {{ d.bank_boekstuk }}</td><td class="getal">{{ euro(d.bedrag) }}</td>
       <td>{% for k, n in d.rekeningen %}{{ k }} {{ n }}{{ ', ' if not loop.last }}{% endfor %}</td>
-      <td><a href="/administratie/stuk/{{ d.id }}">{{ d.naam }} {{ d.nummer or '' }}</a>, boekstuk {{ d.exact_boekstuk }}</td></tr>{% endfor %}
+      <td>{% if d.id %}<a href="/administratie/stuk/{{ d.id }}">{{ d.naam }} {{ d.nummer or '' }}</a>{% else %}{{ d.naam }} {{ d.nummer or '' }}{% endif %}, boekstuk {{ d.exact_boekstuk }}</td>
+      <td><form method="post" action="/administratie/betaling/{{ d.regel }}/niet-dubbel"><input type="hidden" name="boekstuk" value="{{ d.exact_boekstuk }}">
+        <button class="knop" type="submit">Is niet dubbel</button></form></td></tr>{% endfor %}
   </table>
 </section>
 {% endif %}

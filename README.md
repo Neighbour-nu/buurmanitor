@@ -219,6 +219,8 @@ Wanneer een bankregel "open" is: Exact boekt elke mutatie met twee regels, de ba
 tegenrekening, op "nog te matchen" of vraagposten, of op crediteuren of debiteuren zolang de betaling zelf nog in de
 openstaande posten staat. Direct op kosten, rekening-courant of kruisposten, of afgeletterd tegen een factuur: verwerkt.
 Is er een factuur geboekt bij een betaling die al direct op kosten stond, dan staat hij onder "Mogelijk dubbel in de kosten".
+Dat geldt ook als er nog een inkoopfactuur openstaat met hetzelfde bedrag en dezelfde naam, van op of voor de betaaldatum.
+Met "Is niet dubbel" verdwijnt de melding voor die combinatie van betaling en factuur (tabel `adm_niet_dubbel`).
 
 Loonjournaalposten boekt Buurmanitor niet: die verwerkt de accountant (ZAAM) aan het eind van het jaar in Exact.
 

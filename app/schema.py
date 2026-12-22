@@ -1028,6 +1028,12 @@ MIGRATIES = [
         betaler text NOT NULL DEFAULT '',
         moment timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (hid, bron, ref))""",
+    # 'Is niet dubbel': deze bankbetaling (die direct op kosten staat) en deze geboekte factuur zijn twee verschillende dingen.
+    """CREATE TABLE IF NOT EXISTS adm_niet_dubbel (
+        regel text NOT NULL,
+        boekstuk text NOT NULL,
+        moment timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (regel, boekstuk))""",
     # Over welke maanden de btw-aangifte al is ingediend (door Martijn aangevinkt, of gezien aan een teruggaaf).
     """CREATE TABLE IF NOT EXISTS adm_btw_ingediend (
         jaar int NOT NULL,

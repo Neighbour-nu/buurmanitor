@@ -331,6 +331,20 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
         redenen=betalingen.REDENEN))
 
 
+@router.post("/administratie/betaling/{regel}/niet-dubbel")
+async def betaling_niet_dubbel(request: Request, regel: str):
+    """Deze betaling en deze factuur zijn twee verschillende dingen (bijvoorbeeld de premie van december en die van januari)."""
+    controleer_herkomst(request)
+    regel = _regel_id(regel)
+    boekstuk = str((await request.form()).get("boekstuk") or "")
+    if not boekstuk.isdigit():
+        raise HTTPException(400)
+    with db.pool.connection() as c:
+        c.execute("INSERT INTO adm_niet_dubbel (regel, boekstuk) VALUES (%s, %s) ON CONFLICT DO NOTHING", (regel, boekstuk))
+        stukken.log(c, None, f"betaling {regel} en boekstuk {boekstuk}: niet dubbel", "scherm")
+    return _naar("/administratie/betalingen", melding=f"Boekstuk {boekstuk} is niet dubbel met deze betaling. De melding is weg.")
+
+
 @router.post("/administratie/btw-ingediend")
 async def btw_ingediend(request: Request):
     """Martijn vinkt aan dat de btw-aangifte over een maand is ingediend (of zet dat terug)."""

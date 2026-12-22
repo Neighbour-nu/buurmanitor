@@ -13,7 +13,7 @@ import re
 from decimal import Decimal
 
 from ..kern import config
-from . import btw, ophalen
+from . import api, btw, ophalen
 from . import voorstel as vs
 
 GEEN_FACTUUR = re.compile(r"belastingdienst|salaris|neighbour holding|m\.?\s?j\.?\s?h\.? buurman|settlement payout|spaarrekening|"
@@ -201,15 +201,53 @@ def al_als_kosten(c, regel_id):
 
 
 def dubbel_geboekt(c):
-    """Facturen die Buurmanitor boekte bij een betaling die in Exact al direct op een kostenrekening stond."""
+    """Kosten die waarschijnlijk twee keer in Exact staan: de bankbetaling staat direct op een kostenrekening, en er is ook een
+    factuur geboekt. Twee manieren om dat te zien: Buurmanitor boekte de factuur bij die betaling, of er staat nog een
+    inkoopfactuur open met hetzelfde bedrag en dezelfde naam, met een factuurdatum op of voor de betaling.
+    Wat Martijn op 'Is niet dubbel' heeft gezet, komt niet terug."""
+    nee = {(r["regel"], r["boekstuk"]) for r in c.execute("SELECT regel, boekstuk FROM adm_niet_dubbel")}
     uit = []
     for s in c.execute("""SELECT id, ref, exact_boekstuk, gelezen->'tegenpartij'->>'naam' AS naam, gelezen->>'factuurnummer' AS nummer
                           FROM adm_stukken WHERE ref LIKE 'bank:%%' AND status IN ('geboekt', 'controle') ORDER BY id DESC""").fetchall():
         regel = s["ref"].removeprefix("bank:")
+        if (regel, str(s["exact_boekstuk"])) in nee:
+            continue
         rekeningen = al_als_kosten(c, regel)
         if rekeningen:
             r = next(iter(ophalen.bank_regels(c, regel)))
-            uit.append(dict(s, rekeningen=rekeningen, datum=r["datum"], bedrag=abs(r["bedrag"]), bank_boekstuk=r["boekstuk"]))
+            uit.append(dict(s, regel=regel, rekeningen=rekeningen, datum=r["datum"], bedrag=abs(r["bedrag"]), bank_boekstuk=r["boekstuk"]))
+    gezien = {u["regel"] for u in uit} | {str(u["exact_boekstuk"]) for u in uit}
+    posten = [p for p in _open_posten(c, "open_inkoop") if str(p.get("EntryNumber")) not in gezien]
+    if not posten:
+        return uit
+    for r in ophalen.bank_regels(c):
+        if not r["bedrag"] or r["bedrag"] > 0 or str(r["id"]) in gezien:
+            continue
+        for p in open_bij_kosten(r, posten):
+            nr = str(p.get("EntryNumber"))
+            if nr in gezien or (str(r["id"]), nr) in nee:
+                continue
+            rekeningen = al_als_kosten(c, str(r["id"]))
+            if rekeningen:
+                stuk = c.execute("SELECT id FROM adm_stukken WHERE exact_boekstuk::text = %s ORDER BY id DESC LIMIT 1", (nr,)).fetchone()
+                uit.append({"id": stuk["id"] if stuk else None, "naam": p.get("AccountName"), "nummer": factuurnummer(p), "exact_boekstuk": nr,
+                            "regel": str(r["id"]), "rekeningen": rekeningen, "datum": r["datum"], "bedrag": abs(r["bedrag"]),
+                            "bank_boekstuk": r["boekstuk"]})
+                gezien.add(nr)
+            break
+    return uit
+
+
+def open_bij_kosten(r, posten):
+    """Openstaande inkoopfacturen die bij deze betaling lijken te horen: zelfde bedrag, zelfde naam, en betaald op of na de
+    factuurdatum (hooguit 120 dagen later). Pure functie."""
+    bedrag, woorden = abs(Decimal(str(r["bedrag"]))), _woorden(f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}")
+    uit = []
+    for p in posten:
+        datum = api.datum(p.get("InvoiceDate"))
+        if (abs(abs(Decimal(str(p.get("Amount") or 0))) - bedrag) <= CENT and woorden & _woorden(p.get("AccountName"))
+                and datum and 0 <= (r["datum"] - datum.date()).days <= 120):
+            uit.append(p)
     return uit
 
 
