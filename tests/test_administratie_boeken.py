@@ -829,3 +829,14 @@ def test_verkoopfactuur_mollie_en_afschrijven(klant, exact):
     r = klant.post("/administratie/debiteuren/11/terug", headers=FORM, follow_redirects=False)
     assert "draai je in Exact terug" in urllib.parse.unquote_plus(r.headers["location"])
     assert "Gekoppeld of afgeschreven" in klant.get("/administratie/debiteuren", headers=KOP).text
+
+
+def test_kandidaten_mollie_en_bank_door_elkaar():
+    from app.exact import debiteuren  # pylint: disable=import-outside-toplevel
+    f = {"klant": "Jan Jansen", "nummer": "26700300", "open": Decimal("36.65")}
+    mollie = [{"id": "tr_1", "bedrag": Decimal("36.65"), "omschrijving": "Boek", "moment": dt.datetime(2026, 12, 1, 23, 30, tzinfo=dt.timezone.utc),
+               "gegevens": {"details": {"consumerName": "J. Jansen"}, "metadata": ["x"]}}]
+    bank = [{"id": 7, "bedrag": Decimal("36.65"), "datum": dt.date(2026, 11, 30), "relatie_naam": "Jansen", "omschrijving": "26700300"}]
+    uit = debiteuren.kandidaten_betaling(f, mollie, bank, set())
+    assert [k["bron"] for k in uit] == ["bank", "mollie"] and uit[1]["datum"] == dt.date(2026, 12, 2)
+    assert debiteuren.kandidaten_betaling(f, mollie, bank, {"mollie:tr_1", "bank:7"}) == []

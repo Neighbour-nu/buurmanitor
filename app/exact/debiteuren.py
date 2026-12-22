@@ -120,8 +120,10 @@ def kandidaten_betaling(f, mollie, bank, gebruikt):
         naam = ((g.get("details") or {}).get("consumerName") or "")
         tekst = f"{m['omschrijving']} {naam} {json_tekst(g.get('metadata'))}"
         score = (2 if f["nummer"] and f["nummer"] in tekst else 0) + (1 if klant & _woorden(tekst) else 0)
-        uit.append({"bron": "mollie", "ref": m["id"], "datum": m["moment"], "bedrag": m["bedrag"], "score": score,
-                    "tekst": f"Mollie {m['moment']:%d-%m-%Y}: {m['omschrijving'][:60]}" + (f" ({naam})" if naam else "")})
+        moment = m["moment"].astimezone(config.TZ) if isinstance(m["moment"], dt.datetime) else m["moment"]
+        dag = moment.date() if isinstance(moment, dt.datetime) else moment
+        uit.append({"bron": "mollie", "ref": m["id"], "datum": dag, "bedrag": m["bedrag"], "score": score,
+                    "tekst": f"Mollie {dag:%d-%m-%Y}: {m['omschrijving'][:60]}" + (f" ({naam})" if naam else "")})
     for b in bank:
         if f"bank:{b['id']}" in gebruikt or abs(Decimal(str(b["bedrag"])) - f["open"]) > CENT:
             continue
