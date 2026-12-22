@@ -66,13 +66,19 @@
 
 <section class="kaart" id="btw">
   <h2>{% if alles %}Btw-aangiften {{ jaar }}{% else %}Btw-aangiften van de laatste drie maanden{% endif %}</h2>
-  <p class="noot">Uit de boekingen in Exact, op boekperiode. Aangiften die je nog moet indienen staan open; klik op een maand om hem open of dicht te doen.</p>
+  <p class="noot">Uit de boekingen in Exact, op boekperiode. Aangiften die je nog moet indienen staan open; klik op een maand om hem open of dicht te doen.
+    Upload na het indienen de pdf van de Belastingdienst; Buurmanitor zet hem zelf bij de juiste maand.</p>
+  <form method="post" action="/administratie/aangifte/pdf" enctype="multipart/form-data" class="knoppenrij">
+    <input type="file" name="bestand" accept=".pdf,application/pdf" aria-label="Pdf van de verzonden aangifte">
+    <button class="knop" type="submit">Ingediende aangifte inlezen</button>
+  </form>
   {% for m in vergelijking %}
   <details class="btwmaand"{% if not m.ingediend %} open{% endif %}>
     <summary>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }} {{ m.jaar }}
       {% if m.ingediend %}<span class="label groen">ingediend</span>{% elif m.loopt %}<span class="label">loopt nog</span>{% else %}<span class="label rood">nog indienen</span>{% endif %}</summary>
     <p><a href="/administratie/btw/{{ m.jaar }}/{{ m.maand }}">Alle regels bekijken</a> ·
-      <a href="/administratie/aangifte/{{ m.jaar }}/{{ m.maand }}">{{ 'Ingediende aangifte' if m.ingediend else 'Aangifte invullen' }}</a></p>
+      <a href="/administratie/aangifte/{{ m.jaar }}/{{ m.maand }}">{{ 'Ingediende aangifte' if m.ingediend else 'Aangifte invullen' }}</a>
+      {% if m.pdf %}· <a href="/administratie/aangifte/{{ m.jaar }}/{{ m.maand }}/pdf" target="_blank" rel="noopener">Pdf</a>{% endif %}</p>
     <table class="tabel btwtabel">
       <tr><th>Post</th><th class="getal">Bedrag</th></tr>
       {% for r in m.regels %}<tr{% if loop.last %} class="saldo"{% endif %}><td>{% if loop.last %}{{ 'Terug te krijgen' if r.buurmanitor < 0 else 'Te betalen' }}{% else %}{{ r.post }}{% endif %}</td>

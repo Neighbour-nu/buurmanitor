@@ -1048,6 +1048,10 @@ MIGRATIES = [
         cijfers jsonb NOT NULL,
         moment timestamptz NOT NULL DEFAULT now(),
         PRIMARY KEY (jaar, maand))""",
+    # De kopie van de verzonden aangifte (pdf van Mijn Belastingdienst Zakelijk) en het aangiftenummer dat erop staat.
+    "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS kenmerk text NOT NULL DEFAULT ''",
+    "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS bestandsnaam text NOT NULL DEFAULT ''",
+    "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS pdf bytea",
     # Bedragen die bovenop de boekingen van de maand in een aangifte gaan: een correctie op een eerdere maand (van_jaar en
     # van_maand gevuld) of een eigen regel (bijvoorbeeld privégebruik auto in december).
     """CREATE TABLE IF NOT EXISTS adm_aangifte_extra (

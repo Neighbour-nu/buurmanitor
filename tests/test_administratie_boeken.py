@@ -1034,6 +1034,56 @@ def test_aangifte_invullen(klant, exact):
         c.execute("DELETE FROM adm_btw_ingediend")
 
 
+def _aangifte_pdf(regels, tijdvak="01-11-2026 t/m 30-11-2026", kop="Verzonden: Btw aangifte", naam="Neighbour Holding B.V."):
+    from app.exact import stripe_boeken  # pylint: disable=import-outside-toplevel
+    tekst = [kop, naam, "BTW-aangifte " + tijdvak, "Pagina 1 van 2", "Aangiftenummer 123B01", "Tijdvak " + tijdvak, *regels]
+    return stripe_boeken.pdf([[(40, 800 - 16 * i, 10, False, t) for i, t in enumerate(tekst)]])
+
+
+REGELS = ["Rubriek 1: Prestaties binnenland", "Omzet Btw", "1a. Leveringen/diensten belast met hoog tarief € 1.963 € 412",
+          "1b. Leveringen/diensten belast met laag tarief € 169 € 15", "1e. Leveringen/diensten belast met 0% of niet bij u belast € -3",
+          "Rubriek 4: Prestaties vanuit het buitenland aan u verricht", "4a. Leveringen/diensten uit landen buiten de EU € 116 € 24",
+          "Rubriek 5: Voorbelasting en eindtotaal", "5a. Verschuldigde btw € 451", "5b. Voorbelasting € 2.091", "Totaal -", "€ -1.640",
+          "Totaal te ontvangen € 1.640"]
+
+
+def test_aangifte_pdf(klant, exact):
+    from app.exact import aangifte  # pylint: disable=import-outside-toplevel
+    a = aangifte.lees_pdf(_aangifte_pdf(REGELS))
+    assert (a["jaar"], a["maand"], a["kenmerk"]) == (2026, 11, "123B01")
+    assert a["cijfers"]["1a"] == {"omzet": 1963, "btw": 412} and a["cijfers"]["1e"]["omzet"] == -3 and a["cijfers"]["4a"]["btw"] == 24
+    assert aangifte.totalen(a["cijfers"]) == {"5a": 451, "5b": 2091, "saldo": -1640}
+    # alleen btw bij privégebruik, en betalen
+    b = aangifte.lees_pdf(_aangifte_pdf(["1d. Privégebruik € 2.940", "5a. Verschuldigde btw € 2.940", "5b. Voorbelasting € 940", "Totaal te betalen € 2.000"]))
+    assert b["cijfers"]["1d"] == {"omzet": 0, "btw": 2940}
+    for data, tekst in [(b"geen pdf", "niet als pdf"), (_aangifte_pdf(REGELS, kop="Concept: Btw aangifte"), "verzonden"),
+                        (_aangifte_pdf(REGELS, tijdvak="01-10-2026 t/m 31-12-2026"), "één maand"),
+                        (_aangifte_pdf([r.replace("€ 412", "€ 413") for r in REGELS]), "tellen niet op")]:
+        with pytest.raises(aangifte.AangifteFout, match=tekst):
+            aangifte.lees_pdf(data)
+
+    def upload(data):
+        r = klant.post("/administratie/aangifte/pdf", headers=FORM, files={"bestand": ("aangifte.pdf", data, "application/pdf")}, follow_redirects=False)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    assert "niet van Neighbour" in upload(_aangifte_pdf(REGELS, naam="Ander Bedrijf B.V."))
+    with _c() as c:
+        goed = {r: dict(v) for r, v in a["cijfers"].items()}
+        goed["4a"], goed["4b"] = goed["4b"], goed["4a"]
+        aangifte.indienen(c, 2026, 11, goed)  # Buurmanitor had 4b
+    waar = upload(_aangifte_pdf(REGELS))
+    assert waar.startswith("/administratie/aangifte/2026/11?") and "4a: btw 24 in plaats van 0" in waar and "4b: omzet 0 in plaats van 116" in waar
+    assert "Alle bedragen kloppen" in upload(_aangifte_pdf(REGELS))
+    with _c() as c:
+        assert aangifte.ingediend(c, 2026, 11)["cijfers"]["4a"] == {"omzet": 116, "btw": 24}
+    pagina = klant.get("/administratie/aangifte/2026/11", headers=KOP).text
+    assert "Ingediende aangifte (pdf)" in pagina and "123B01" in pagina
+    r = klant.get("/administratie/aangifte/2026/11/pdf", headers=KOP)
+    assert r.content.startswith(b"%PDF") and klant.get("/administratie/aangifte/2026/9/pdf", headers=KOP).status_code == 404
+    assert "Ingediende aangifte inlezen" in klant.get("/administratie", headers=KOP).text
+    with _c() as c:
+        c.execute("DELETE FROM adm_btw_ingediend")
+
+
 def test_verkoopfacturen_en_koppelen(klant, exact):
     from app.exact import (  # pylint: disable=import-outside-toplevel
         betalingen,

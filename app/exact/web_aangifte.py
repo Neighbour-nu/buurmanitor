@@ -1,15 +1,16 @@
 """Het scherm 'Btw-aangifte invullen': welke bedragen in welk vak bij Mijn Belastingdienst Zakelijk."""
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
 from . import aangifte, betalingen
 
 router = APIRouter(prefix="/administratie/aangifte")
+MAX_PDF = 5 * 1024 * 1024
 
 
 def _naar(jaar, maand, **melding):
@@ -42,6 +43,40 @@ def bedrag(tekst):
 def volgende():
     with db.pool.connection() as c:
         return _naar(*betalingen.periode(c)["volgende"])
+
+
+@router.post("/pdf")
+async def pdf_uploaden(request: Request):
+    """De kopie van een verzonden aangifte. De maand staat in de pdf zelf."""
+    controleer_herkomst(request)
+    bestand = (await request.form()).get("bestand")
+
+    def fout(tekst):
+        return RedirectResponse("/administratie?" + urlencode({"fout": tekst}) + "#btw", status_code=303)
+    if not bestand or not getattr(bestand, "filename", ""):
+        return fout("Kies eerst de pdf van je aangifte.")
+    data = await bestand.read()
+    if len(data) > MAX_PDF:
+        return fout("Dat bestand is te groot voor een btw-aangifte.")
+    try:
+        with db.pool.connection() as c:
+            jaar, maand, anders = aangifte.uit_pdf(c, data, bestand.filename)
+    except aangifte.AangifteFout as e:
+        return fout(str(e))
+    if anders:
+        return _naar(jaar, maand, melding="Ingelezen en vastgelegd.", fout="Ingediend is iets anders dan Buurmanitor had. " + "; ".join(anders)
+                     + ". Wat niet klopt met Exact, zie je bij de volgende aangifte als correctie.")
+    return _naar(jaar, maand, melding="Ingelezen en vastgelegd. Alle bedragen kloppen met die van Buurmanitor.")
+
+
+@router.get("/{jaar}/{maand}/pdf")
+def pdf(jaar: int, maand: int):
+    with db.pool.connection() as c:
+        r = c.execute("SELECT pdf, bestandsnaam FROM adm_aangifte WHERE jaar = %s AND maand = %s", (jaar, maand)).fetchone()
+    if not r or r["pdf"] is None:
+        raise HTTPException(404)
+    return Response(bytes(r["pdf"]), media_type="application/pdf", headers={
+        "Content-Disposition": f"inline; filename*=UTF-8''{quote(r['bestandsnaam'] or 'btw-aangifte.pdf')}", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/{jaar}/{maand}", response_class=HTMLResponse)

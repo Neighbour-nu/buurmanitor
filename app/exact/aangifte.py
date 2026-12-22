@@ -4,12 +4,14 @@
 - Extra: correcties op eerdere maanden (na het indienen is er nog iets geboekt of gewijzigd) en eigen regels, zoals privégebruik auto
   in december. Een correctie van hooguit 1.000 euro btw mag in de eerstvolgende aangifte; daarboven moet een suppletie.
 - Afronden op hele euro's, in eigen voordeel: omzet en verschuldigde btw naar beneden, voorbelasting naar boven.
-- Na het indienen wordt bewaard wat er is ingevuld. Daartegen worden latere wijzigingen in Exact afgezet.
+- Na het indienen wordt bewaard wat er is ingevuld, het liefst uit de pdf van de Belastingdienst zelf. Daartegen worden latere wijzigingen in Exact afgezet.
 """
 import calendar
 import datetime as dt
+import io
 import json
 import math
+import re
 from decimal import Decimal
 
 from . import betalingen, btw, ophalen, stripe, stripe_boeken, stukken
@@ -184,6 +186,78 @@ def berekend(c, jaar, maand):
     return uit
 
 
+def lees_pdf(data):
+    """De kopie van een verzonden aangifte uit Mijn Belastingdienst Zakelijk: {jaar, maand, cijfers, kenmerk, tekst}.
+    De bedragen moeten optellen tot 5a en het eindtotaal; anders een AangifteFout. Pure functie."""
+    try:
+        from pypdf import PdfReader  # pylint: disable=import-outside-toplevel
+        tekst = "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages).replace("\u00a0", " ")
+    except Exception as e:  # noqa: BLE001 (kapot of ander bestand)
+        raise AangifteFout("Dit bestand kan ik niet als pdf lezen.") from e
+    tijdvak = re.search(r"Tijdvak\s+(\d\d)-(\d\d)-(\d{4})\s+t/m\s+(\d\d)-(\d\d)-(\d{4})", tekst)
+    if not re.search(r"btw[- ]?\s*aangifte", tekst, re.I) or not tijdvak:
+        raise AangifteFout("Dit lijkt geen btw-aangifte van Mijn Belastingdienst Zakelijk.")
+    if not re.search(r"Verzonden:\s*Btw", tekst, re.I):
+        raise AangifteFout("Op deze pdf staat niet dat de aangifte verzonden is. Download de kopie nadat je hem hebt verzonden.")
+    d1, m1, j1, d2, m2, j2 = (int(x) for x in tijdvak.groups())
+    if (m1, j1) != (m2, j2) or d1 != 1 or not 1 <= m1 <= 12 or d2 != calendar.monthrange(j1, m1)[1]:
+        raise AangifteFout("Deze aangifte gaat niet over precies één maand.")
+    gevonden = {}
+    for stuk in re.split(r"(?m)^(?=[1-5][a-e]\.\s)", tekst)[1:]:
+        stuk = re.split(r"(?m)^(?:Rubriek|Totaal|Pagina|BTW-aangifte)\b", stuk)[0]
+        gevonden[stuk[:2]] = [int(x.replace(".", "")) for x in re.findall(r"€\s*(-?\d[\d.]*)", stuk)]
+    totaal = re.search(r"Totaal te (ontvangen|betalen)\s*€\s*(-?[\d.]+)", tekst)
+    if not gevonden.get("5a") or not totaal:
+        raise AangifteFout("Ik kan de bedragen op deze pdf niet vinden.")
+    cijfers, enkel = {r: {"omzet": 0, "btw": 0} for r in RUBRIEKEN}, []
+    for r, bedragen in gevonden.items():
+        if r not in cijfers or not bedragen:
+            continue
+        if r == "5b":
+            cijfers[r]["btw"] = bedragen[0]
+        elif r not in MET_BTW:
+            cijfers[r]["omzet"] = bedragen[0]
+        elif len(bedragen) > 1:
+            cijfers[r] = {"omzet": bedragen[0], "btw": bedragen[1]}
+        else:
+            enkel.append(r)
+            cijfers[r]["omzet"] = bedragen[0]
+    if len(enkel) == 1 and totalen(cijfers)["5a"] != gevonden["5a"][0]:  # alleen de btw-kolom ingevuld
+        r = enkel[0]
+        cijfers[r] = {"omzet": 0, "btw": cijfers[r]["omzet"]}
+    saldo = int(totaal.group(2).replace(".", "")) * (-1 if totaal.group(1) == "ontvangen" else 1)
+    t = totalen(cijfers)
+    if t["5a"] != gevonden["5a"][0] or t["saldo"] != saldo:
+        raise AangifteFout("De bedragen die ik op deze pdf lees, tellen niet op tot het totaal. Vul ze met de hand in.")
+    kenmerk = re.search(r"Aangiftenummer\s+(\S+)", tekst)
+    return {"jaar": j1, "maand": m1, "cijfers": cijfers, "kenmerk": kenmerk.group(1) if kenmerk else "", "tekst": tekst}
+
+
+def verschillen(verwacht, echt):
+    """In welke vakken is iets anders ingevuld dan verwacht: ['4a: omzet 116 in plaats van 0', ...]. Pure functie."""
+    uit = []
+    for r in RUBRIEKEN:
+        for k in ("omzet", "btw"):
+            if verwacht[r][k] != echt[r][k]:
+                uit.append(f"{r}: {k} {echt[r][k]} in plaats van {verwacht[r][k]}")
+    return uit
+
+
+def uit_pdf(c, data, bestandsnaam):
+    """Een verzonden aangifte vastleggen uit de pdf. Geeft (jaar, maand, verschillen met wat Buurmanitor had)."""
+    a = lees_pdf(data)
+    k = c.execute("SELECT divisie_naam FROM exact_koppeling WHERE id = 1").fetchone()
+    if k and k["divisie_naam"] and re.sub(r"\W", "", k["divisie_naam"]).lower() not in re.sub(r"\W", "", a["tekst"]).lower():
+        raise AangifteFout(f"Deze aangifte is niet van {k['divisie_naam']}.")
+    jaar, maand = a["jaar"], a["maand"]
+    was = ingediend(c, jaar, maand)
+    anders = verschillen(afronden(was["cijfers"] if was else berekend(c, jaar, maand)), a["cijfers"])
+    indienen(c, jaar, maand, a["cijfers"])
+    c.execute("UPDATE adm_aangifte SET pdf = %s, bestandsnaam = %s, kenmerk = %s WHERE jaar = %s AND maand = %s",
+              (data, bestandsnaam[:200], a["kenmerk"][:60], jaar, maand))
+    return jaar, maand, anders
+
+
 def indienen(c, jaar, maand, cijfers=None):
     """Vastleggen wat er bij de Belastingdienst is ingevuld. Zonder cijfers: wat Petra opgaf, anders wat Buurmanitor uitrekent."""
     if cijfers is None:
@@ -266,7 +340,7 @@ def controles(c, jaar, maand, cijfers):
 
 def scherm(c, jaar, maand):
     """Alles voor het invulscherm."""
-    vast = c.execute("SELECT 1 FROM adm_aangifte WHERE jaar = %s AND maand = %s", (jaar, maand)).fetchone()
+    vast = c.execute("SELECT kenmerk, bestandsnaam, pdf IS NOT NULL AS pdf FROM adm_aangifte WHERE jaar = %s AND maand = %s", (jaar, maand)).fetchone()
     was = ingediend(c, jaar, maand)
     gedaan = bool(vast) or (jaar, maand) <= betalingen.periode(c)["laatst"]
     precies = berekend(c, jaar, maand)
@@ -278,7 +352,7 @@ def scherm(c, jaar, maand):
     vorige_was, vorige_bank = (None, None) if gedaan else (ingediend(c, *vorig), bankbedrag(c, *vorig))
     vorige_saldo = totalen(afronden(vorige_was["cijfers"]))["saldo"] if vorige_was else None
     return {"jaar": jaar, "maand": maand, "naam": naam(jaar, maand), "velden": VELDEN, "cijfers": cijfers, "precies": precies, "totalen": t,
-            "extras": extras(c, jaar, maand), "vast": bool(vast), "gedaan": gedaan, "bron": was["bron"] if was and gedaan else "",
+            "extras": extras(c, jaar, maand), "vast": bool(vast), "pdf": bool(vast and vast["pdf"]), "kenmerk": vast["kenmerk"] if vast else "", "gedaan": gedaan, "bron": was["bron"] if was and gedaan else "",
             "moment": was["moment"] if was else None, "correcties": [] if gedaan else correcties(c, jaar, maand),
             "controles": [] if gedaan else controles(c, jaar, maand, cijfers), "uiterlijk": dt.date(j, m, calendar.monthrange(j, m)[1]),
             "bank": bank, "bank_anders": bank is not None and abs(bank - t["saldo"]) > 3,

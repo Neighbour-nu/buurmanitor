@@ -63,9 +63,11 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
             per_jaar = {j: {r["maand"]: r for r in btw.vergelijking(c, j)} for j in sorted({j for j, _ in maanden})}
             vergelijking = [dict(per_jaar[j][m], jaar=j) for j, m in maanden if m in per_jaar[j]]
         laatst, nu = betalingen.periode(c)["laatst"], dt.datetime.now(config.TZ)
+        pdfs = {(r["jaar"], r["maand"]) for r in c.execute("SELECT jaar, maand FROM adm_aangifte WHERE pdf IS NOT NULL")}
         for m in vergelijking:
             m["jaar"] = m.get("jaar") or jaar
             m["ingediend"], m["loopt"] = (m["jaar"], m["maand"]) <= laatst, (m["jaar"], m["maand"]) >= (nu.year, nu.month)
+            m["pdf"] = (m["jaar"], m["maand"]) in pdfs
         bank_alle = ophalen.bank_open(c)
         bank = bank_alle if alles else [r for r in bank_alle if r["datum"] >= start]
         dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access

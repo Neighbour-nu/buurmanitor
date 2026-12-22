@@ -99,10 +99,24 @@
 
 <section class="kaart" id="indienen">
   {% if a.vast %}
-  <h2>Toch nog niet ingediend?</h2>
+  <h2>Kopie van de Belastingdienst</h2>
+  {% if a.pdf %}<p><span class="label groen">bewaard</span> <a href="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/pdf" target="_blank" rel="noopener">Ingediende aangifte (pdf)</a>
+    {% if a.kenmerk %}<span class="noot">· aangiftenummer {{ a.kenmerk }}</span>{% endif %}</p>
+  {% else %}<p class="noot">Upload de pdf die je na het verzenden downloadt. Buurmanitor leest de bedragen uit en bewaart de pdf.</p>{% endif %}
+  <form method="post" action="/administratie/aangifte/pdf" enctype="multipart/form-data" class="knoppenrij">
+    <input type="file" name="bestand" accept=".pdf,application/pdf" aria-label="Pdf van de verzonden aangifte">
+    <button class="knop" type="submit">Pdf inlezen</button>
+  </form>
+  <h3>Toch nog niet ingediend?</h3>
   <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/terug"><button class="knop" type="submit">Terugzetten</button></form>
   {% else %}
   <h2>{{ 'Vastleggen wat je hebt ingevuld' if a.gedaan else '4. Ingediend? Leg het vast' }}</h2>
+  <p class="noot">Het makkelijkst: upload de pdf die je na het verzenden bij Mijn Belastingdienst Zakelijk downloadt. Buurmanitor leest de bedragen uit en bewaart de pdf.</p>
+  <form method="post" action="/administratie/aangifte/pdf" enctype="multipart/form-data" class="knoppenrij">
+    <input type="file" name="bestand" accept=".pdf,application/pdf" aria-label="Pdf van de verzonden aangifte">
+    <button class="knop vol" type="submit">Pdf inlezen</button>
+  </form>
+  <h3>Zonder pdf</h3>
   <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/ingediend">
     <p class="noot">Zo weet Buurmanitor wat er is opgegeven en ziet hij latere wijzigingen als correctie.</p>
     <details{% if a.gedaan %} open{% endif %}><summary>Ik heb iets anders ingevuld</summary>
@@ -112,7 +126,7 @@
           <td class="vul">{% if r != '5b' %}<input class="klein" type="text" inputmode="numeric" name="omzet_{{ r }}" value="{{ a.cijfers[r].omzet or '' }}" aria-label="Omzet {{ r }}">{% endif %}</td>
           <td class="vul">{% if r in met_btw %}<input class="klein" type="text" inputmode="numeric" name="btw_{{ r }}" value="{{ a.cijfers[r].btw or '' }}" aria-label="Btw {{ r }}">{% endif %}</td></tr>{% endfor %}
       </table></details>
-    <p><button class="knop vol" type="submit">{{ 'Vastleggen' if a.gedaan else 'Ik heb deze aangifte ingediend' }}</button></p>
+    <p><button class="knop" type="submit">{{ 'Vastleggen' if a.gedaan else 'Ik heb deze aangifte ingediend' }}</button></p>
   </form>
   {% endif %}
 </section>

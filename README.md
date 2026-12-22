@@ -192,7 +192,10 @@ Zakelijk invult: hele euro's, afgerond in zijn voordeel. Bovenaan staat wat eers
 die niet vers zijn). Is er na het indienen van een eerdere maand nog iets in Exact veranderd, dan staat dat er als correctie; tot
 en met 1.000 euro btw mag die mee, daarboven moet een suppletie. Na "Ik heb deze aangifte ingediend" bewaart Buurmanitor de
 cijfers (tabel `adm_aangifte`) en vergelijkt hij latere wijzigingen daarmee. Voor maanden van voor die tijd geldt Petra's Excel.
-Eigen regels en correcties staan in `adm_aangifte_extra`. Buurmanitor verstuurt zelf niets naar de Belastingdienst.
+Eigen regels en correcties staan in `adm_aangifte_extra`. De pdf
+die de Belastingdienst na het verzenden geeft, kan worden geüpload (op Administratie of bij de maand): Buurmanitor leest de
+maand en de bedragen eruit, controleert of ze optellen, meldt wat anders is dan verwacht en bewaart de pdf. Buurmanitor
+verstuurt zelf niets naar de Belastingdienst.
 
 ### Stukken aanleveren en boeken (fase 2 en 3)
 
