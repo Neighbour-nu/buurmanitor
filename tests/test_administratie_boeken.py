@@ -1080,3 +1080,30 @@ def test_stripe_uitbetalingen(klant, exact, monkeypatch):
     assert "Piet Paal" in tekst and "26240482" in tekst and "Keeperscongres: 2 kaarten" in tekst
     with _c() as c:
         c.execute("DELETE FROM stripe_uitbetaling")
+
+
+def test_stripe_ontbrekend_recht(monkeypatch):
+    import io  # pylint: disable=import-outside-toplevel
+
+    from app.exact import stripe  # pylint: disable=import-outside-toplevel
+    from app.kern import config  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(config, "STRIPE_SLEUTEL", "rk_live_geheim")
+    mag = {"bron": False, "payouts": False}
+
+    def nep(verzoek, timeout):
+        def weiger(recht):
+            tekst = f"The provided key 'rk_live_****heim' does not have the required permissions. Having the '{recht}' permission would allow this request to continue."
+            raise urllib.error.HTTPError(verzoek.full_url, 403, "x", {}, io.BytesIO(json.dumps({"error": {"message": tekst}}).encode()))
+        if "/payouts" in verzoek.full_url and not mag["payouts"]:
+            weiger("rak_payout_read")
+        if "expand" in verzoek.full_url:
+            weiger("rak_balance_transaction_source_read")
+        if "/charges/ch_1" in verzoek.full_url:
+            return json.dumps({"id": "ch_1", "description": "Kaart", "billing_details": {"name": "Piet Paal"}}).encode()
+        return json.dumps({"has_more": False, "data": [{"id": "txn_1", "type": "charge", "amount": 100, "fee": 1, "net": 99, "created": 1, "source": "ch_1"}]}).encode()
+    monkeypatch.setattr(stripe, "_open", nep)
+    with pytest.raises(stripe.GeenRecht) as e:
+        stripe._lees("/payouts")  # pylint: disable=protected-access
+    assert "Read) op Payouts." in str(e.value) and "heim" not in str(e.value)
+    assert stripe.regel(stripe._mutaties("po_1")[0])["naam"] == "Piet Paal"  # pylint: disable=protected-access
+    assert "gevraagd: /payouts" in stripe.recht_melding("", "/payouts")

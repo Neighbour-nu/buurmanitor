@@ -5,7 +5,8 @@ stort daarna een bedrag op de bank waarin meerdere kopers en de kosten verrekend
 welke betalingen hij bestaat, zoeken we de bankregel in Exact erbij en, als het kan, de bestelling in Ticket Tailor (die
 haalt de werkruimte ZEROHERO al op).
 
-Toegang met een beperkte sleutel (rk_live_...) met alleen leesrechten op Balance, Payouts en Charges. De sleutel staat in
+Toegang met een beperkte sleutel (rk_live_...) met alleen leesrechten op Balance, Balance transaction
+sources, Payouts en Charges. De sleutel staat in
 .env (STRIPE_SLEUTEL) en komt daar via deploy/administratie.sh. Bewaard wordt de naam van de koper, geen e-mailadres of
 kaartgegevens.
 """
@@ -13,6 +14,7 @@ import base64
 import datetime as dt
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -26,8 +28,28 @@ SOORTEN = {"charge": "betaling", "payment": "betaling", "refund": "terugbetaling
            "stripe_fee": "kosten Stripe", "application_fee": "kosten", "adjustment": "correctie"}
 
 
+# De namen van de rechten zoals ze in het Stripe-dashboard staan, bij de technische naam in de foutmelding van Stripe.
+RECHTEN = {"balance_read": "Balance", "payout_read": "Payouts", "charge_read": "Charges (heet ook Charges and Refunds)",
+           "balance_transaction_source_read": "Balance transaction sources"}
+
+
 class StripeFout(Exception):
     pass
+
+
+class GeenRecht(StripeFout):
+    pass
+
+
+def recht_melding(tekst, pad):
+    """Welk recht mist de sleutel? Stripe noemt het in de foutmelding; de sleutel zelf nemen we nooit over. Pure functie."""
+    namen = []
+    for r in re.findall(r"rak_(\w+)", tekst or ""):
+        kaal = r.removesuffix("_read").removesuffix("_write").replace("_", " ").capitalize()
+        namen.append(RECHTEN.get(r.replace("_write", "_read"), kaal))
+    if namen:
+        return f"de sleutel mist leesrecht (Read) op {' en '.join(dict.fromkeys(namen))}. Zet dat recht in Stripe aan bij deze sleutel."
+    return f"de sleutel mag dit niet lezen (gevraagd: {pad}). Controleer of Balance, Balance transaction sources, Payouts en Charges op Read staan."
 
 
 def _open(verzoek, timeout):
@@ -48,7 +70,11 @@ def _lees(pad, params=None):
             raise StripeFout("Stripe accepteert de sleutel niet. Maak een nieuwe beperkte sleutel en zet hem met "
                              "bash ~/buurmanitor/app/deploy/administratie.sh.") from e
         if e.code == 403:
-            raise StripeFout("de sleutel mag dit niet lezen: geef hem leesrecht op Balance, Payouts en Charges") from e
+            try:
+                uitleg = (json.loads(e.read()[:4000] or b"{}").get("error") or {}).get("message") or ""
+            except (ValueError, AttributeError):
+                uitleg = ""
+            raise GeenRecht(recht_melding(uitleg, pad)) from e
         raise StripeFout(f"Stripe gaf fout {e.code}.") from e
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
         raise StripeFout(f"Stripe is nu niet bereikbaar ({e}).") from e
@@ -86,6 +112,19 @@ def regel(t):
             "verwijzing": " ".join(str(v) for k, v in meta.items() if "order" in k.lower() or "ticket" in k.lower())[:200]}
 
 
+def _mutaties(payout):
+    """De saldomutaties van een uitbetaling met de betaling erbij. Mag de sleutel de bron niet in één keer meelezen, dan
+    halen we de betalingen los op."""
+    try:
+        return _alles("/balance_transactions", [("payout", payout), ("expand[]", "data.source")])
+    except GeenRecht:
+        uit = _alles("/balance_transactions", [("payout", payout)])  # mist Balance zelf, dan komt hier de echte melding
+        for t in uit:
+            if isinstance(t.get("source"), str) and t["source"].startswith(("ch_", "py_")):
+                t["source"] = _lees(f"/charges/{t['source']}")
+        return uit
+
+
 def ophalen(c):
     """Uitbetalingen vanaf 1 januari vorig jaar; daarna alleen vanaf twee weken voor de laatste. Geeft een korte uitslag."""
     r = c.execute("SELECT max(aankomst) AS m FROM stripe_uitbetaling").fetchone()
@@ -97,7 +136,7 @@ def ophalen(c):
         if p["id"] in klaar and p.get("status") == "paid":
             continue
         # alleen automatische uitbetalingen kan Stripe uitsplitsen; de uitbetaling zelf staat ook in de lijst
-        regels = [regel(t) for t in _alles("/balance_transactions", [("payout", p["id"]), ("expand[]", "data.source")])
+        regels = [regel(t) for t in _mutaties(p["id"])
                   if t.get("type") not in ("payout", "payout_failure", "payout_cancel")] if p.get("automatic", True) else []
         r = c.execute("""INSERT INTO stripe_uitbetaling (id, aankomst, bedrag, valuta, status, regels, compleet) VALUES (%s, %s, %s, %s, %s, %s, %s)
                          ON CONFLICT (id) DO UPDATE SET aankomst = EXCLUDED.aankomst, bedrag = EXCLUDED.bedrag, status = EXCLUDED.status,

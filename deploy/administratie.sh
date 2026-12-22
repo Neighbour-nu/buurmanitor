@@ -8,7 +8,7 @@
 # - Mollie: maak in het Mollie-dashboard een geavanceerd toegangstoken (begint met access_), API-modus Live, zonder
 #   profiel, met alleen deze rechten: payments.read, profiles.read, settlements.read, balances.read en invoices.read.
 # - Stripe: maak in het Stripe-dashboard (Developers > API keys) een beperkte sleutel (restricted key, begint met rk_live_)
-#   met alleen leesrecht (Read) op Balance, Payouts en Charges. De gewone geheime sleutel (sk_) weigert dit script.
+#   met alleen leesrecht (Read) op Balance, Balance transaction sources, Payouts en Charges. De gewone geheime sleutel (sk_) weigert dit script.
 # Geheimen zie je niet terwijl je ze plakt. Leeg laten (Enter) houdt de huidige waarde.
 set -euo pipefail
 BM=~/buurmanitor
