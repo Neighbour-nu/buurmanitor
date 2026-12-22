@@ -40,6 +40,11 @@
   <h2>Facturen ({{ o.facturen | length }})</h2>
   <p class="noot">Staat er "waarschijnlijk betaald", dan is er een ontvangst met hetzelfde bedrag die in Exact nog niet is afgeletterd: eerst
     nakijken voordat je iemand aanspreekt. De herinnering opent in je eigen mailprogramma; er wordt niets vanzelf verstuurd.</p>
+  {% if o.zeker %}
+  <form method="post" action="/administratie/debiteuren/koppel-zekere" class="knoppenrij">
+    <span>Bij {{ o.zeker }} {{ 'factuur' if o.zeker == 1 else 'facturen' }} kloppen het ordernummer en het bedrag precies met een betaling.</span>
+    <button class="knop vol" type="submit">Koppel {{ 'deze' if o.zeker == 1 else 'deze ' ~ o.zeker }}</button></form>
+  {% endif %}
   {% if o.facturen %}
   <table class="tabel">
     <tr><th>Klant</th><th>Factuur</th><th>Datum</th><th>Vervalt</th><th class="getal">Open</th><th>Stand</th><th></th></tr>
@@ -53,7 +58,8 @@
       <td>{% if f.credit %}<span class="label">creditnota</span>
         {% elif f.betaling %}<span class="label groen">{{ f.betaling }}</span>
         {% elif f.dagen > 0 %}<span class="label rood">{{ f.dagen }} dagen te laat</span>
-        {% else %}<span class="noot">nog {{ -f.dagen }} dagen</span>{% endif %}</td>
+        {% else %}<span class="noot">nog {{ -f.dagen }} dagen</span>{% endif %}
+        {% if f.mollie_stand %}<br><span class="noot">{{ f.mollie_stand }}</span>{% endif %}</td>
       <td>{% if not f.credit and f.dagen > 0 and not f.betaling %}<a class="knop" href="{{ f.mailto }}">Herinnering</a>{% endif %}
         {% if not f.credit %}<a class="knop" href="/administratie/debiteuren/{{ f.hid }}/afschrijven">Afschrijven</a>{% endif %}</td></tr>
     {% if f.kandidaten or f.verborgen %}

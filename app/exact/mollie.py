@@ -136,6 +136,20 @@ DELEN = [("betalingen", "betaling", _betalingen, _betaling),
          ("saldomutaties", "mutatie", lambda tot: _pagina_s("/balances/primary/transactions", "balance_transactions", tot=tot), _mutatie)]
 
 
+def historie(c, vanaf):
+    """Eenmalig oudere betalingen ophalen (standaard gaan we niet verder terug dan 1 januari vorig jaar), voor oude open
+    verkoopfacturen. De stand in exact_sync is de datum als negatief getal: hoe verder terug, hoe hoger. Geeft het aantal."""
+    dag = int(f"{vanaf:%Y%m%d}")
+    r = c.execute("SELECT stand FROM exact_sync WHERE bron = 'mollie_historie'").fetchone()
+    if r and -r["stand"] <= dag:
+        return 0
+    tot = dt.datetime(vanaf.year, vanaf.month, vanaf.day, tzinfo=dt.timezone.utc)
+    n = sum(_betaling(c, p) for p in _betalingen(tot))
+    c.execute("""INSERT INTO exact_sync (bron, stand, bijgewerkt) VALUES ('mollie_historie', %s, now())
+                 ON CONFLICT (bron) DO UPDATE SET stand = EXCLUDED.stand, bijgewerkt = now()""", (-dag,))
+    return n
+
+
 def ophalen(c):
     """Elk deel apart: mist het token één leesrecht, dan komt de rest toch binnen (en staat de fout erbij)."""
     delen, fouten = [], 0

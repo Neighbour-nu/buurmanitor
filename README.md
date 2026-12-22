@@ -253,6 +253,11 @@ klant voor het open bedrag, met dezelfde btw-code als de factuur (dan verlaagt h
 btw-correctie, op de rekening voor oninbare debiteuren. Factuur en creditnota letter je daarna in Exact af. Beide
 worden vastgelegd in `adm_debiteur` en tellen niet meer mee in de totalen.
 
+Facturen uit de webwinkel hebben als omschrijving het ordernummer ("2678") en Mollie noemt de betaling "Order 2678".
+Klopt dat nummer en het bedrag, dan is de match zeker ("Koppel deze" doet ze in een keer). Een betaling met een ander
+ordernummer, of van ruim voor de factuurdatum, wordt niet voorgesteld. Is er niets gevonden, dan staat erbij wat Mollie
+over de order weet. "Ververs uit Exact" haalt eenmalig oudere Mollie-betalingen op, tot de oudste open webwinkelfactuur.
+
 Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
 Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het
 factuurnummer in de betaling staat. Lijken de namen op elkaar, dan geldt het alleen voor die ene factuur. Koppelen leert

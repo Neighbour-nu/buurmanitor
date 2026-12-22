@@ -506,6 +506,14 @@ async def debiteuren_verversen(request: Request):
     return _naar("/administratie/debiteuren", melding=uit)
 
 
+@router.post("/administratie/debiteuren/koppel-zekere")
+async def debiteuren_koppel_zekere(request: Request):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        n = debiteuren.koppel_zekere(c)
+    return _naar("/administratie/debiteuren", melding=f"{n} {'factuur' if n == 1 else 'facturen'} gekoppeld op ordernummer. Afletteren gebeurt nog in Exact.")
+
+
 @router.post("/administratie/debiteuren/{hid}/koppelen")
 async def debiteur_koppelen(request: Request, hid: str):
     controleer_herkomst(request)

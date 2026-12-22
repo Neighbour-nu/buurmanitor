@@ -8,6 +8,7 @@ vanzelf verstuurd.
 """
 import datetime as dt
 import json
+import re
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -79,17 +80,23 @@ def overzicht(c, vandaag=None):
         if str(p.get("HID")) in gekoppeld:
             f["betaling"] = "door jou gekoppeld aan een ontvangst"
         else:
-            zelfde = [o for o in ontvangsten if abs(Decimal(str(o["bedrag"])) - f["open"]) <= CENT and f"bank:{o['id']}" not in gebruikt
+            zelfde = [o for o in ontvangsten if past(f, o["datum"], _banktekst(o)) and abs(Decimal(str(o["bedrag"])) - f["open"]) <= CENT and f"bank:{o['id']}" not in gebruikt
                       and not geen_match(f, "bank", o["id"], o.get("relatie_naam"), _banktekst(o), leer)]
             if zelfde:
                 o = zelfde[0]
                 f["betaling"] = f"waarschijnlijk betaald op {o['datum']:%d-%m-%Y} ({(o.get('relatie_naam') or o.get('omschrijving') or '')[:40]})"
         f["mailto"] = mailto(f)
         f["afgehandeld"] = afgehandeld.get(str(p.get("HID")))
+        f["order"] = ordernummer(f["omschrijving"])
         if not f["credit"] and not f["afgehandeld"] and str(p.get("HID")) not in gekoppeld:
             f["kandidaten"] = kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt, leer)
             zonder = kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt, aantal=None)
             f["verborgen"] = len(zonder) - len(kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt, leer, aantal=None))
+            via = next((k for k in f["kandidaten"] if k["zeker"]), None)
+            if via:
+                f["betaling"] = f"betaald: order {f['order']} op {via['datum']:%d-%m-%Y}"
+            elif f["order"]:
+                f["mollie_stand"] = mollie_stand(c, f["order"])
         facturen.append(f)
     facturen.sort(key=lambda f: (-f["dagen"], f["klant"].casefold()))
     afgedaan = [f for f in facturen if f["afgehandeld"]]
@@ -101,7 +108,8 @@ def overzicht(c, vandaag=None):
         k["open"] += -f["open"] if f["credit"] else f["open"]
         k["aantal"] += 1
         k["oudste"] = max(k["oudste"], f["dagen"])
-    return {"facturen": facturen, "afgedaan": afgedaan, "groepen": groepen, "per_klant": sorted(per_klant.values(), key=lambda k: -k["open"]),
+    zeker = sum(1 for f in facturen if any(k["zeker"] for k in f.get("kandidaten") or []))
+    return {"facturen": facturen, "zeker": zeker, "afgedaan": afgedaan, "groepen": groepen, "per_klant": sorted(per_klant.values(), key=lambda k: -k["open"]),
             "totaal": sum((-f["open"] if f["credit"] else f["open"] for f in facturen), Decimal(0)), "vandaag": vandaag}
 
 
@@ -122,6 +130,11 @@ def verversen(c):
     if config.MOLLIE_TOKEN:
         try:
             mollie.ophalen(c)
+            oudste = [_datum(p.get("InvoiceDate")) for p in betalingen._open_posten(c, "open_verkoop")  # pylint: disable=protected-access
+                      if ordernummer(p.get("Description"))]
+            if any(oudste):
+                oud = mollie.historie(c, min(d for d in oudste if d) - dt.timedelta(days=MARGE_DAGEN))
+                uit += f" {oud} oudere Mollie-betalingen opgehaald." if oud else ""
         except mollie.MollieFout as e:
             uit += f" Mollie lukte niet: {e}"
     return uit
@@ -132,6 +145,38 @@ def verversen(c):
 def _woorden(t):
     from .voorstel import naam_sleutel  # pylint: disable=import-outside-toplevel
     return {w for w in naam_sleutel(t).split() if len(w) >= 3}
+
+
+MARGE_DAGEN = 30
+ORDER = re.compile(r"\b(?:order|bestelling)\s*#?\s*(\d{3,7})\b", re.IGNORECASE)
+
+
+def ordernummer(omschrijving):
+    """Facturen uit de webwinkel hebben als omschrijving alleen het ordernummer ('2678'). Pure functie."""
+    m = re.fullmatch(r"#?(\d{3,7})", (omschrijving or "").strip())
+    return m.group(1) if m else ""
+
+
+def past(f, dag, tekst):
+    """Kan deze betaling bij deze factuur horen? Nee als er een ander ordernummer in staat, of als er ruim voor de
+    factuurdatum is betaald. Pure functie."""
+    order = f.get("order") or ordernummer(f.get("omschrijving"))
+    orders = set(ORDER.findall(tekst or ""))
+    if order and orders:
+        return order in orders
+    return not (f.get("datum") and dag and dag < f["datum"] - dt.timedelta(days=MARGE_DAGEN))
+
+
+def mollie_stand(c, order):
+    """Waarom er geen betaling bij deze order is gevonden: wat Mollie er wel over weet."""
+    rijen = [r for r in c.execute("""SELECT moment, bedrag, omschrijving, gegevens->>'status' AS status FROM mollie_items
+                                     WHERE soort = 'betaling' AND omschrijving LIKE %s ORDER BY moment DESC""", (f"%{order}%",))
+             if order in ORDER.findall(r["omschrijving"])]
+    if not rijen:
+        return f"order {order} niet gevonden in Mollie"
+    namen = {"paid": "betaald", "expired": "verlopen", "canceled": "geannuleerd", "failed": "mislukt", "open": "nog open"}
+    return f"Mollie, order {order}: " + ", ".join(
+        f"{namen.get(r['status'], r['status'])} ({r['moment'].astimezone(config.TZ):%d-%m-%Y}, € {r['bedrag']})".replace(".", ",") for r in rijen[:3])
 
 
 def _sleutel(naam):
@@ -163,7 +208,9 @@ def geen_match(f, bron, ref, betaler, tekst, leer):
     if (str(f.get("hid")), bron, str(ref)) in leer["paren"]:
         return True
     paar = (_sleutel(f["klant"]), _sleutel(betaler))
-    return bool(paar[1]) and paar in leer["niet"] and paar not in leer["wel"] and not (f["nummer"] and f["nummer"] in tekst)
+    order = f.get("order") or ordernummer(f.get("omschrijving"))
+    return bool(paar[1]) and paar in leer["niet"] and paar not in leer["wel"] and not (
+        f["nummer"] and f["nummer"] in tekst) and not (order and order in ORDER.findall(tekst))
 
 
 def kandidaten_betaling(f, van_mollie, bank, gebruikt, leer=None, aantal=4):
@@ -172,6 +219,8 @@ def kandidaten_betaling(f, van_mollie, bank, gebruikt, leer=None, aantal=4):
     daaruit volgt, zie geen_match) valt weg. Pure functie."""
     uit = []
     leer = leer or {"paren": set(), "niet": set(), "wel": set()}
+
+    order = f.get("order") or ordernummer(f.get("omschrijving"))
 
     def bekend(betaler):
         return (_sleutel(f["klant"]), _sleutel(betaler)) in leer["wel"]
@@ -182,28 +231,37 @@ def kandidaten_betaling(f, van_mollie, bank, gebruikt, leer=None, aantal=4):
         g = m["gegevens"] or {}
         naam = _mollie_naam(m)
         tekst = f"{m['omschrijving']} {naam} {json_tekst(g.get('metadata'))}"
-        if geen_match(f, "mollie", m["id"], naam, tekst, leer):
-            continue
         score = (2 if f["nummer"] and f["nummer"] in tekst else 0) + (1 if klant & _woorden(tekst) else 0)
         moment = m["moment"].astimezone(config.TZ) if isinstance(m["moment"], dt.datetime) else m["moment"]
         dag = moment.date() if isinstance(moment, dt.datetime) else moment
+        if not past(f, dag, m["omschrijving"]) or geen_match(f, "mollie", m["id"], naam, tekst, leer):
+            continue
+        terug = Decimal(str((g.get("amountRefunded") or {}).get("value") or 0))
+        zelfde_order = bool(order) and order in ORDER.findall(m["omschrijving"] or "")
+        score += 4 if zelfde_order else 0
         uit.append({"bron": "mollie", "ref": m["id"], "datum": dag, "bedrag": m["bedrag"], "score": score + bekend(naam), "waarom": _waarom(score, bekend(naam)),
-                    "tekst": f"Mollie {dag:%d-%m-%Y}: {m['omschrijving'][:60]}" + (f" ({naam})" if naam else "")})
+                    "zeker": zelfde_order and not terug,
+                    "tekst": f"Mollie {dag:%d-%m-%Y}: {m['omschrijving'][:60]}" + (f" ({naam})" if naam else "")
+                    + (f", € {terug} terugbetaald".replace(".", ",") if terug else "")})
     for b in bank:
         if f"bank:{b['id']}" in gebruikt or abs(Decimal(str(b["bedrag"])) - f["open"]) > CENT:
             continue
         tekst = _banktekst(b)
-        if geen_match(f, "bank", b["id"], b.get("relatie_naam"), tekst, leer):
+        if not past(f, b["datum"], tekst) or geen_match(f, "bank", b["id"], b.get("relatie_naam"), tekst, leer):
             continue
         score = (2 if f["nummer"] and f["nummer"] in tekst else 0) + (1 if klant & _woorden(tekst) else 0)
-        uit.append({"bron": "bank", "ref": str(b["id"]), "datum": b["datum"], "bedrag": b["bedrag"],
+        zelfde_order = bool(order) and order in ORDER.findall(tekst)
+        score += 4 if zelfde_order else 0
+        uit.append({"bron": "bank", "zeker": zelfde_order, "ref": str(b["id"]), "datum": b["datum"], "bedrag": b["bedrag"],
                     "score": score + bekend(b.get("relatie_naam")), "waarom": _waarom(score, bekend(b.get("relatie_naam"))),
                     "tekst": f"Bank {b['datum']:%d-%m-%Y}: {tekst.strip()[:70]}"})
+    if any(k["score"] >= 4 for k in uit):  # het ordernummer klopt: de rest is ruis
+        uit = [k for k in uit if k["score"] >= 4]
     return sorted(uit, key=lambda x: (-x["score"], x["datum"]))[:aantal]
 
 
 def _waarom(score, bekend):
-    return ("factuurnummer staat erin" if score >= 2 else "eerder gekoppeld aan deze klant" if bekend
+    return ("zelfde ordernummer en bedrag" if score >= 4 else "factuurnummer staat erin" if score >= 2 else "eerder gekoppeld aan deze klant" if bekend
             else "klantnaam staat erin" if score else "")
 
 
@@ -214,7 +272,7 @@ def json_tekst(w):
 def mollie_betalingen(c):
     return [dict(r) for r in c.execute("""SELECT id, moment, bedrag, omschrijving, gegevens FROM mollie_items
                                           WHERE soort = 'betaling' AND gegevens->>'status' = 'paid' AND moment IS NOT NULL
-                                          ORDER BY moment DESC LIMIT 1000""")]
+                                          ORDER BY moment DESC LIMIT 5000""")]
 
 
 def koppelen(c, hid, bron, ref, door="scherm"):
@@ -242,6 +300,17 @@ def koppelen(c, hid, bron, ref, door="scherm"):
     nr = betalingen.factuurnummer(post["gegevens"])
     stukken.log(c, None, f"verkoopfactuur {nr} gekoppeld aan {info['tekst']}", door)
     return f"Factuur {nr} gekoppeld aan {info['tekst']}."
+
+
+def koppel_zekere(c, door="scherm"):
+    """Alle facturen koppelen waarvan het ordernummer en het bedrag precies kloppen. Geeft het aantal."""
+    n = 0
+    for f in overzicht(c)["facturen"]:
+        k = next((k for k in f.get("kandidaten") or [] if k["zeker"]), None)
+        if k:
+            koppelen(c, f["hid"], k["bron"], k["ref"], door)
+            n += 1
+    return n
 
 
 def afwijzen(c, hid, bron, ref, door="scherm"):

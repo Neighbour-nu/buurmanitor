@@ -931,3 +931,44 @@ def test_geen_match_leert(klant, exact):
         assert not debiteuren.overzicht(c, vandaag)["facturen"][0].get("betaling")
         o = betalingen.overzicht(c, vandaag)
         assert not o["afletteren"] and not o["ontbreekt"][0]["exact_facturen"]
+
+
+def test_match_op_ordernummer(klant, exact, monkeypatch):
+    from app.exact import debiteuren, mollie  # pylint: disable=import-outside-toplevel
+    vandaag = dt.date(2026, 12, 22)
+    ms = lambda d: f"/Date({int(dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc).timestamp() * 1000)})/"
+    with _c() as c:
+        c.execute("DELETE FROM mollie_items")
+        for hid, naam, bedrag, oms, dag in [(41, "Ingrid Nannings", 46.9, "2678", dt.date(2026, 3, 16)), (42, "Stijn Carteur", 46.65, "2684", dt.date(2026, 3, 24)),
+                                            (43, "Keep it Goal", 66.9, "1356", dt.date(2024, 7, 15)), (44, "Tom Scherder", 46.9, "2724", dt.date(2026, 3, 31))]:
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', %s, %s)", (str(hid), json.dumps(
+                {"HID": hid, "AccountName": naam, "Amount": bedrag, "JournalCode": "70", "InvoiceNumber": 26700400 + hid, "EntryNumber": hid,
+                 "Description": oms, "InvoiceDate": ms(dag), "DueDate": ms(dag)})))
+        for i, (oms, bedrag, status, dag, extra) in enumerate([
+                ("Order 2677", 46.9, "paid", "2026-03-16", {}), ("Order 2678", 46.9, "paid", "2026-03-16", {}), ("Order 1846", 46.9, "paid", "2025-01-29", {}),
+                ("Order 2684", 46.65, "expired", "2026-03-24", {}), ("Order 2724", 46.9, "paid", "2026-03-31", {"amountRefunded": {"value": "46.90"}})], 1):
+            c.execute("INSERT INTO mollie_items (soort, id, moment, bedrag, omschrijving, gegevens) VALUES ('betaling', %s, %s, %s, %s, %s)",
+                      (f"tr_o{i}", dag + "T12:00:00Z", bedrag, oms, json.dumps({"status": status, **extra})))
+        o = debiteuren.overzicht(c, vandaag)
+        f = {x["hid"]: x for x in o["facturen"]}
+        assert [k["ref"] for k in f[41]["kandidaten"]] == ["tr_o2"] and f[41]["betaling"] == "betaald: order 2678 op 16-03-2026"
+        assert not f[42]["kandidaten"] and "verlopen (24-03-2026, € 46,65)" in f[42]["mollie_stand"]
+        assert f[43]["mollie_stand"] == "order 1356 niet gevonden in Mollie"
+        assert "46,90 terugbetaald" in f[44]["kandidaten"][0]["tekst"] and not f[44]["kandidaten"][0]["zeker"] and o["zeker"] == 1
+    assert "Koppel deze</button>" in klant.get("/administratie/debiteuren", headers=KOP).text
+    r = klant.post("/administratie/debiteuren/koppel-zekere", headers=FORM, follow_redirects=False)
+    assert "1 factuur gekoppeld op ordernummer" in urllib.parse.unquote_plus(r.headers["location"])
+    # oudere betalingen: een keer ophalen, daarna alleen als er nog verder terug moet
+    vraag = []
+
+    def betalingen_(tot):
+        vraag.append(tot.date())
+        yield {"id": "tr_oud", "createdAt": "2024-07-15T10:00:00+00:00", "amount": {"value": "66.90"}, "description": "Order 1356", "status": "paid"}
+    monkeypatch.setattr(mollie, "_betalingen", betalingen_)
+    with _c() as c:
+        c.execute("DELETE FROM exact_sync WHERE bron = 'mollie_historie'")
+        assert mollie.historie(c, dt.date(2024, 6, 15)) == 1 and mollie.historie(c, dt.date(2024, 9, 1)) == 0
+        assert mollie.historie(c, dt.date(2024, 5, 1)) == 0 and vraag == [dt.date(2024, 6, 15), dt.date(2024, 5, 1)]
+        f = next(x for x in debiteuren.overzicht(c, vandaag)["facturen"] if x["hid"] == 43)
+        assert f["kandidaten"][0]["zeker"] and f["betaling"].startswith("betaald: order 1356")
+        c.execute("DELETE FROM exact_sync WHERE bron = 'mollie_historie'")
