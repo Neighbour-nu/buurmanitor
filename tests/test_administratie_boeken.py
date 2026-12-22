@@ -1027,3 +1027,56 @@ def test_mollie_geld_echt_ontvangen(klant, exact):
     klant.post("/administratie/debiteuren/61/koppelen", headers=FORM, data={"bron": "mollie", "ref": "tr_kig"}, follow_redirects=False)
     tekst = klant.get("/administratie/debiteuren", headers=KOP).text
     assert "let op</span>" in tekst and "nog niet uitbetaald door Mollie" in tekst
+
+
+def test_stripe_uitbetalingen(klant, exact, monkeypatch):
+    from app.exact import stripe  # pylint: disable=import-outside-toplevel
+    from app.kern import config  # pylint: disable=import-outside-toplevel
+    assert "Nog niet gekoppeld" in klant.get("/administratie/stripe", headers=KOP).text
+    monkeypatch.setattr(config, "STRIPE_SLEUTEL", "rk_live_test")
+    ts = lambda *a: int(dt.datetime(*a, tzinfo=dt.timezone.utc).timestamp())
+    gevraagd = []
+
+    def nep(verzoek, timeout):
+        assert verzoek.get_method() == "GET"
+        url = urllib.parse.urlsplit(verzoek.full_url)
+        q = urllib.parse.parse_qs(url.query)
+        gevraagd.append(url.path)
+        if url.path == "/v1/payouts":
+            return json.dumps({"has_more": False, "data": [
+                {"id": "po_1", "amount": 8871, "currency": "eur", "arrival_date": ts(2026, 11, 19), "status": "paid", "automatic": True},
+                {"id": "po_2", "amount": 8871, "currency": "eur", "arrival_date": ts(2026, 11, 20), "status": "paid", "automatic": True}]}).encode()
+        po = q["payout"][0]
+        eerste = "starting_after" not in q
+        if po == "po_1" and eerste:  # twee pagina's
+            return json.dumps({"has_more": True, "data": [{"id": "txn_p", "type": "payout", "amount": -8871, "created": ts(2026, 11, 19)}]}).encode()
+        return json.dumps({"has_more": False, "data": [{"id": f"txn_{po}", "type": "charge", "amount": 9000, "fee": 129, "net": 8871, "created": ts(2026, 11, 12, 10),
+                           "source": {"object": "charge", "description": "Order or_77" if po == "po_1" else "Keeperscongres", "metadata": {},
+                                      "billing_details": {"name": "Piet Paal", "email": "piet@voorbeeld.nl"}}}]}).encode()
+    monkeypatch.setattr(stripe, "_open", nep)
+    orders = [{"order_id": "or_77", "besteld": dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc), "totaal_cent": 9000, "aantal": 1, "tickettypes": {"Vroegboek": 1},
+               "evenement": "Keeperscongres", "status": "completed"},
+              {"order_id": "or_88", "besteld": dt.datetime(2026, 11, 12, 10, 3, tzinfo=dt.timezone.utc), "totaal_cent": 9000, "aantal": 2, "tickettypes": {},
+               "evenement": "Keeperscongres", "status": "completed"}]
+    monkeypatch.setattr(stripe, "tickettailor", lambda: orders)
+    with _c() as c:
+        c.execute("DELETE FROM stripe_uitbetaling")
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('dagboek', '24', %s)", (json.dumps({"Code": "24", "Type": 12, "GLAccountCode": "2299"}),))
+        for i, dag in enumerate((19, 20)):
+            rid = f"00000000-0000-0000-0077-00000000000{i}"
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, rekening_naam, omschrijving, bedrag)
+                         VALUES (%s, %s, %s, '24', %s, 1, '1300', 'Debiteuren', 'Stripe Technology Europe Ltd', -88.71)""", (rid, rid, dt.date(2026, 11, dag), 26240481 + i))
+    r = klant.post("/administratie/stripe/verversen", headers=FORM, follow_redirects=False)
+    assert "2 uitbetalingen nieuw" in urllib.parse.unquote_plus(r.headers["location"])
+    with _c() as c:
+        o = {u["id"]: u for u in stripe.overzicht(c)}
+        assert o["po_1"]["bank"]["boekstuk"] == 26240481 and o["po_2"]["bank"]["boekstuk"] == 26240482  # zelfde bedrag: op datum
+        assert len(o["po_1"]["regels"]) == 1 and o["po_1"]["kosten"] == Decimal("1.29")
+        assert o["po_1"]["regels"][0]["order"]["order_id"] == "or_77" and o["po_2"]["regels"][0]["order"]["order_id"] == "or_88"
+        assert "piet@" not in json.dumps(o["po_1"]["regels"], default=str)
+        gevraagd.clear()
+        assert stripe.ophalen(c) == "0 uitbetalingen nieuw" and gevraagd == ["/v1/payouts"]  # complete uitbetalingen niet opnieuw
+    tekst = klant.get("/administratie/stripe", headers=KOP).text
+    assert "Piet Paal" in tekst and "26240482" in tekst and "Keeperscongres: 2 kaarten" in tekst
+    with _c() as c:
+        c.execute("DELETE FROM stripe_uitbetaling")

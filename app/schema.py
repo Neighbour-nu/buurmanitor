@@ -917,6 +917,17 @@ MIGRATIES = [
         PRIMARY KEY (soort, id))""",
     "CREATE INDEX IF NOT EXISTS mollie_items_moment ON mollie_items (soort, moment)",
     "CREATE INDEX IF NOT EXISTS mollie_items_koppel ON mollie_items (koppel) WHERE koppel <> ''",
+    # Uitbetalingen van Stripe (kaartverkoop via Ticket Tailor) met per uitbetaling de betalingen en kosten die erin zitten.
+    # regels: [{id, soort, moment, bruto, kosten, netto, naam, omschrijving, verwijzing}]; geen e-mailadressen of kaartgegevens.
+    """CREATE TABLE IF NOT EXISTS stripe_uitbetaling (
+        id text PRIMARY KEY,
+        aankomst date NOT NULL,
+        bedrag numeric(14,2) NOT NULL,
+        valuta text NOT NULL DEFAULT 'EUR',
+        status text NOT NULL DEFAULT '',
+        regels jsonb NOT NULL DEFAULT '[]',
+        compleet boolean NOT NULL DEFAULT false,
+        bijgewerkt timestamptz NOT NULL DEFAULT now())""",
     # Petra's btw-overzicht (uit haar Excel), om Buurmanitors berekening mee te vergelijken.
     """CREATE TABLE IF NOT EXISTS btw_petra (
         jaar int NOT NULL,

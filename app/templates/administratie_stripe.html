@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block titel %}Stripe-uitbetalingen · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Stripe-uitbetalingen</h1>
+    <p class="motto">Wat er in elke storting van Stripe zit: de kopers (kaarten via Ticket Tailor) en de ingehouden kosten. Alleen lezen.
+      <a href="/administratie/debiteuren">Openstaande verkoopfacturen</a> · <a href="/administratie">Administratie</a></p>
+  </div>
+  {% if actief %}
+  <div class="knoppen">
+    <form method="post" action="/administratie/stripe/verversen" class="inline"
+      onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met ophalen...'">
+      <button class="knop vol" type="submit">↻ Ververs uit Stripe</button></form>
+  </div>
+  {% endif %}
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+{% if not actief %}
+<section class="kaart">
+  <h2>Nog niet gekoppeld</h2>
+  <p>Maak in Stripe een beperkte sleutel (restricted key) met alleen <b>leesrecht</b> op Balance, Payouts en Charges, en zet hem op de server met
+    <code>bash ~/buurmanitor/app/deploy/administratie.sh</code>. Plak de sleutel nergens anders.</p>
+</section>
+{% endif %}
+{% for u in uitbetalingen %}
+<section class="kaart">
+  <h2>{{ u.aankomst.strftime('%d-%m-%Y') }} · {{ euro(u.bedrag) }}</h2>
+  <p>{% if u.bank %}<span class="label groen">in Exact</span> boekstuk
+      {% if links.get(u.bank.boekstuk) %}<a href="{{ links[u.bank.boekstuk] }}" target="_blank" rel="noopener">{{ u.bank.boekstuk }}</a>{% else %}{{ u.bank.boekstuk }}{% endif %},
+      rekening {{ u.bank.rekening }} {{ u.bank.rekening_naam }}
+    {% else %}<span class="label rood">geen bankregel gevonden in Exact</span>{% endif %}
+    {% if u.status != 'paid' %}<span class="label">{{ u.status }}</span>{% endif %}</p>
+  {% if u.regels %}
+  <table class="tabel">
+    <tr><th>Datum</th><th>Koper</th><th>Bestelling</th><th class="getal">Betaald</th><th class="getal">Kosten</th><th class="getal">Netto</th></tr>
+    {% for r in u.regels %}
+    <tr><td>{{ r.moment[8:10] }}-{{ r.moment[5:7] }}-{{ r.moment[:4] }}</td>
+      <td>{{ r.naam or r.soort }}{% if r.naam and r.soort != 'betaling' %} <span class="label">{{ r.soort }}</span>{% endif %}</td>
+      <td>{% if r.order %}{{ r.order.evenement or 'Ticket Tailor' }}: {{ r.order.aantal }} {{ 'kaart' if r.order.aantal == 1 else 'kaarten' }}
+          <span class="noot">{{ r.order.order_id }}{% if r.order.tickettypes is mapping and r.order.tickettypes %} · {{ r.order.tickettypes.keys() | join(', ') }}{% endif %}</span>
+        {% else %}<span class="noot">{{ r.omschrijving }}</span>{% endif %}</td>
+      <td class="getal">{{ r.bruto | replace('.', ',') }}</td><td class="getal">{{ r.kosten | replace('.', ',') }}</td>
+      <td class="getal">{{ r.netto | replace('.', ',') }}</td></tr>
+    {% endfor %}
+    <tr><th colspan="3">Totaal</th><th class="getal">{{ euro(u.bruto) }}</th><th class="getal">{{ euro(u.kosten) }}</th><th class="getal">{{ euro(u.bedrag) }}</th></tr>
+  </table>
+  {% else %}<p class="noot">Stripe geeft geen uitsplitsing bij deze uitbetaling (handmatig gestart).</p>{% endif %}
+</section>
+{% else %}{% if actief %}<p class="noot">Nog geen uitbetalingen opgehaald. Klik bovenaan op Ververs uit Stripe.</p>{% endif %}{% endfor %}
+{% endblock %}

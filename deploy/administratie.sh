@@ -7,6 +7,8 @@
 #   Redirect URI https://<portal>/exact/terug. Exact toont daarna de Client ID en het Client secret.
 # - Mollie: maak in het Mollie-dashboard een geavanceerd toegangstoken (begint met access_), API-modus Live, zonder
 #   profiel, met alleen deze rechten: payments.read, profiles.read, settlements.read, balances.read en invoices.read.
+# - Stripe: maak in het Stripe-dashboard (Developers > API keys) een beperkte sleutel (restricted key, begint met rk_live_)
+#   met alleen leesrecht (Read) op Balance, Payouts en Charges. De gewone geheime sleutel (sk_) weigert dit script.
 # Geheimen zie je niet terwijl je ze plakt. Leeg laten (Enter) houdt de huidige waarde.
 set -euo pipefail
 BM=~/buurmanitor
@@ -40,6 +42,10 @@ vraag EXACT_CLIENT_SECRET "Exact Client secret" 1
 echo
 echo "== Mollie (optioneel; alleen lezen)"
 vraag MOLLIE_TOKEN "Mollie toegangstoken (begint met access_)" 1 access_
+
+echo
+echo "== Stripe (optioneel; alleen lezen, voor de kaartverkoop)"
+vraag STRIPE_SLEUTEL "Stripe beperkte sleutel (begint met rk_live_)" 1 rk_live_
 
 chmod 600 "$ENV"
 cd "$BM" && docker compose up -d app >/dev/null 2>&1

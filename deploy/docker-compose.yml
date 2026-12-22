@@ -32,6 +32,7 @@ services:
       EXACT_CLIENT_ID: ${EXACT_CLIENT_ID:-}
       EXACT_CLIENT_SECRET: ${EXACT_CLIENT_SECRET:-}
       MOLLIE_TOKEN: ${MOLLIE_TOKEN:-}
+      STRIPE_SLEUTEL: ${STRIPE_SLEUTEL:-}
       # Werkruimte Politiek (Promonitor, fase 1). Leeg = nog niet overgestapt; de portal linkt dan naar Promonitor.
       # deploy/overstap-politiek.sh vult deze waarden vanuit ~/promonitor/.env.
       POLITIEK_DATABASE_URL: ${POLITIEK_DATABASE_URL:-}

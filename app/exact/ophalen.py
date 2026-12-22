@@ -11,7 +11,7 @@ import json
 from decimal import Decimal
 
 from ..kern import config, planner
-from . import api, mollie
+from . import api, mollie, stripe
 
 TL_VELDEN = ("ID,EntryID,Timestamp,Date,FinancialYear,FinancialPeriod,JournalCode,EntryNumber,LineNumber,Type,"
              "GLAccountCode,GLAccountDescription,AccountCode,AccountName,Description,AmountDC,AmountVATBaseFC,AmountVATFC,"
@@ -205,6 +205,11 @@ def alles_ophalen(c):
             delen.append(f"Mollie: {e}")
     else:
         delen.append("Mollie: nog geen token")
+    if config.STRIPE_SLEUTEL:
+        try:
+            delen.append("Stripe: " + stripe.ophalen(c))
+        except stripe.StripeFout as e:
+            delen.append(f"Stripe: {e}")
     return " · ".join(delen)
 
 

@@ -36,6 +36,7 @@ GOOGLE_MAPS_KEY = os.environ.get("GOOGLE_MAPS_KEY", "")
 EXACT_CLIENT_ID = os.environ.get("EXACT_CLIENT_ID", "")
 EXACT_CLIENT_SECRET = os.environ.get("EXACT_CLIENT_SECRET", "")
 MOLLIE_TOKEN = os.environ.get("MOLLIE_TOKEN", "")
+STRIPE_SLEUTEL = os.environ.get("STRIPE_SLEUTEL", "")
 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")

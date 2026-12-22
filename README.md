@@ -266,6 +266,11 @@ Bij een gekoppelde Mollie-betaling staat of het geld ook op de bank is gekomen: 
 de betaling is terugbetaald, gestorneerd, een test was of na 45 dagen nog niet is uitbetaald. Dan niet zomaar afletteren.
 PayPal-betalingen gaan rechtstreeks naar de PayPal-rekening en zitten nooit in een Mollie-uitbetaling; dat staat erbij.
 
+Stripe-uitbetalingen (Administratie > Stripe-uitbetalingen): de kaarten voor het Keeperscongres gaan via Ticket Tailor en
+het eigen Stripe-account. Met een beperkte sleutel (`STRIPE_SLEUTEL`, alleen lezen) haalt Buurmanitor per storting op welke
+kopers en kosten erin zitten, zoekt de bankregel in Exact erbij en de bestelling uit Ticket Tailor (via ZEROHERO). Er wordt
+niets geboekt. Bewaard wordt de naam van de koper, geen e-mailadres of kaartgegevens.
+
 Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
 Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het
 factuurnummer in de betaling staat. Lijken de namen op elkaar, dan geldt het alleen voor die ene factuur. Koppelen leert

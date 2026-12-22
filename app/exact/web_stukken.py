@@ -7,7 +7,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ..kern import db, planner
+from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
 from . import (
     api,
@@ -15,6 +15,7 @@ from . import (
     boeken,
     debiteuren,
     drive_facturen,
+    stripe,
     stukken,
     toewijzing,
     uitlezen,
@@ -592,3 +593,29 @@ async def debiteur_afschrijven_boeken(request: Request, hid: str):
         return _naar(f"/administratie/debiteuren/{quote(hid[:40])}/afschrijven", fout=uit, rekening=rekening, met_btw="1" if met_btw else "0",
                      reden=reden, soort=soort)
     return _naar("/administratie/debiteuren", melding=uit + " Letter de creditnota in Exact af tegen de factuur.")
+
+# ---------------------------------------------------------------- Stripe (kaartverkoop via Ticket Tailor)
+
+@router.get("/administratie/stripe", response_class=HTMLResponse)
+def stripe_lijst(request: Request, melding: str = "", fout: str = ""):
+    with db.pool.connection() as c:
+        uitbetalingen = stripe.overzicht(c)
+        links = api.boeking_links(c, [u["bank"]["boekstuk"] for u in uitbetalingen if u["bank"]])
+    return templates.TemplateResponse(request, "administratie_stripe.html", ctx(
+        request, "administratie", uitbetalingen=uitbetalingen, links=links, actief=bool(config.STRIPE_SLEUTEL), melding=melding, fout=fout))
+
+
+@router.post("/administratie/stripe/verversen")
+async def stripe_verversen(request: Request):
+    controleer_herkomst(request)
+    if not config.STRIPE_SLEUTEL:
+        return _naar("/administratie/stripe", fout="Er is nog geen Stripe-sleutel.")
+
+    def doe():
+        with db.achtergrond.connection() as c:
+            return stripe.ophalen(c)
+    try:
+        uit = await asyncio.to_thread(doe)
+    except stripe.StripeFout as e:
+        return _naar("/administratie/stripe", fout=f"Ophalen lukte niet: {e}")
+    return _naar("/administratie/stripe", melding=f"Opgehaald uit Stripe: {uit}.")
