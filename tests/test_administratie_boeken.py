@@ -132,6 +132,8 @@ class NepExact:
         self.onzeker = False
         self.bestaand = {}  # YourRef -> EntryNumber dat er al staat (Petra)
         self.postbus = []
+        self.open = []  # openstaande posten (PayablesList en ReceivablesList)
+        self.open_stuk = False
 
     def __call__(self, verzoek, timeout):
         url = urllib.parse.urlsplit(verzoek.full_url)
@@ -161,6 +163,10 @@ class NepExact:
         if pad == "crm/Accounts":
             return 200, {}, json.dumps({"d": {"results": [{"ID": KPN_ID, "Code": "  100", "Name": "KPN B.V.", "VATNumber": "NL009292056B01",
                                                            "City": "Den Haag", "AddressLine1": "", "Postcode": ""}]}}).encode()
+        if pad.startswith("read/financial/"):
+            if self.open_stuk:
+                raise urllib.error.HTTPError(verzoek.full_url, 400, "fout", {}, None)
+            return 200, {}, json.dumps({"d": {"results": self.open}}).encode()
         if pad == "crm/BankAccounts":
             return 200, {}, json.dumps({"d": {"results": []}}).encode()
         if pad == "documents/DocumentTypes":
@@ -607,6 +613,28 @@ def test_verschil_met_betaling(klant, exact, monkeypatch):
         assert [(r["AmountFC"], r["Description"]) for r in regels] == [(230.0, "Diner"), (10.0, "Fooi")]
         assert _stuk(c, sid)["status"] == "geboekt"
         assert c.execute("SELECT rekening, codes FROM adm_regels").fetchone()["rekening"] == "45300"
+
+
+@pytest.mark.parametrize("storing", [False, True])
+def test_factuur_bij_stukken_haalt_betaling_uit_ontbreekt(klant, exact, storing):
+    """Factuur geüpload bij Stukken (niet bij de betaling): na het boeken staat de betaling meteen bij 'alleen nog afletteren'."""
+    from app.exact import betalingen, stukken, verwerken  # pylint: disable=import-outside-toplevel
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    with _c() as c:
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+            ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}')""")
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                     VALUES ('00000000-0000-0000-0098-000000000001', '00000000-0000-0000-0008-000000000001', %s, '24', 26240600, 1, '11004',
+                             'KPN Factuur F-LOS', -121.00)""", (vandaag,))
+        sid, _ = stukken.toevoegen(c, "upload", "kpn.xml", "application/xml", ubl_factuur("F-LOS"))
+        verwerken.uitlezen_en_voorstellen(c, sid)
+        assert len(betalingen.overzicht(c, vandaag)["ontbreekt"]) == 1
+        dagboek = next(iter(r["sleutel"] for r in c.execute("SELECT sleutel FROM exact_stam WHERE soort = 'dagboek' AND gegevens->>'Type' = '22'")))
+        exact.open = [{"HID": 77, "AccountName": "KPN B.V.", "Amount": -121.0, "YourRef": "F-LOS", "EntryNumber": 26600001, "JournalCode": dagboek}]
+        exact.open_stuk = storing
+        assert verwerken.boek(c, sid).startswith("geboekt") and _stuk(c, sid)["status"] == "geboekt"
+        o = betalingen.overzicht(c, vandaag)
+        assert (len(o["ontbreekt"]), len(o["afletteren"])) == ((1, 0) if storing else (0, 1))
 
 
 def test_bankregel_open_of_verwerkt(klant, exact):

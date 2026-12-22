@@ -207,7 +207,7 @@ Betalingen zonder factuur (Administratie > Betalingen zonder factuur): de bankre
 btw-aangifte nog niet is ingediend (tabel `adm_btw_ingediend`: aangevinkt door Martijn, of gezien aan "OB.<MND>.<JJ>"
 in een betaling of teruggaaf van de Belastingdienst; zonder gegevens geldt de termijn: eind van de maand erna) die
 in Exact nog niet verwerkt zijn (uitgaand en ontvangen), naast de openstaande posten (PayablesList en
-ReceivablesList, elke nacht en met Nu bijwerken opgehaald). Staat er een factuur met hetzelfde bedrag (en liefst
+ReceivablesList, elke nacht, met Nu bijwerken en na elke boeking van een stuk opgehaald). Staat er een factuur met hetzelfde bedrag (en liefst
 dezelfde naam), dan hoeft alleen nog afgeletterd te worden: dat doet Martijn in Exact (Financieel > Bank en kas >
 Afschriften > Af te handelen), want dat kan niet via de API. Anders: factuur ontbreekt, met een uploadknop. Een
 factuur die bij een betaling is geüpload, wordt als betaald gezien en gecontroleerd op bedrag en richting. Bankkosten,

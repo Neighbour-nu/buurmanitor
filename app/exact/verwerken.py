@@ -13,7 +13,7 @@ import threading
 import traceback
 
 from ..kern import claude, config, db, planner, telegram
-from . import api, betalingen, boeken, stukken, uitlezen
+from . import api, betalingen, boeken, ophalen, stukken, uitlezen
 from . import voorstel as vs
 
 PER_RONDE = 8
@@ -96,6 +96,7 @@ def herzien(c, sid, antwoorden=None, gg=None, telegram_melden=True):
             boeken.boeken(c, sid, "automatisch")
         except api.ExactFout:
             traceback.print_exc()
+        openstaand_bijwerken(c, sid)
         status = stukken.haal(c, sid)["status"]
     if telegram_melden:
         melden(c, sid)
@@ -204,8 +205,22 @@ def boek(c, sid, door="martijn"):
         uit = boeken.boeken(c, sid, door)
     except api.ExactFout as e:
         uit = f"Exact gaf een fout: {e}"
+    openstaand_bijwerken(c, sid)
     melden(c, sid)
     return uit
+
+
+def openstaand_bijwerken(c, sid):
+    """Na het boeken de openstaande facturen opnieuw ophalen. Dan staat een betaling waarvan je de factuur bij Stukken hebt
+    geüpload meteen bij 'alleen nog afletteren' en niet meer bij 'Factuur ontbreekt'. Mislukt dat, dan blijft de boeking gewoon staan."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] not in ("geboekt", "controle", "dubbel"):
+        return
+    c.commit()
+    try:
+        ophalen.stamgegevens(c, ("open_verkoop" if (stuk["voorstel"] or {}).get("soort") == "verkoop" else "open_inkoop",))
+    except api.ExactFout:
+        traceback.print_exc()
 
 
 # ---------------------------------------------------------------- Telegram
