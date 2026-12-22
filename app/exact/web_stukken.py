@@ -7,7 +7,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ..kern import db
+from ..kern import db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
 from . import (
     api,
@@ -487,10 +487,23 @@ def debiteuren_lijst(request: Request, melding: str = "", fout: str = ""):
         o = debiteuren.overzicht(c)
         links = api.boeking_links(c, [f["boekstuk"] for f in o["facturen"] + o["afgedaan"]]
                                   + [(f["afgehandeld"].get("info") or {}).get("boekstuk") for f in o["afgedaan"]])
-        bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort = 'open_verkoop'").fetchone()["t"]
+        bijgewerkt = c.execute("""SELECT greatest((SELECT max(bijgewerkt) FROM exact_stam WHERE soort = 'open_verkoop'),
+                                    (SELECT bijgewerkt FROM exact_sync WHERE bron = 'open_verkoop')) AS t""").fetchone()["t"]
     return templates.TemplateResponse(request, "administratie_debiteuren.html", ctx(
         request, "administratie", o=o, links=links, bijgewerkt=bijgewerkt, melding=melding, fout=fout))
 
+
+
+@router.post("/administratie/debiteuren/verversen")
+async def debiteuren_verversen(request: Request):
+    """Onder het slot van de gewone administratieronde, zodat ze nooit tegelijk ophalen."""
+    controleer_herkomst(request)
+    uit = await asyncio.to_thread(planner.draai, db.achtergrond, "administratie", True, debiteuren.verversen)
+    if uit is None:
+        return _naar("/administratie/debiteuren", fout="Buurmanitor is al aan het ophalen. Probeer het over een minuut opnieuw.")
+    if uit.startswith("fout: "):
+        return _naar("/administratie/debiteuren", fout="Verversen lukte niet: " + uit.removeprefix("fout: "))
+    return _naar("/administratie/debiteuren", melding=uit)
 
 
 @router.post("/administratie/debiteuren/{hid}/koppelen")

@@ -12,7 +12,7 @@ from decimal import Decimal
 from urllib.parse import quote
 
 from ..kern import config
-from . import api, betalingen, btw, ophalen
+from . import api, betalingen, btw, mollie, ophalen
 
 CENT = Decimal("0.01")
 GROEPEN = (("niet vervallen", None, 0), ("1 tot 30 dagen te laat", 1, 30), ("31 tot 60 dagen te laat", 31, 60), ("meer dan 60 dagen te laat", 61, None))
@@ -62,7 +62,7 @@ def overzicht(c, vandaag=None):
         gekoppeld[str(r["factuur"].get("HID"))] = str(r["regel"])
     afgehandeld = {r["hid"]: dict(r) for r in c.execute("SELECT * FROM adm_debiteur")}
     gebruikt = {f"{r['bron']}:{r['ref']}" for r in afgehandeld.values() if r["status"] == "betaald"} | {f"bank:{x}" for x in gekoppeld.values()}
-    mollie = mollie_betalingen(c)
+    van_mollie = mollie_betalingen(c)
     facturen = []
     for p in posten:
         bedrag = Decimal(str(p.get("Amount") or 0))
@@ -85,7 +85,7 @@ def overzicht(c, vandaag=None):
         f["mailto"] = mailto(f)
         f["afgehandeld"] = afgehandeld.get(str(p.get("HID")))
         if not f["credit"] and not f["afgehandeld"] and str(p.get("HID")) not in gekoppeld:
-            f["kandidaten"] = kandidaten_betaling(f, mollie, ontvangsten, gebruikt)
+            f["kandidaten"] = kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt)
         facturen.append(f)
     facturen.sort(key=lambda f: (-f["dagen"], f["klant"].casefold()))
     afgedaan = [f for f in facturen if f["afgehandeld"]]
@@ -101,6 +101,28 @@ def overzicht(c, vandaag=None):
             "totaal": sum((-f["open"] if f["credit"] else f["open"] for f in facturen), Decimal(0)), "vandaag": vandaag}
 
 
+# ---------------------------------------------------------------- verversen (de knop op het scherm)
+
+def verversen(c):
+    """Alleen wat dit scherm nodig heeft: openstaande verkoopfacturen, nieuwe boekingen en bankregels, en Mollie.
+    Leest alleen. Wat in Exact is afgeletterd, verdwijnt zo uit de lijst. Geeft een korte uitslag."""
+    def hids():
+        return {str(p.get("HID")) for p in betalingen._open_posten(c, "open_verkoop")}  # pylint: disable=protected-access
+    voor = hids()
+    uitslag = ophalen.stamgegevens(c, ("open_verkoop",)).get("open_verkoop")
+    if not isinstance(uitslag, int):
+        raise api.ExactFout(str(uitslag).removeprefix("fout: "))
+    ophalen.boekingen(c)
+    na = hids()
+    uit = f"Bijgewerkt uit Exact: {len(na)} open, {len(voor - na)} niet meer open, {len(na - voor)} nieuw."
+    if config.MOLLIE_TOKEN:
+        try:
+            mollie.ophalen(c)
+        except mollie.MollieFout as e:
+            uit += f" Mollie lukte niet: {e}"
+    return uit
+
+
 # ---------------------------------------------------------------- koppelen aan een betaling (Mollie of bank)
 
 def _woorden(t):
@@ -108,12 +130,12 @@ def _woorden(t):
     return {w for w in naam_sleutel(t).split() if len(w) >= 3}
 
 
-def kandidaten_betaling(f, mollie, bank, gebruikt):
+def kandidaten_betaling(f, van_mollie, bank, gebruikt):
     """Betalingen die bij deze factuur kunnen horen: Mollie-betalingen en open ontvangsten in de bank, met hetzelfde
     bedrag; die met het factuurnummer of de klantnaam in de omschrijving eerst. Pure functie."""
     uit = []
     klant = _woorden(f["klant"])
-    for m in mollie:
+    for m in van_mollie:
         if f"mollie:{m['id']}" in gebruikt or abs(Decimal(str(m["bedrag"] or 0)) - f["open"]) > CENT:
             continue
         g = m["gegevens"] or {}

@@ -7,6 +7,11 @@
     <p class="motto">Wie moet nog betalen, en hoe lang al te laat. Uit de openstaande posten in Exact{% if bijgewerkt %}, bijgewerkt {{ geleden(bijgewerkt) }}{% endif %}.
       <a href="/administratie/betalingen">Betalingen zonder factuur</a> · <a href="/administratie">Administratie</a></p>
   </div>
+  <div class="knoppen">
+    <form method="post" action="/administratie/debiteuren/verversen" class="inline"
+      onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met ophalen...'">
+      <button class="knop vol" type="submit">↻ Ververs uit Exact</button></form>
+  </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
@@ -63,7 +68,7 @@
     {% endif %}
     {% endfor %}
   </table>
-  {% else %}<p class="noot">Geen openstaande verkoopfacturen, of ze zijn nog niet opgehaald (klik bij Administratie op Nu bijwerken).</p>{% endif %}
+  {% else %}<p class="noot">Geen openstaande verkoopfacturen, of ze zijn nog niet opgehaald (klik bovenaan op Ververs uit Exact).</p>{% endif %}
 </section>
 
 {% if o.afgedaan %}

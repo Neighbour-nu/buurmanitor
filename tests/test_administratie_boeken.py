@@ -840,3 +840,39 @@ def test_kandidaten_mollie_en_bank_door_elkaar():
     uit = debiteuren.kandidaten_betaling(f, mollie, bank, set())
     assert [k["bron"] for k in uit] == ["bank", "mollie"] and uit[1]["datum"] == dt.date(2026, 12, 2)
     assert debiteuren.kandidaten_betaling(f, mollie, bank, {"mollie:tr_1", "bank:7"}) == []
+
+
+def test_verkoopfacturen_verversen(klant, exact, monkeypatch):
+    from app.exact import ophalen  # pylint: disable=import-outside-toplevel
+    from app.kern import config  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(config, "MOLLIE_TOKEN", "")
+    post = {"AccountName": "IV experts B.V.", "JournalCode": "70", "InvoiceDate": "/Date(1777593600000)/", "DueDate": "/Date(1780185600000)/"}
+    in_exact = [{**post, "HID": 21, "Amount": 1815.0, "InvoiceNumber": 25700007, "EntryNumber": 25700007}]
+    paden, echt = [], api.alles
+
+    def alles(c, pad, params=None, maximum=200):
+        paden.append(pad)
+        return [dict(r) for r in in_exact] if "ReceivablesList" in pad else echt(c, pad, params, maximum)
+    monkeypatch.setattr(api, "alles", alles)
+    monkeypatch.setattr(ophalen, "_sync_lezen", lambda *a: {})
+    with _c() as c:
+        for hid, bedrag, nr in [(21, 1815.0, 25700007), (22, -17348.38, 26700052), (23, 17348.38, 26700051)]:
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', %s, %s)", (str(hid), json.dumps(
+                {**post, "HID": hid, "Amount": bedrag, "InvoiceNumber": nr, "EntryNumber": nr})))
+    assert "26700051" in klant.get("/administratie/debiteuren", headers=KOP).text
+
+    def ververs():
+        r = klant.post("/administratie/debiteuren/verversen", headers=FORM, follow_redirects=False)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    assert "1 open, 2 niet meer open, 0 nieuw" in ververs()
+    assert len(paden) == 1 and not exact.posts  # alleen de verkoopfacturen, en niets geschreven
+    tekst = klant.get("/administratie/debiteuren", headers=KOP).text
+    assert "25700007" in tekst and "26700051" not in tekst and "Ververs uit Exact" in tekst
+    in_exact.clear()
+    assert "0 open, 1 niet meer open" in ververs()
+    assert "bijgewerkt" in klant.get("/administratie/debiteuren", headers=KOP).text
+
+    def stuk(*a, **k):
+        raise api.ExactFout("Exact is even niet bereikbaar")
+    monkeypatch.setattr(api, "alles", stuk)
+    assert "Verversen lukte niet: Exact is even niet bereikbaar" in ververs()

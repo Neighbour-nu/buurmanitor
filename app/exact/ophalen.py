@@ -57,10 +57,13 @@ def divisie_kiezen(c):
     return d, naam
 
 
-def stamgegevens(c):
+def stamgegevens(c, soorten=None):
+    """Alle stamgegevens, of alleen de genoemde soorten (bijvoorbeeld alleen de openstaande verkoopfacturen)."""
     d = api.divisie(c)
     aantallen = {}
     for soort, (pad, velden, sleutel) in STAM.items():
+        if soorten and soort not in soorten:
+            continue
         try:
             rijen = api.alles(c, pad.format(d=d), {"$select": velden})
         except api.ExactFout as e:
@@ -82,6 +85,8 @@ def stamgegevens(c):
                       (soort, k, json.dumps(r, default=str)))
         if gezien or soort.startswith("open_"):  # openstaande posten mogen ook allemaal weg zijn (alles betaald)
             c.execute("DELETE FROM exact_stam WHERE soort = %s AND NOT (sleutel = ANY(%s))", (soort, gezien))
+        if soort.startswith("open_"):
+            _zet_stand(c, soort, 0)  # wanneer opgehaald, ook als er niets meer openstaat
         aantallen[soort] = len(gezien)
     return aantallen
 

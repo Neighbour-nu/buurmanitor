@@ -253,6 +253,9 @@ klant voor het open bedrag, met dezelfde btw-code als de factuur (dan verlaagt h
 btw-correctie, op de rekening voor oninbare debiteuren. Factuur en creditnota letter je daarna in Exact af. Beide
 worden vastgelegd in `adm_debiteur` en tellen niet meer mee in de totalen.
 
+De knop "Ververs uit Exact" op dat scherm haalt alleen op wat het scherm nodig heeft (openstaande verkoopfacturen, nieuwe
+boekingen en bankregels, Mollie). Wat in Exact is afgeletterd, verdwijnt dan uit de lijst.
+
 De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
 gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 
