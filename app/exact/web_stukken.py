@@ -518,6 +518,26 @@ async def debiteur_koppelen(request: Request, hid: str):
     return _naar("/administratie/debiteuren", melding=uit + " Afletteren gebeurt nog in Exact.")
 
 
+@router.post("/administratie/debiteuren/{hid}/geen-match")
+async def debiteur_geen_match(request: Request, hid: str):
+    controleer_herkomst(request)
+    f = await request.form()
+    with db.pool.connection() as c:
+        try:
+            uit = debiteuren.afwijzen(c, hid[:40], str(f.get("bron") or ""), str(f.get("ref") or "")[:100])
+        except ValueError as e:
+            return _naar("/administratie/debiteuren", fout=str(e))
+    return _naar("/administratie/debiteuren", melding=uit)
+
+
+@router.post("/administratie/debiteuren/{hid}/suggesties-terug")
+async def debiteur_suggesties_terug(request: Request, hid: str):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        uit = debiteuren.afwijzing_terug(c, hid[:40])
+    return _naar("/administratie/debiteuren", melding=uit)
+
+
 @router.post("/administratie/debiteuren/{hid}/terug")
 async def debiteur_terug(request: Request, hid: str):
     controleer_herkomst(request)

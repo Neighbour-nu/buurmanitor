@@ -1001,6 +1001,16 @@ MIGRATIES = [
         ref text NOT NULL DEFAULT '',
         info jsonb NOT NULL DEFAULT '{}',
         bijgewerkt timestamptz NOT NULL DEFAULT now())""",
+    # 'Geen match': deze betaling hoort zeker niet bij deze verkoopfactuur. klant en betaler zijn alleen gevuld als de
+    # betaler een andere naam heeft dan de klant: dan geldt het voor alle facturen van die klant (het leren).
+    """CREATE TABLE IF NOT EXISTS adm_debiteur_nee (
+        hid text NOT NULL,
+        bron text NOT NULL,
+        ref text NOT NULL,
+        klant text NOT NULL DEFAULT '',
+        betaler text NOT NULL DEFAULT '',
+        moment timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (hid, bron, ref))""",
     # Over welke maanden de btw-aangifte al is ingediend (door Martijn aangevinkt, of gezien aan een teruggaaf).
     """CREATE TABLE IF NOT EXISTS adm_btw_ingediend (
         jaar int NOT NULL,

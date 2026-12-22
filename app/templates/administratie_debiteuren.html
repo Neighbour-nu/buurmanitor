@@ -56,14 +56,20 @@
         {% else %}<span class="noot">nog {{ -f.dagen }} dagen</span>{% endif %}</td>
       <td>{% if not f.credit and f.dagen > 0 and not f.betaling %}<a class="knop" href="{{ f.mailto }}">Herinnering</a>{% endif %}
         {% if not f.credit %}<a class="knop" href="/administratie/debiteuren/{{ f.hid }}/afschrijven">Afschrijven</a>{% endif %}</td></tr>
-    {% if f.kandidaten %}
+    {% if f.kandidaten or f.verborgen %}
     <tr><td></td><td colspan="6">
       {% for k in f.kandidaten %}
       <form method="post" action="/administratie/debiteuren/{{ f.hid }}/koppelen" class="knoppenrij">
         <input type="hidden" name="bron" value="{{ k.bron }}"><input type="hidden" name="ref" value="{{ k.ref }}">
-        <span class="noot">{{ k.tekst }}{% if k.score >= 2 %} · factuurnummer staat erin{% elif k.score == 1 %} · klantnaam staat erin{% endif %}</span>
-        <button class="knop{% if loop.first and k.score %} vol{% endif %}" type="submit">Koppelen</button></form>
+        <span class="noot">{{ k.tekst }}{% if k.waarom %} · {{ k.waarom }}{% endif %}</span>
+        <button class="knop{% if loop.first and k.score %} vol{% endif %}" type="submit">Koppelen</button>
+        <button class="knop" type="submit" formaction="/administratie/debiteuren/{{ f.hid }}/geen-match" title="Deze betaling hoort zeker niet bij deze factuur">Geen match</button></form>
       {% endfor %}
+      {% if f.verborgen %}
+      <form method="post" action="/administratie/debiteuren/{{ f.hid }}/suggesties-terug" class="knoppenrij">
+        <span class="noot">{{ f.verborgen }} {{ 'suggestie' if f.verborgen == 1 else 'suggesties' }} verborgen door "Geen match"</span>
+        <button class="knop" type="submit">Toon weer</button></form>
+      {% endif %}
     </td></tr>
     {% endif %}
     {% endfor %}

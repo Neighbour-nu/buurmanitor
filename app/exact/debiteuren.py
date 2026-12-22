@@ -63,6 +63,7 @@ def overzicht(c, vandaag=None):
     afgehandeld = {r["hid"]: dict(r) for r in c.execute("SELECT * FROM adm_debiteur")}
     gebruikt = {f"{r['bron']}:{r['ref']}" for r in afgehandeld.values() if r["status"] == "betaald"} | {f"bank:{x}" for x in gekoppeld.values()}
     van_mollie = mollie_betalingen(c)
+    leer = geleerd(c)
     facturen = []
     for p in posten:
         bedrag = Decimal(str(p.get("Amount") or 0))
@@ -78,14 +79,17 @@ def overzicht(c, vandaag=None):
         if str(p.get("HID")) in gekoppeld:
             f["betaling"] = "door jou gekoppeld aan een ontvangst"
         else:
-            zelfde = [o for o in ontvangsten if abs(Decimal(str(o["bedrag"])) - f["open"]) <= CENT]
+            zelfde = [o for o in ontvangsten if abs(Decimal(str(o["bedrag"])) - f["open"]) <= CENT and f"bank:{o['id']}" not in gebruikt
+                      and not geen_match(f, "bank", o["id"], o.get("relatie_naam"), _banktekst(o), leer)]
             if zelfde:
                 o = zelfde[0]
                 f["betaling"] = f"waarschijnlijk betaald op {o['datum']:%d-%m-%Y} ({(o.get('relatie_naam') or o.get('omschrijving') or '')[:40]})"
         f["mailto"] = mailto(f)
         f["afgehandeld"] = afgehandeld.get(str(p.get("HID")))
         if not f["credit"] and not f["afgehandeld"] and str(p.get("HID")) not in gekoppeld:
-            f["kandidaten"] = kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt)
+            f["kandidaten"] = kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt, leer)
+            zonder = kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt, aantal=None)
+            f["verborgen"] = len(zonder) - len(kandidaten_betaling(f, van_mollie, ontvangsten, gebruikt, leer, aantal=None))
         facturen.append(f)
     facturen.sort(key=lambda f: (-f["dagen"], f["klant"].casefold()))
     afgedaan = [f for f in facturen if f["afgehandeld"]]
@@ -130,30 +134,77 @@ def _woorden(t):
     return {w for w in naam_sleutel(t).split() if len(w) >= 3}
 
 
-def kandidaten_betaling(f, van_mollie, bank, gebruikt):
+def _sleutel(naam):
+    from .voorstel import naam_sleutel  # pylint: disable=import-outside-toplevel
+    return naam_sleutel(naam)
+
+
+def _banktekst(b):
+    return f"{b.get('relatie_naam') or ''} {b.get('omschrijving') or ''}"
+
+
+def _mollie_naam(m):
+    return ((m["gegevens"] or {}).get("details") or {}).get("consumerName") or ""
+
+
+def geleerd(c):
+    """Wat Martijn met 'Geen match' en 'Koppelen' heeft laten zien: losse paren (factuur, betaling) die niet kloppen,
+    betalers die niet bij een klant horen, en betalers die eerder wel aan een klant zijn gekoppeld."""
+    nee = [dict(r) for r in c.execute("SELECT * FROM adm_debiteur_nee")]
+    wel = [r["info"] for r in c.execute("SELECT info FROM adm_debiteur WHERE status = 'betaald'")]
+    return {"paren": {(r["hid"], r["bron"], r["ref"]) for r in nee},
+            "niet": {(r["klant"], r["betaler"]) for r in nee if r["betaler"]},
+            "wel": {(i["klant"], i["betaler"]) for i in wel if i.get("klant") and i.get("betaler")}}
+
+
+def geen_match(f, bron, ref, betaler, tekst, leer):
+    """Is deze combinatie afgewezen, of hoort de betaler niet bij deze klant? Staat het factuurnummer in de betaling, dan
+    telt alleen een afwijzing van precies dit paar. Pure functie."""
+    if (str(f.get("hid")), bron, str(ref)) in leer["paren"]:
+        return True
+    paar = (_sleutel(f["klant"]), _sleutel(betaler))
+    return bool(paar[1]) and paar in leer["niet"] and paar not in leer["wel"] and not (f["nummer"] and f["nummer"] in tekst)
+
+
+def kandidaten_betaling(f, van_mollie, bank, gebruikt, leer=None, aantal=4):
     """Betalingen die bij deze factuur kunnen horen: Mollie-betalingen en open ontvangsten in de bank, met hetzelfde
-    bedrag; die met het factuurnummer of de klantnaam in de omschrijving eerst. Pure functie."""
+    bedrag; die met het factuurnummer, een eerder gekoppelde betaler of de klantnaam eerst. Wat Martijn afwees (of wat
+    daaruit volgt, zie geen_match) valt weg. Pure functie."""
     uit = []
+    leer = leer or {"paren": set(), "niet": set(), "wel": set()}
+
+    def bekend(betaler):
+        return (_sleutel(f["klant"]), _sleutel(betaler)) in leer["wel"]
     klant = _woorden(f["klant"])
     for m in van_mollie:
         if f"mollie:{m['id']}" in gebruikt or abs(Decimal(str(m["bedrag"] or 0)) - f["open"]) > CENT:
             continue
         g = m["gegevens"] or {}
-        naam = ((g.get("details") or {}).get("consumerName") or "")
+        naam = _mollie_naam(m)
         tekst = f"{m['omschrijving']} {naam} {json_tekst(g.get('metadata'))}"
+        if geen_match(f, "mollie", m["id"], naam, tekst, leer):
+            continue
         score = (2 if f["nummer"] and f["nummer"] in tekst else 0) + (1 if klant & _woorden(tekst) else 0)
         moment = m["moment"].astimezone(config.TZ) if isinstance(m["moment"], dt.datetime) else m["moment"]
         dag = moment.date() if isinstance(moment, dt.datetime) else moment
-        uit.append({"bron": "mollie", "ref": m["id"], "datum": dag, "bedrag": m["bedrag"], "score": score,
+        uit.append({"bron": "mollie", "ref": m["id"], "datum": dag, "bedrag": m["bedrag"], "score": score + bekend(naam), "waarom": _waarom(score, bekend(naam)),
                     "tekst": f"Mollie {dag:%d-%m-%Y}: {m['omschrijving'][:60]}" + (f" ({naam})" if naam else "")})
     for b in bank:
         if f"bank:{b['id']}" in gebruikt or abs(Decimal(str(b["bedrag"])) - f["open"]) > CENT:
             continue
-        tekst = f"{b.get('relatie_naam') or ''} {b.get('omschrijving') or ''}"
+        tekst = _banktekst(b)
+        if geen_match(f, "bank", b["id"], b.get("relatie_naam"), tekst, leer):
+            continue
         score = (2 if f["nummer"] and f["nummer"] in tekst else 0) + (1 if klant & _woorden(tekst) else 0)
-        uit.append({"bron": "bank", "ref": str(b["id"]), "datum": b["datum"], "bedrag": b["bedrag"], "score": score,
+        uit.append({"bron": "bank", "ref": str(b["id"]), "datum": b["datum"], "bedrag": b["bedrag"],
+                    "score": score + bekend(b.get("relatie_naam")), "waarom": _waarom(score, bekend(b.get("relatie_naam"))),
                     "tekst": f"Bank {b['datum']:%d-%m-%Y}: {tekst.strip()[:70]}"})
-    return sorted(uit, key=lambda x: (-x["score"], x["datum"]))[:4]
+    return sorted(uit, key=lambda x: (-x["score"], x["datum"]))[:aantal]
+
+
+def _waarom(score, bekend):
+    return ("factuurnummer staat erin" if score >= 2 else "eerder gekoppeld aan deze klant" if bekend
+            else "klantnaam staat erin" if score else "")
 
 
 def json_tekst(w):
@@ -173,19 +224,61 @@ def koppelen(c, hid, bron, ref, door="scherm"):
     if not post or bron not in ("mollie", "bank"):
         raise ValueError("Deze factuur of betaling bestaat niet (meer).")
     if bron == "mollie":
-        m = c.execute("SELECT id, moment, bedrag, omschrijving FROM mollie_items WHERE soort = 'betaling' AND id = %s", (ref,)).fetchone()
+        m = c.execute("SELECT id, moment, bedrag, omschrijving, gegevens FROM mollie_items WHERE soort = 'betaling' AND id = %s", (ref,)).fetchone()
+        betaler = _mollie_naam(m) if m else ""
         info = {"tekst": f"Mollie-betaling {m['id']} van {m['moment']:%d-%m-%Y}: {m['omschrijving'][:80]}"} if m else None
     else:
         b = betalingen.betaling(c, ref)
+        betaler = (b.get("relatie_naam") or "") if b else ""
         info = {"tekst": f"ontvangst van {b['datum']:%d-%m-%Y}: {(b.get('relatie_naam') or b.get('omschrijving') or '')[:80]}"} if b else None
     if not info:
         raise ValueError("Deze betaling bestaat niet (meer).")
+    info |= {"klant": _sleutel(post["gegevens"].get("AccountName")), "betaler": _sleutel(betaler)}
+    # toch gekoppeld: dan klopte een eerdere afwijzing van dit paar niet
+    c.execute("DELETE FROM adm_debiteur_nee WHERE hid = %s AND bron = %s AND ref = %s", (str(hid), bron, ref))
     c.execute("""INSERT INTO adm_debiteur (hid, status, bron, ref, info) VALUES (%s, 'betaald', %s, %s, %s)
                  ON CONFLICT (hid) DO UPDATE SET status = 'betaald', bron = EXCLUDED.bron, ref = EXCLUDED.ref, info = EXCLUDED.info,
                    bijgewerkt = now()""", (str(hid), bron, ref, json.dumps(info, default=str)))
     nr = betalingen.factuurnummer(post["gegevens"])
     stukken.log(c, None, f"verkoopfactuur {nr} gekoppeld aan {info['tekst']}", door)
     return f"Factuur {nr} gekoppeld aan {info['tekst']}."
+
+
+def afwijzen(c, hid, bron, ref, door="scherm"):
+    """'Geen match': deze betaling niet meer voorstellen bij deze factuur. Heeft de betaler een heel andere naam dan de
+    klant, dan stelt Buurmanitor zijn betalingen bij geen enkele factuur van die klant meer voor. Lijken de namen op
+    elkaar, dan kan de betaling bij een andere factuur van dezelfde klant horen: dan geldt het alleen voor dit paar."""
+    from . import stukken  # pylint: disable=import-outside-toplevel
+    post = c.execute("SELECT gegevens FROM exact_stam WHERE soort = 'open_verkoop' AND sleutel = %s", (str(hid),)).fetchone()
+    if not post or bron not in ("mollie", "bank"):
+        raise ValueError("Deze factuur of betaling bestaat niet (meer).")
+    if bron == "mollie":
+        m = c.execute("SELECT gegevens FROM mollie_items WHERE soort = 'betaling' AND id = %s", (ref,)).fetchone()
+        naam = _mollie_naam(m) if m else None
+    else:
+        b = betalingen.betaling(c, ref)
+        naam = (b.get("relatie_naam") or "") if b else None
+    if naam is None:
+        raise ValueError("Deze betaling bestaat niet (meer).")
+    klantnaam = post["gegevens"].get("AccountName") or ""
+    leren = bool(_woorden(naam)) and bool(_woorden(klantnaam)) and not _woorden(naam) & _woorden(klantnaam)
+    c.execute("""INSERT INTO adm_debiteur_nee (hid, bron, ref, klant, betaler) VALUES (%s, %s, %s, %s, %s)
+                 ON CONFLICT (hid, bron, ref) DO UPDATE SET klant = EXCLUDED.klant, betaler = EXCLUDED.betaler, moment = now()""",
+              (str(hid), bron, ref, _sleutel(klantnaam), _sleutel(naam) if leren else ""))
+    nr = betalingen.factuurnummer(post["gegevens"])
+    stukken.log(c, None, f"geen match: {bron}-betaling {ref} hoort niet bij verkoopfactuur {nr} van {klantnaam}", door)
+    return f"Deze betaling stel ik niet meer voor bij factuur {nr}." + (
+        f" Betalingen van {naam} stel ik ook niet meer voor bij andere facturen van {klantnaam}, tenzij het factuurnummer erin staat." if leren else "")
+
+
+def afwijzing_terug(c, hid, door="scherm"):
+    """De verborgen suggesties van deze factuur weer tonen, met wat er over de betalers van deze klant is geleerd."""
+    from . import stukken  # pylint: disable=import-outside-toplevel
+    post = c.execute("SELECT gegevens FROM exact_stam WHERE soort = 'open_verkoop' AND sleutel = %s", (str(hid),)).fetchone()
+    klant = _sleutel(post["gegevens"].get("AccountName")) if post else ""
+    n = c.execute("DELETE FROM adm_debiteur_nee WHERE hid = %s OR (betaler <> '' AND klant = %s)", (str(hid), klant)).rowcount
+    stukken.log(c, None, f"{n} keer 'geen match' teruggedraaid (HID {hid}, klant {klant})", door)
+    return "De verborgen suggesties staan er weer."
 
 
 # ---------------------------------------------------------------- afschrijven als oninbaar (creditnota)

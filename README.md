@@ -253,6 +253,11 @@ klant voor het open bedrag, met dezelfde btw-code als de factuur (dan verlaagt h
 btw-correctie, op de rekening voor oninbare debiteuren. Factuur en creditnota letter je daarna in Exact af. Beide
 worden vastgelegd in `adm_debiteur` en tellen niet meer mee in de totalen.
 
+Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
+Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het
+factuurnummer in de betaling staat. Lijken de namen op elkaar, dan geldt het alleen voor die ene factuur. Koppelen leert
+ook: een betaler die eerder aan een klant is gekoppeld, komt hoger te staan. "Toon weer" draait de afwijzingen terug.
+
 De knop "Ververs uit Exact" op dat scherm haalt alleen op wat het scherm nodig heeft (openstaande verkoopfacturen, nieuwe
 boekingen en bankregels, Mollie). Wat in Exact is afgeletterd, verdwijnt dan uit de lijst.
 

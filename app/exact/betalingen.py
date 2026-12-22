@@ -150,6 +150,7 @@ def overzicht(c, start):
                           WHERE ref LIKE 'bank:%%' AND status <> 'genegeerd' ORDER BY id"""):
         stukken[s["ref"].removeprefix("bank:")] = s
     inkoop, verkoop = _open_posten(c, "open_inkoop"), _open_posten(c, "open_verkoop")
+    nee = {(r["ref"], r["hid"]) for r in c.execute("SELECT ref, hid FROM adm_debiteur_nee WHERE bron = 'bank'")}
     uit = {"ontbreekt": [], "afletteren": [], "geen": []}
     for r in regels:
         rid = str(r["id"])
@@ -172,12 +173,13 @@ def overzicht(c, start):
             r["factuur"], r["hoe"] = None, "stuk"
             uit["afletteren"].append(r)
             continue
-        factuur, hoe = koppel(r, inkoop if r["richting"] == "uit" else verkoop)
+        posten = inkoop if r["richting"] == "uit" else [p for p in verkoop if (rid, str(p.get("HID"))) not in nee]
+        factuur, hoe = koppel(r, posten)
         if factuur and not r["stuk"]:
             r["factuur"], r["hoe"] = factuur, hoe
             uit["afletteren"].append(r)
         else:
-            r["exact_facturen"] = [] if r["stuk"] else kandidaat_facturen(r, inkoop if r["richting"] == "uit" else verkoop)
+            r["exact_facturen"] = [] if r["stuk"] else kandidaat_facturen(r, posten)
             uit["ontbreekt"].append(r)
     uit["ontbreekt"].sort(key=lambda r: (r["hint"], r["stuk"] is not None, -r["datum"].toordinal()))
     uit["geen"].sort(key=lambda r: (r.get("reden") or "zzz", -r["datum"].toordinal()))

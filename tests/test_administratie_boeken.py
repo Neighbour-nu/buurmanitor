@@ -216,7 +216,7 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "exact_stam", "exact_regels",
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
@@ -876,3 +876,58 @@ def test_verkoopfacturen_verversen(klant, exact, monkeypatch):
         raise api.ExactFout("Exact is even niet bereikbaar")
     monkeypatch.setattr(api, "alles", stuk)
     assert "Verversen lukte niet: Exact is even niet bereikbaar" in ververs()
+
+
+def test_geen_match_leert(klant, exact):
+    from app.exact import (  # pylint: disable=import-outside-toplevel
+        betalingen,
+        debiteuren,
+    )
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    post = {"AccountName": "Erik Soepenberg", "JournalCode": "70", "InvoiceDate": "/Date(1777593600000)/", "DueDate": "/Date(1780185600000)/"}
+    with _c() as c:
+        c.execute("DELETE FROM mollie_items")
+        for hid, naam in [(31, "Erik Soepenberg"), (32, "Erik Soepenberg"), (33, "Ingrid Nannings")]:
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', %s, %s)", (str(hid), json.dumps(
+                {**post, "HID": hid, "AccountName": naam, "Amount": 47.9, "InvoiceNumber": 26700300 + hid, "EntryNumber": 26700300 + hid})))
+        for i, (oms, naam) in enumerate([("Boek", "P. de Vries"), ("Boek", "P. de Vries"), ("Boek 26700332", "P. de Vries"), ("Boek", "E. Soepenberg")], 1):
+            c.execute("""INSERT INTO mollie_items (soort, id, moment, bedrag, omschrijving, gegevens) VALUES ('betaling', %s, now(), 47.90, %s, %s)""",
+                      (f"tr_{i}", oms, json.dumps({"status": "paid", "details": {"consumerName": naam}})))
+
+    def refs():
+        with _c() as c:
+            return {f["hid"]: {k["ref"] for k in f["kandidaten"]} for f in debiteuren.overzicht(c, vandaag)["facturen"]}
+
+    def doe(hid, wat, ref=""):
+        r = klant.post(f"/administratie/debiteuren/{hid}/{wat}", headers=FORM, data={"bron": "mollie", "ref": ref}, follow_redirects=False)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    alle = {"tr_1", "tr_2", "tr_3", "tr_4"}
+    assert refs() == {31: alle, 32: alle, 33: alle}
+    # andere naam dan de klant: geldt voor alle facturen van Erik, behalve waar het factuurnummer in de betaling staat
+    assert "ook niet meer voor bij andere facturen van Erik Soepenberg" in doe(31, "geen-match", "tr_1")
+    assert refs() == {31: {"tr_4"}, 32: {"tr_3", "tr_4"}, 33: alle}
+    # zelfde naam: alleen dit ene paar
+    assert "andere facturen" not in doe(31, "geen-match", "tr_4")
+    assert refs() == {31: set(), 32: {"tr_3", "tr_4"}, 33: alle}
+    tekst = klant.get("/administratie/debiteuren", headers=KOP).text
+    assert "Geen match</button>" in tekst and "4 suggesties verborgen" in tekst
+    doe(31, "suggesties-terug")
+    assert refs() == {31: alle, 32: alle, 33: alle}
+    # koppelen leert ook: dezelfde betaler staat daarna bovenaan bij een andere factuur van die klant
+    doe(31, "koppelen", "tr_1")
+    with _c() as c:
+        f = next(x for x in debiteuren.overzicht(c, vandaag)["facturen"] if x["hid"] == 32)
+        assert next(k for k in f["kandidaten"] if k["ref"] == "tr_2")["waarom"] == "eerder gekoppeld aan deze klant"
+        # een afgewezen bankontvangst: geen 'waarschijnlijk betaald' meer, en ook niet bij Betalingen zonder factuur
+        c.execute("DELETE FROM exact_stam WHERE soort = 'open_verkoop' AND sleutel <> '33'")
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('dagboek', '24', %s)",
+                  (json.dumps({"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "2299"}),))
+        rid = "00000000-0000-0000-0099-000000000001"
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
+                     VALUES (%s, %s, %s, '24', 1, 1, '2299', 'Pietersen', 'boek', 47.90)""", (rid, rid, vandaag))
+        assert debiteuren.overzicht(c, vandaag)["facturen"][0].get("betaling")
+        assert len(betalingen.overzicht(c, vandaag)["afletteren"]) == 1
+        debiteuren.afwijzen(c, 33, "bank", rid)
+        assert not debiteuren.overzicht(c, vandaag)["facturen"][0].get("betaling")
+        o = betalingen.overzicht(c, vandaag)
+        assert not o["afletteren"] and not o["ontbreekt"][0]["exact_facturen"]
