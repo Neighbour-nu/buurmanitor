@@ -917,4 +917,6 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
 
 /* Administratie: bedragen rechts, afwijkingen rood */
 .tabel th.getal, .tabel td.getal { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.btwtabel tr.afwijking td { color: var(--rood, #b3261e); font-weight: 600; }
+.btwtabel tr.saldo td { font-weight: 600; }
+.btwmaand { border-top: 1px solid var(--lijn); padding: 10px 0; }
+.btwmaand > summary { font-size: 18px; font-weight: 600; }

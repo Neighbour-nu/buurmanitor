@@ -65,42 +65,36 @@
 </div>
 
 <section class="kaart" id="btw">
-  <h2>{% if alles %}Btw {{ jaar }}: Buurmanitor tegenover Petra{% else %}Btw van de laatste drie maanden{% endif %}</h2>
-  <p class="noot">Buurmanitor rekent de btw per maand uit de boekingen in Exact (op boekperiode). Lees Petra’s Excel in om te vergelijken;
-    verschillen van meer dan 5 euro zijn rood. Het saldo: positief is betalen, negatief is terugkrijgen.</p>
-  <form method="post" action="/administratie/petra" enctype="multipart/form-data" class="knoppenrij">
-    <input type="hidden" name="jaar" value="{{ jaar }}">
-    <input type="file" name="bestand" accept=".xlsx">
-    <button class="knop" type="submit">Petra’s Excel inlezen</button>
-    {% if petra_bestand %}<span class="noot">Ingelezen: {{ petra_bestand }}</span>{% endif %}
-  </form>
+  <h2>{% if alles %}Btw-aangiften {{ jaar }}{% else %}Btw-aangiften van de laatste drie maanden{% endif %}</h2>
+  <p class="noot">Uit de boekingen in Exact, op boekperiode. Aangiften die je nog moet indienen staan open; klik op een maand om hem open of dicht te doen.</p>
   {% for m in vergelijking %}
-    <h3>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }}{% if m.jaar %} {{ m.jaar }}{% endif %}
-      {% if m.petra %}{% if m.klopt %}<span class="label groen">klopt</span>{% else %}<span class="label rood">verschil</span>{% endif %}{% endif %}
-      <a class="klein" href="/administratie/btw/{{ m.jaar or jaar }}/{{ m.maand }}">regels bekijken</a> <a class="klein" href="/administratie/aangifte/{{ m.jaar or jaar }}/{{ m.maand }}">aangifte</a></h3>
+  <details class="btwmaand"{% if not m.ingediend %} open{% endif %}>
+    <summary>{{ ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'][m.maand - 1] }} {{ m.jaar }}
+      {% if m.ingediend %}<span class="label groen">ingediend</span>{% elif m.loopt %}<span class="label">loopt nog</span>{% else %}<span class="label rood">nog indienen</span>{% endif %}</summary>
+    <p><a href="/administratie/btw/{{ m.jaar }}/{{ m.maand }}">Alle regels bekijken</a> ·
+      <a href="/administratie/aangifte/{{ m.jaar }}/{{ m.maand }}">{{ 'Ingediende aangifte' if m.ingediend else 'Aangifte invullen' }}</a></p>
     <table class="tabel btwtabel">
-      <tr><th>Post</th><th class="getal">Buurmanitor</th><th class="getal">Petra</th><th class="getal">Verschil</th></tr>
-      {% for r in m.regels %}
-      <tr{% if r.afwijking %} class="afwijking"{% endif %}><td>{{ r.post }}</td><td class="getal">{{ euro(r.buurmanitor) }}</td>
-        <td class="getal">{{ euro(r.petra) if r.petra is not none else '' }}</td>
-        <td class="getal">{{ euro(r.verschil) if r.verschil is not none else '' }}</td></tr>
+      <tr><th>Post</th><th class="getal">Bedrag</th></tr>
+      {% for r in m.regels %}<tr{% if loop.last %} class="saldo"{% endif %}><td>{% if loop.last %}{{ 'Terug te krijgen' if r.buurmanitor < 0 else 'Te betalen' }}{% else %}{{ r.post }}{% endif %}</td>
+        <td class="getal">{{ euro(r.buurmanitor | abs if loop.last else r.buurmanitor) }}</td></tr>
       {% endfor %}
     </table>
     <p class="noot">{{ m.aantal }} regels met btw-code · voorbelasting volgens het grootboek (btw-rekeningen): {{ euro(m.voorbelasting_grootboek) }}
       {% if m.onbekend %}· onbekende btw-codes: {{ m.onbekend | join(', ') }}{% endif %}
       {% if m.zonder %}· <b>omzet zonder btw-code: {{ euro(m.zonder) }}</b> (telt niet mee){% endif %}</p>
+  </details>
   {% else %}
     <p class="noot">Nog geen boekingen {% if alles %}van {{ jaar }}{% else %}in deze maanden{% endif %} opgehaald.</p>
   {% endfor %}
   <p class="noot">{% if alles %}<a href="/administratie">Terug naar de laatste drie maanden</a> ·
     <a href="/administratie?alles=1&jaar={{ jaar - 1 }}#btw">{{ jaar - 1 }}</a> · <a href="/administratie?alles=1&jaar={{ jaar + 1 }}#btw">{{ jaar + 1 }}</a>
-    {% else %}<a href="/administratie?alles=1&jaar={{ jaar }}#btw">Heel {{ jaar }} narekenen met Petra</a>{% endif %}</p>
+    {% else %}<a href="/administratie?alles=1&jaar={{ jaar }}#btw">Heel {{ jaar }} bekijken</a>{% endif %}</p>
 </section>
 
 <section class="kaart" id="bank">
   <h2>Bankregels die nog niet verwerkt zijn ({{ bank_aantal }})</h2>
   <p class="noot">Regels uit {{ dagboeken.values() | map(attribute='Description') | join(', ') or 'de bankdagboeken' }} waar in Exact nog iets mee moet: nog niet verwerkt, of nog niet afgeletterd
-    van hun dagboek staan{% if not alles %}, vanaf {{ start.strftime('%d-%m-%Y') }}{% endif %}. Dit is de lijst die Petra nu met de hand afhandelt.</p>
+    van hun dagboek staan{% if not alles %}, vanaf {{ start.strftime('%d-%m-%Y') }}{% endif %}.</p>
   {% if bank %}
   <table class="tabel">
     <tr><th>Datum</th><th>Dagboek</th><th>Omschrijving</th><th class="getal">Bedrag</th></tr>

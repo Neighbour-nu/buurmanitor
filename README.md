@@ -171,7 +171,7 @@ naar Claude (licht model); het verbruik telt mee in het maandplafond.
 ## Administratie: Exact Online en Mollie
 
 Buurmanitor leest de administratie van Neighbour Holding in Exact Online en de details van Mollie, en rekent de btw
-per maand na (vergelijking met Petra's Excel). Aangeleverde facturen boekt hij in Exact na akkoord (zie hieronder).
+per maand na. Aangeleverde facturen boekt hij in Exact na akkoord (zie hieronder).
 
 1. In Exact: Import/Export > Overige > App-registraties > Nieuw. Applicatie naam `Buurmanitor`, Redirect URI
    `https://buurmanitor.neighbour.nu/exact/terug`. Na Opslaan toont Exact de Client ID en het Client secret.

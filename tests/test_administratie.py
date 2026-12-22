@@ -23,7 +23,7 @@ os.environ.setdefault("ANTHROPIC_API_KEY", "sk-test")
 
 import pytest
 
-from app.exact import api, btw, mollie, ophalen
+from app.exact import api, betalingen, btw, mollie, ophalen
 
 DB = bool(os.environ.get("TEST_DATABASE_URL"))
 KOP = {"Remote-User": "martijn", "X-Proxy-Geheim": "test-geheim"}
@@ -305,13 +305,19 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
         assert v[0]["maand"] == 3 and v[0]["klopt"], v
     r = klant.get("/administratie?jaar=2026&alles=1", headers=KOP)
     assert r.status_code == 200
-    for tekst in ("gekoppeld", "Neighbour Holding B.V.", "klopt", "TransIP", "KPN B.V.", "BTW hoog verkoop", "token ingesteld"):
+    for tekst in ("gekoppeld", "Neighbour Holding B.V.", "Btw-aangiften 2026", "TransIP", "KPN B.V.", "BTW hoog verkoop", "token ingesteld"):
         assert tekst in r.text, tekst
+    assert "Petra’s Excel" not in r.text and "Verschil" not in r.text
+    # maart is al ingediend: dicht. Een maand die nog ingediend moet worden, staat open
+    assert '<details class="btwmaand">' in r.text and '<details class="btwmaand" open>' not in r.text
+    monkeypatch.setattr(betalingen, "periode", lambda c, vandaag=None: {"laatst": (2026, 2)})
+    r = klant.get("/administratie?jaar=2026&alles=1", headers=KOP)
+    assert '<details class="btwmaand" open>' in r.text and "nog indienen" in r.text and "Alle regels bekijken" in r.text
     # standaard alleen de laatste drie maanden: de boekingen van maart 2026 staan er dan niet (vandaag is het later)
     from app.exact import web as exact_web2  # pylint: disable=import-outside-toplevel
     if exact_web2.venster()[1] > dt.date(2026, 3, 31):
         r = klant.get("/administratie", headers=KOP)
-        assert "TransIP" not in r.text and "nog 1 oudere regels open" in r.text and "Heel 2026 narekenen" in r.text
+        assert "TransIP" not in r.text and "nog 1 oudere regels open" in r.text and "Heel 2026 bekijken" in r.text
 
     # de regels van maart per rubriek
     r = klant.get("/administratie/btw/2026/3", headers=KOP)

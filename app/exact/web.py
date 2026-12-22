@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ..clara import kluis
 from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, btw, ophalen, stukken
+from . import api, betalingen, btw, ophalen, stukken
 
 router = APIRouter()
 MAX_EXCEL = 5 * 1024 * 1024
@@ -44,7 +44,7 @@ def venster(vandaag=None):
 
 @router.get("/administratie", response_class=HTMLResponse)
 def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str = "", fout: str = ""):
-    """Standaard alleen de vorige twee maanden en de huidige maand. Met alles=1 het hele jaar (narekenen met Petra)."""
+    """Standaard alleen de vorige twee maanden en de huidige maand. Met alles=1 het hele jaar."""
     maanden, start = venster()
     jaar = jaar or maanden[-1][0]
     with db.pool.connection() as c:
@@ -59,13 +59,13 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
                                       (SELECT max(moment) FROM mollie_items) AS mollie_laatst""", {"start": start}).fetchone()
         if alles:
             vergelijking = btw.vergelijking(c, jaar)
-            petra_jaren = [jaar]
         else:
             per_jaar = {j: {r["maand"]: r for r in btw.vergelijking(c, j)} for j in sorted({j for j, _ in maanden})}
             vergelijking = [dict(per_jaar[j][m], jaar=j) for j, m in maanden if m in per_jaar[j]]
-            petra_jaren = sorted(per_jaar)
-        petra_bestand = ", ".join(r["waarde"] for r in c.execute(
-            "SELECT waarde FROM instellingen WHERE sleutel = ANY(%s) ORDER BY sleutel", ([f"btw_petra_{j}" for j in petra_jaren],)))
+        laatst, nu = betalingen.periode(c)["laatst"], dt.datetime.now(config.TZ)
+        for m in vergelijking:
+            m["jaar"] = m.get("jaar") or jaar
+            m["ingediend"], m["loopt"] = (m["jaar"], m["maand"]) <= laatst, (m["jaar"], m["maand"]) >= (nu.year, nu.month)
         bank_alle = ophalen.bank_open(c)
         bank = bank_alle if alles else [r for r in bank_alle if r["datum"] >= start]
         dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access
@@ -74,7 +74,7 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
         stuk_tellers = stukken.tellers(c)
     return templates.TemplateResponse(request, "administratie.html", ctx(
         request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, alles=alles, start=start, maanden=maanden,
-        vergelijking=vergelijking, petra_bestand=petra_bestand, bank=bank[:60], bank_aantal=len(bank),
+        vergelijking=vergelijking, bank=bank[:60], bank_aantal=len(bank),
         bank_ouder=len(bank_alle) - len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
         ingesteld=api.ingesteld(), kluis_actief=kluis.actief(), mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(),
         rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout, stuk_tellers=stuk_tellers, stuk_status=stukken.STATUS))
@@ -82,12 +82,11 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
 
 @router.get("/administratie/btw/{jaar}/{maand}", response_class=HTMLResponse)
 def btw_maand(request: Request, jaar: int, maand: int):
-    """Alle regels van één maand met hun rubriek: om een verschil met Petra te vinden."""
+    """Alle regels van één maand met hun rubriek."""
     if not 1 <= maand <= 12:
         raise HTTPException(404)
     with db.pool.connection() as c:
         regels = btw.regels_maand(c, jaar, maand)
-        petra = btw.petra(c, jaar).get(maand, {})
     totalen = {}
     for r in regels:
         t = totalen.setdefault(r["rubriek"], {"grondslag": btw.NUL, "btw": btw.NUL, "aantal": 0})
@@ -95,7 +94,7 @@ def btw_maand(request: Request, jaar: int, maand: int):
         t["btw"] += r["btw"]
         t["aantal"] += 1
     return templates.TemplateResponse(request, "administratie_btw_maand.html", ctx(
-        request, "administratie", jaar=jaar, maand=maand, regels=regels, totalen=totalen, petra=petra,
+        request, "administratie", jaar=jaar, maand=maand, regels=regels, totalen=totalen,
         maandnaam=btw.MAANDNAMEN[maand - 1]))
 
 
