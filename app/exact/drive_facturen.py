@@ -252,13 +252,12 @@ def automatisch(c, start):
 @planner.taak("administratie_drive", elke=dt.timedelta(minutes=30))
 def ronde(c):
     from . import verwerken  # pylint: disable=import-outside-toplevel
-    from .web import venster  # pylint: disable=import-outside-toplevel
     try:
         uit = bijwerken(c)
     except (DriveFout, drive.BronFout) as e:
         return f"Drive: {e}"
     if instellingen(c)["automatisch"]:
-        n = automatisch(c, venster()[1])
+        n = automatisch(c, betalingen.periode(c)["start"])
         if n:
             verwerken.op_achtergrond()
             uit += f"; {n} automatisch gekoppeld aan een betaling"

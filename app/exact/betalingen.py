@@ -8,15 +8,89 @@ Zoals Petra doet: per betaling (uitgaand en ontvangen) kijken of er een factuur 
   gewone stroom van stukken (uitlezen, voorstel, vragen, akkoord, boeken), met de betaling als extra controle.
 - Is er geen factuur nodig (bankkosten, belasting, eigen rekening, salaris), dan zet Martijn hem op 'geen factuur nodig'.
 """
+import datetime as dt
 import re
 from decimal import Decimal
 
-from . import ophalen
+from ..kern import config
+from . import btw, ophalen
 from . import voorstel as vs
 
 GEEN_FACTUUR = re.compile(r"belastingdienst|salaris|neighbour holding|m\.?\s?j\.?\s?h\.? buurman|settlement payout|spaarrekening|"
                           r"\brente\b|transactiekosten|transactierapportage|teruggaaf", re.IGNORECASE)
 CENT = Decimal("0.01")
+
+# Vaste redenen waarom een betaling geen factuur nodig heeft, met wat er in Exact nog mee moet gebeuren.
+REDENEN = {
+    "geen_bon": ("Geen bon of factuur beschikbaar", "Boeken als kosten zonder btw-aftrek."),
+    "prive": ("Privé-uitgave", "Boeken op de rekening-courant."),
+    "belasting": ("Belasting (btw, loonheffing, vennootschapsbelasting)", "Boeken op de belastingrekening (toewijzingsregel)."),
+    "salaris": ("Salaris of voorschot salaris", "Boeken op de tussenrekening nettolonen (toewijzingsregel)."),
+    "eigen_rekening": ("Overboeking tussen eigen rekeningen of de rekening-courant", "Boeken op de rekening-courant of de andere rekening."),
+    "bankkosten": ("Bankkosten of rente", "Boeken op bankkosten of rente (toewijzingsregel)."),
+    "psp": ("Uitbetaling van Mollie of Stripe (omzet al geboekt)", "Afletteren tegen de tussenrekening van Mollie of Stripe."),
+    "terugbetaling": ("Terugbetaling of creditering", "Afletteren tegen de oorspronkelijke factuur."),
+    "anders": ("Anders (zie toelichting)", ""),
+}
+REDEN_HINTS = [
+    ("belasting", re.compile(r"belastingdienst", re.IGNORECASE)),
+    ("salaris", re.compile(r"salaris|nettoloon|loon\b", re.IGNORECASE)),
+    ("eigen_rekening", re.compile(r"neighbour holding|m\.?\s?j\.?\s?h\.? buurman|spaarrekening|hypotheek", re.IGNORECASE)),
+    ("bankkosten", re.compile(r"transactiekosten|transactierapportage|\brente\b|kosten betaalrekening", re.IGNORECASE)),
+    ("psp", re.compile(r"settlement payout|stripe technology|stichting mollie payments", re.IGNORECASE)),
+]
+
+
+def reden_voorstel(r):
+    """De meest waarschijnlijke vaste reden bij een bankregel, of ''. Pure functie."""
+    tekst = f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}"
+    return next((code for code, patroon in REDEN_HINTS if patroon.search(tekst)), "")
+
+
+# ---------------------------------------------------------------- welke maanden: alles waarvan de btw nog niet is ingediend
+
+AANGIFTE_IN_BANK = re.compile(r"\bOB\.?\s?(" + "|".join(btw.MAANDEN) + r")\.?\s?(\d{2})\b", re.IGNORECASE)
+
+
+def ingediend_uit_bank(c):
+    """Maanden waarvan een teruggaaf of betaling met 'OB.<MND>.<JJ>' in de bank staat: die aangifte is gedaan."""
+    uit = set()
+    for r in c.execute(r"""SELECT omschrijving FROM exact_regels WHERE omschrijving ~* 'OB\.?\s?[A-Z]{3}\.?\s?[0-9]{2}'
+                          AND datum >= now() - interval '15 months'"""):
+        m = AANGIFTE_IN_BANK.search(r["omschrijving"] or "")
+        if m:
+            uit.add((2000 + int(m.group(2)), btw.MAANDEN.index(m.group(1).upper()) + 1))
+    return uit
+
+
+def _volgende(jaar, maand):
+    return (jaar + (maand == 12), maand % 12 + 1)
+
+
+def periode(c, vandaag=None):
+    """Vanaf welke maand Buurmanitor betalingen zonder factuur toont: de eerste maand waarvan de btw-aangifte nog niet
+    is ingediend. Wat is ingediend: wat Martijn aanvinkte, en wat aan een teruggaaf of betaling in de bank te zien is.
+    Is er nog niets bekend, dan geldt de termijn: de aangifte over een maand moet eind de maand erna binnen zijn.
+    Geeft {start, laatst (jaar, maand) of None, bron, maanden (namen)}."""
+    vandaag = vandaag or dt.datetime.now(config.TZ).date()
+    handmatig = {(r["jaar"], r["maand"]) for r in c.execute("SELECT jaar, maand FROM adm_btw_ingediend")}
+    bank = ingediend_uit_bank(c)
+    kandidaten = [(m, "aangevinkt") for m in handmatig] + [(m, "gezien in de bank") for m in bank]
+    if kandidaten:
+        laatst, bron = max(kandidaten)
+    else:
+        j, m = vandaag.year, vandaag.month - 2
+        if m < 1:
+            j, m = j - 1, m + 12
+        laatst, bron = (j, m), "aangenomen op de termijn (eind van de maand erna)"
+    j, m = _volgende(*laatst)
+    start = dt.date(j, m, 1)
+    maanden, (jj, mm) = [], (j, m)
+    while dt.date(jj, mm, 1) <= vandaag:
+        maanden.append(f"{btw.MAANDNAMEN[mm - 1]} {jj}")
+        jj, mm = _volgende(jj, mm)
+    return {"start": start, "laatst": laatst, "laatst_naam": f"{btw.MAANDNAMEN[laatst[1] - 1]} {laatst[0]}", "bron": bron,
+            "maanden": maanden, "volgende": (j, m), "volgende_naam": f"{btw.MAANDNAMEN[m - 1]} {j}", "handmatig": laatst in handmatig}
 
 
 def _woorden(t):
@@ -60,8 +134,10 @@ def overzicht(c, start):
         r["betaald"] = abs(r["bedrag"])
         r["stuk"] = stukken.get(rid)
         r["hint"] = bool(GEEN_FACTUUR.search(f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}"))
+        r["reden_voorstel"] = reden_voorstel(r)
         if rid in afgedaan:
             r["notitie"] = afgedaan[rid]["notitie"]
+            r["reden"] = afgedaan[rid]["reden"]
             uit["geen"].append(r)
             continue
         if r["stuk"] and r["stuk"]["status"] in ("geboekt", "controle"):
@@ -75,6 +151,7 @@ def overzicht(c, start):
         else:
             uit["ontbreekt"].append(r)
     uit["ontbreekt"].sort(key=lambda r: (r["hint"], r["stuk"] is not None, -r["datum"].toordinal()))
+    uit["geen"].sort(key=lambda r: (r.get("reden") or "zzz", -r["datum"].toordinal()))
     return uit
 
 

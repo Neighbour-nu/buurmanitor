@@ -203,13 +203,17 @@ moet, pdf als document, de boeking (PurchaseEntries of SalesEntries), en de boek
 alleen POST naar Exact; Buurmanitor wijzigt en verwijdert niets. Valt de verbinding weg tijdens het boeken, dan wordt
 er niet opnieuw verstuurd. Alles staat in het logboek (tabel `adm_log`).
 
-Betalingen zonder factuur (Administratie > Betalingen zonder factuur): de bankregels van de laatste drie maanden die
+Betalingen zonder factuur (Administratie > Betalingen zonder factuur): de bankregels uit de maanden waarvan de
+btw-aangifte nog niet is ingediend (tabel `adm_btw_ingediend`: aangevinkt door Martijn, of gezien aan "OB.<MND>.<JJ>"
+in een betaling of teruggaaf van de Belastingdienst; zonder gegevens geldt de termijn: eind van de maand erna) die
 in Exact nog niet verwerkt zijn (uitgaand en ontvangen), naast de openstaande posten (PayablesList en
 ReceivablesList, elke nacht en met Nu bijwerken opgehaald). Staat er een factuur met hetzelfde bedrag (en liefst
 dezelfde naam), dan hoeft alleen nog afgeletterd te worden: dat doet Martijn in Exact (Financieel > Bank en kas >
 Afschriften > Af te handelen), want dat kan niet via de API. Anders: factuur ontbreekt, met een uploadknop. Een
 factuur die bij een betaling is geüpload, wordt als betaald gezien en gecontroleerd op bedrag en richting. Bankkosten,
-belasting en eigen rekening zet Martijn op "geen factuur nodig" (tabel `adm_bank`).
+belasting en eigen rekening zet Martijn op "geen factuur nodig", met een vaste reden (geen bon, privé, belasting,
+salaris, eigen rekening, bankkosten, uitbetaling Mollie of Stripe, terugbetaling, anders) en wat er in Exact mee moet
+(tabel `adm_bank`).
 
 Loonjournaalposten boekt Buurmanitor niet: die verwerkt de accountant (ZAAM) aan het eind van het jaar in Exact.
 

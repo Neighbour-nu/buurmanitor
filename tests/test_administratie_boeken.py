@@ -216,7 +216,8 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "exact_stam", "exact_regels", "exact_koppeling"):
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "exact_stam", "exact_regels",
+                  "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
         api.bewaar(c, {"toegang": "toegang-1", "refresh": "ververs-1", "tot": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=9)},
@@ -506,15 +507,18 @@ def test_betalingen_zonder_factuur(klant, exact):
                       (regels[sleutel], f"00000000-0000-0000-0004-{i:012d}", vandaag, 26240000 + i, naam, oms, bedrag))
     r = klant.get("/administratie/betalingen", headers=KOP)
     assert r.status_code == 200
-    ontbreekt, _, rest = r.text.partition("alleen nog afletteren")
+    ontbreekt, _, rest = r.text.partition("Factuur ontbreekt (")[2].partition("alleen nog afletteren")
     assert "KPN B.V." in ontbreekt and "Club X" in ontbreekt and "waarschijnlijk geen factuur" in ontbreekt
     assert "TransIP" in rest and "26600050" in rest
     # Belastingdienst: geen factuur nodig, en weer terug
-    klant.post(f"/administratie/betaling/{regels['bd']}/geen", headers=FORM, data={"notitie": "loonheffing"})
-    ontbreekt = klant.get("/administratie/betalingen", headers=KOP).text.partition("alleen nog afletteren")[0]
+    r = klant.post(f"/administratie/betaling/{regels['bd']}/geen", headers=FORM, data={"notitie": "x"}, follow_redirects=False)
+    assert "Kies een reden" in urllib.parse.unquote_plus(r.headers["location"])
+    klant.post(f"/administratie/betaling/{regels['bd']}/geen", headers=FORM, data={"reden": "belasting", "notitie": "loonheffing"})
+    assert "Belasting (btw, loonheffing" in klant.get("/administratie/betalingen", headers=KOP).text.partition("Geen factuur nodig (")[2]
+    ontbreekt = klant.get("/administratie/betalingen", headers=KOP).text.partition("Factuur ontbreekt (")[2].partition("alleen nog afletteren")[0]
     assert "Belastingdienst" not in ontbreekt
     klant.post(f"/administratie/betaling/{regels['bd']}/terug", headers=FORM)
-    assert "Belastingdienst" in klant.get("/administratie/betalingen", headers=KOP).text.partition("alleen nog afletteren")[0]
+    assert "Belastingdienst" in klant.get("/administratie/betalingen", headers=KOP).text.partition("Factuur ontbreekt (")[2].partition("alleen nog afletteren")[0]
     # factuur uploaden bij de betaling aan KPN: uitgelezen, gecontroleerd tegen de betaling, en geboekt
     r = klant.post(f"/administratie/betaling/{regels['kpn']}/factuur", headers=FORM, follow_redirects=False,
                    files={"bestand": ("kpn.xml", ubl_factuur("F2026-1601"), "application/xml")})
@@ -699,3 +703,30 @@ def test_relatie_aanvullen(klant, exact):
     assert ("crm/BankAccounts", {"Account": KPN_ID, "BankAccount": "NL00BANK0123456789", "BankAccountHolderName": "KPN B.V."}) in exact.posts
     with _c() as c:
         assert c.execute("SELECT gegevens->>'Postcode' AS p FROM exact_stam WHERE soort = 'relatie' AND sleutel = %s", (KPN_ID,)).fetchone()["p"] == "3072 AP"
+
+
+def test_periode_btw(klant, exact):
+    from app.exact import betalingen  # pylint: disable=import-outside-toplevel
+    assert betalingen.reden_voorstel({"relatie_naam": "", "omschrijving": "MJH Buurman Salaris M. Buurman november 2026"}) == "salaris"
+    assert betalingen.reden_voorstel({"relatie_naam": "Belastingdienst", "omschrijving": "Betaling l"}) == "belasting"
+    assert betalingen.reden_voorstel({"relatie_naam": "KPN", "omschrijving": "Factuur"}) == ""
+    with _c() as c:
+        c.execute("DELETE FROM adm_btw_ingediend")
+        # niets bekend: op de termijn. Op 22 december is oktober de laatste die binnen moest zijn
+        p = betalingen.periode(c, dt.date(2026, 12, 22))
+        assert p["start"] == dt.date(2026, 11, 1) and p["maanden"] == ["november 2026", "december 2026"]
+        # een teruggaaf over oktober in de bank telt als ingediend
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                     VALUES ('00000000-0000-0000-0007-000000000001', '00000000-0000-0000-0008-000000000001', %s, '24', 1, 1, '2299',
+                             'Belastingdienst TERUGGAAF NR. 819040575O016100 OB.OKT.26 (NE', 1587)""", (dt.date(2026, 12, 11),))
+        p = betalingen.periode(c, dt.date(2026, 12, 22))
+        assert p["laatst"] == (2026, 10) and p["bron"] == "gezien in de bank" and p["start"] == dt.date(2026, 11, 1)
+    # Martijn vinkt november aan: dan december en januari
+    klant.post("/administratie/btw-ingediend", headers=FORM, data={"jaar": "2026", "maand": "11"})
+    with _c() as c:
+        p = betalingen.periode(c, dt.date(2027, 1, 5))
+        assert p["start"] == dt.date(2026, 12, 1) and p["maanden"] == ["december 2026", "januari 2027"] and p["handmatig"]
+    klant.post("/administratie/btw-ingediend", headers=FORM, data={"jaar": "2026", "maand": "11", "actie": "terug"})
+    with _c() as c:
+        assert betalingen.periode(c, dt.date(2027, 1, 5))["start"] == dt.date(2026, 11, 1)
+        c.execute("DELETE FROM adm_btw_ingediend")

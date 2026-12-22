@@ -4,13 +4,30 @@
 <section class="kopregel">
   <div>
     <h1>Betalingen zonder factuur</h1>
-    <p class="motto">Bankregels van SNS en Mollie vanaf {{ start.strftime('%d-%m-%Y') }} die in Exact nog niet verwerkt zijn, naast de openstaande
-      facturen gelegd. Upload bij een betaling de factuur; Buurmanitor maakt dan het voorstel en boekt na jouw akkoord.
+    <p class="motto">Bankregels van SNS en Mollie die in Exact nog niet verwerkt zijn, uit de maanden waarvan de btw-aangifte nog moet
+      ({{ per.maanden | join(' en ') if per.maanden | length <= 2 else per.maanden | join(', ') }}), naast de openstaande facturen gelegd. Upload bij een betaling de factuur; Buurmanitor maakt dan het voorstel en boekt na jouw akkoord.
       <a href="/administratie/stukken">Stukken</a> · <a href="/administratie/toewijzing">Toewijzingsregels</a> · <a href="/administratie">Administratie</a></p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+<section class="kaart" id="btw">
+  <h2>Btw-aangifte</h2>
+  <p>Ingediend tot en met <b>{{ per.laatst_naam }}</b> <span class="noot">({{ per.bron }})</span>. Hieronder staan de betalingen vanaf
+    {{ per.start.strftime('%d-%m-%Y') }}.</p>
+  <div class="knoppenrij">
+    <form method="post" action="/administratie/btw-ingediend">
+      <input type="hidden" name="jaar" value="{{ per.volgende[0] }}"><input type="hidden" name="maand" value="{{ per.volgende[1] }}">
+      <button class="knop" type="submit">Btw over {{ per.volgende_naam }} is ingediend</button></form>
+    {% if per.handmatig %}
+    <form method="post" action="/administratie/btw-ingediend">
+      <input type="hidden" name="jaar" value="{{ per.laatst[0] }}"><input type="hidden" name="maand" value="{{ per.laatst[1] }}">
+      <input type="hidden" name="actie" value="terug"><button class="knop" type="submit">{{ per.laatst_naam }} toch nog niet ingediend</button></form>
+    {% endif %}
+  </div>
+  <p class="noot">Een teruggaaf of betaling van de Belastingdienst met "OB.NOV.26" in de omschrijving telt ook als ingediend.</p>
+</section>
 
 <section class="kaart" id="drive">
   <h2>Facturen uit Google Drive</h2>
@@ -61,7 +78,11 @@
             <input type="file" name="bestand" accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*" required>
             <button class="knop vol" type="submit">Factuur uploaden</button></form>
           <form method="post" action="/administratie/betaling/{{ r.id }}/geen" class="knoppenrij">
-            <input type="text" name="notitie" placeholder="waarom (mag leeg)" size="16">
+            <select name="reden" required>
+              <option value="">geen factuur nodig, want...</option>
+              {% for code, rd in redenen.items() %}<option value="{{ code }}" {{ 'selected' if code == r.reden_voorstel }}>{{ rd[0] }}</option>{% endfor %}
+            </select>
+            <input type="text" name="notitie" placeholder="toelichting (mag leeg)" size="14">
             <button class="knop" type="submit">Geen factuur nodig</button></form>
         {% endif %}
       </td></tr>
@@ -95,10 +116,14 @@
 {% if o.geen %}
 <section class="kaart">
   <details><summary><b>Geen factuur nodig ({{ o.geen | length }})</b></summary>
+  <p class="noot">Deze staan nog wel open in Exact. Per reden staat erbij wat er in Exact mee moet; vraag Claude om ze daar te verwerken, of
+    laat er een toewijzingsregel voor maken.</p>
   <table class="tabel">
     {% for r in o.geen %}
+    {% set rd = redenen.get(r.reden) %}
     <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td>{{ r.richting }}</td><td class="getal">{{ euro(r.betaald) }}</td>
-      <td>{{ r.relatie_naam or '' }} <span class="noot">{{ (r.omschrijving or '') | truncate(70) }}{% if r.notitie %} · {{ r.notitie }}{% endif %}</span></td>
+      <td>{% if rd %}<span class="label">{{ rd[0] }}</span>{% endif %} {{ r.relatie_naam or '' }}
+        <span class="noot">{{ (r.omschrijving or '') | truncate(70) }}{% if r.notitie %} · {{ r.notitie }}{% endif %}{% if rd and rd[1] %}<br>In Exact: {{ rd[1] }}{% endif %}</span></td>
       <td><form method="post" action="/administratie/betaling/{{ r.id }}/terug"><button class="knop" type="submit">Terugzetten</button></form></td></tr>
     {% endfor %}
   </table></details>

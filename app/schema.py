@@ -988,6 +988,15 @@ MIGRATIES = [
         voorbeelden jsonb NOT NULL DEFAULT '[]',
         status text NOT NULL DEFAULT 'voorstel',
         bijgewerkt timestamptz NOT NULL DEFAULT now())""",
+    # Waarom een betaling geen factuur nodig heeft (vaste reden, zie betalingen.REDENEN).
+    "ALTER TABLE adm_bank ADD COLUMN IF NOT EXISTS reden text NOT NULL DEFAULT ''",
+    # Over welke maanden de btw-aangifte al is ingediend (door Martijn aangevinkt, of gezien aan een teruggaaf).
+    """CREATE TABLE IF NOT EXISTS adm_btw_ingediend (
+        jaar int NOT NULL,
+        maand int NOT NULL,
+        bron text NOT NULL DEFAULT 'handmatig',
+        moment timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (jaar, maand))""",
     # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.
     "ALTER TABLE adm_stukken DROP CONSTRAINT IF EXISTS adm_stukken_bron_check",
     # Facturen in Google Drive: wat Buurmanitor erin las, om ze aan betalingen zonder factuur te koppelen.

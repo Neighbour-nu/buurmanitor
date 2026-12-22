@@ -271,9 +271,9 @@ def _regel_id(regel):
 
 @router.get("/administratie/betalingen", response_class=HTMLResponse)
 def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
-    from .web import venster  # pylint: disable=import-outside-toplevel
-    _, start = venster()
     with db.pool.connection() as c:
+        per = betalingen.periode(c)
+        start = per["start"]
         o = betalingen.overzicht(c, start)
         bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort IN ('open_inkoop', 'open_verkoop')").fetchone()["t"]
         vrij = drive_facturen.vrije_bestanden(c)
@@ -287,7 +287,31 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
                                       for r in o["afletteren"]])
     return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(
         request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout,
-        drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak, links=links))
+        drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak, links=links, per=per,
+        redenen=betalingen.REDENEN))
+
+
+@router.post("/administratie/btw-ingediend")
+async def btw_ingediend(request: Request):
+    """Martijn vinkt aan dat de btw-aangifte over een maand is ingediend (of zet dat terug)."""
+    controleer_herkomst(request)
+    f = await request.form()
+    try:
+        jaar, maand = int(f.get("jaar") or 0), int(f.get("maand") or 0)
+    except ValueError:
+        raise HTTPException(400) from None
+    if not (2000 <= jaar <= 2100 and 1 <= maand <= 12):
+        raise HTTPException(400)
+    with db.pool.connection() as c:
+        if f.get("actie") == "terug":
+            c.execute("DELETE FROM adm_btw_ingediend WHERE jaar = %s AND maand = %s", (jaar, maand))
+            stukken.log(c, None, f"btw-aangifte {maand}-{jaar}: toch niet ingediend", "scherm")
+            melding = "Teruggezet."
+        else:
+            c.execute("INSERT INTO adm_btw_ingediend (jaar, maand) VALUES (%s, %s) ON CONFLICT DO NOTHING", (jaar, maand))
+            stukken.log(c, None, f"btw-aangifte {maand}-{jaar} ingediend", "scherm")
+            melding = "Genoteerd. De betalingen van die maand verdwijnen uit de lijst."
+    return _naar("/administratie/betalingen", melding=melding)
 
 
 @router.post("/administratie/drive/instellingen")
@@ -367,12 +391,18 @@ async def betaling_geen(request: Request, regel: str):
     controleer_herkomst(request)
     regel = _regel_id(regel)
     f = await request.form()
+    reden = str(f.get("reden") or "")
+    if reden not in betalingen.REDENEN:
+        return _naar("/administratie/betalingen", fout="Kies een reden waarom er geen factuur nodig is.")
+    notitie = str(f.get("notitie") or "")[:200]
+    if reden == "anders" and not notitie.strip():
+        return _naar("/administratie/betalingen", fout="Bij 'Anders' graag een korte toelichting.")
     with db.pool.connection() as c:
-        c.execute("""INSERT INTO adm_bank (regel, status, notitie) VALUES (%s, 'geen_factuur', %s)
-                     ON CONFLICT (regel) DO UPDATE SET status = EXCLUDED.status, notitie = EXCLUDED.notitie, bijgewerkt = now()""",
-                  (regel, str(f.get("notitie") or "")[:200]))
-        stukken.log(c, None, f"betaling {regel}: geen factuur nodig", "scherm")
-    return _naar("/administratie/betalingen", melding="Gemarkeerd: geen factuur nodig.")
+        c.execute("""INSERT INTO adm_bank (regel, status, notitie, reden) VALUES (%s, 'geen_factuur', %s, %s)
+                     ON CONFLICT (regel) DO UPDATE SET status = EXCLUDED.status, notitie = EXCLUDED.notitie, reden = EXCLUDED.reden,
+                       bijgewerkt = now()""", (regel, notitie, reden))
+        stukken.log(c, None, f"betaling {regel}: geen factuur nodig ({betalingen.REDENEN[reden][0]})", "scherm")
+    return _naar("/administratie/betalingen", melding=f"Gemarkeerd: {betalingen.REDENEN[reden][0]}.")
 
 
 @router.post("/administratie/betaling/{regel}/terug")
