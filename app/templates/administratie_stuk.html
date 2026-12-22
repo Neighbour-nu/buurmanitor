@@ -70,7 +70,8 @@
     <h2>Vragen aan jou</h2>
     {% for q in s.vragen %}
       <p><b>{{ q.vraag }}</b></p>
-      {% if q.opties %}
+      {% if q.id == 'verschil' and voorbeeld and voorbeeld.verschil %}<p class="noot">Kies hieronder bij <a href="#verschil">Verschil met de betaling</a>.</p>
+      {% elif q.opties %}
       <form method="post" action="/administratie/stuk/{{ s.id }}/antwoord" class="knoppenrij">
         <input type="hidden" name="vraag" value="{{ q.id }}">
         {% for o in q.opties %}<button class="knop" type="submit" name="keuze" value="{{ loop.index0 }}">{{ o.label }}</button>{% endfor %}
@@ -99,7 +100,7 @@
       </select></label></p>
       <table class="tabel">
         <tr><th>Tarief</th><th class="getal">Zonder btw</th><th class="getal">Btw</th><th>Btw-code</th></tr>
-        {% for r in v.regels or [] %}
+        {% for r in v.regels or [] if not r.verschil %}
         <tr><td>{{ r.tarief }}%<input type="hidden" name="tarief_{{ loop.index0 }}" value="{{ r.tarief }}"></td>
           <td class="getal"><input type="text" name="grondslag_{{ loop.index0 }}" value="{{ r.grondslag }}" size="9" {{ 'disabled' if vast }}></td>
           <td class="getal"><input type="text" name="btw_{{ loop.index0 }}" value="{{ r.btw }}" size="8" {{ 'disabled' if vast }}></td>
@@ -117,7 +118,27 @@
       {% if not vast %}<p><button class="knop" type="submit">Opslaan</button></p>{% endif %}
     </form>
     {% for r in v.redenen or [] %}<p class="noot">{{ r }}</p>{% endfor %}
-    {% for w in s.waarschuwingen or [] %}<p class="noot">⚠️ {{ w }}</p>{% endfor %}
+    {% set ver = voorbeeld.verschil if voorbeeld else v.verschil %}
+    {% for w in s.waarschuwingen or [] if not (ver and 'niet gelijk aan de betaling' in w) %}<p class="noot">⚠️ {{ w }}</p>{% endfor %}
+    {% if ver %}
+    <h3 id="verschil">Verschil met de betaling: {{ euro(ver.bedrag | float | abs) }}</h3>
+    <p class="noot">{{ 'Betaald' if v.soort == 'inkoop' else 'Ontvangen' }} is {{ euro(ver.betaald) }}, dat is {{ 'meer' if ver.bedrag | float > 0 else 'minder' }} dan op de factuur staat.</p>
+    {% if ver.keuze == 'los' %}<p>Het verschil wordt <b>niet meegeboekt</b>.</p>
+    {% elif ver.keuze %}{% for r in voorbeeld.regels if voorbeeld and r.verschil %}<p>Wordt meegeboekt als <b>{{ r.omschrijving }}</b> op {{ r.rekening }} {{ r.naam }}, zonder btw. De boeking is dan gelijk aan de betaling.</p>{% endfor %}{% endif %}
+    {% if not vast %}
+    {% if ver.keuze %}
+    <form method="post" action="/administratie/stuk/{{ s.id }}/verschil"><button class="knop" type="submit" name="keuze" value="">Andere keuze</button></form>
+    {% else %}
+    <form method="post" action="/administratie/stuk/{{ s.id }}/verschil" class="knoppenrij">
+      {% for o in ver.opties %}<button class="knop" type="submit" name="keuze" value="{{ o.waarde }}">{{ o.label }}</button>{% endfor %}
+    </form>
+    <form method="post" action="/administratie/stuk/{{ s.id }}/verschil">
+      <p><label>Of op een andere rekening <select name="rekening">
+        {% for r in rekeningen %}<option value="{{ r.code }}">{{ r.code }} {{ r.naam }}{{ ' (balans)' if r.balans }}</option>{% endfor %}</select></label></p>
+      <p><button class="knop" type="submit" name="keuze" value="rekening">Op deze rekening meeboeken</button></p>
+    </form>
+    {% endif %}{% endif %}
+    {% endif %}
     {% endif %}
 
     <div class="knoppenrij">
@@ -167,7 +188,8 @@
     <tr><th>Datum</th><td>{{ b.datum.strftime('%d-%m-%Y') }} <span class="noot">(Exact geeft bij bankregels geen tijdstip)</span></td></tr>
     <tr><th>Rekening</th><td>{{ b.dagboek_naam or b.dagboek }}, boekstuk {{ b.boekstuk }}</td></tr>
     <tr><th>Bedrag</th><td>{{ euro(b.betaald) }} {{ 'betaald' if b.richting == 'uit' else 'ontvangen' }}
-      {% if g.totaal and (b.betaald | float - g.totaal | float) | abs > 0.01 %}<span class="label rood">wijkt af van de factuur ({{ euro(g.totaal) }})</span>{% else %}<span class="label groen">gelijk aan de factuur</span>{% endif %}</td></tr>
+      {% if voorbeeld.verschil and voorbeeld.verschil.keuze and voorbeeld.verschil.keuze != 'los' %}<span class="label groen">gelijk aan de factuur plus {{ voorbeeld.verschil.naam | lower }} ({{ euro(voorbeeld.verschil.bedrag) }})</span>
+      {% elif g.totaal and (b.betaald | float - g.totaal | float) | abs > 0.01 %}<span class="label rood">wijkt af van de factuur ({{ euro(g.totaal) }})</span>{% else %}<span class="label groen">gelijk aan de factuur</span>{% endif %}</td></tr>
     <tr><th>Aan of van</th><td>{{ b.relatie_naam or '' }}</td></tr>
     <tr><th>Omschrijving</th><td>{{ b.omschrijving or '' }}</td></tr>
     <tr><th>Stand</th><td>{{ 'staat nog open in Exact (nog niet verwerkt)' if b.open else 'is in Exact al verwerkt' }}</td></tr>

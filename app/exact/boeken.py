@@ -119,7 +119,7 @@ def boeking(gg, v, relatie_id, document_id):
         if not r.get("code"):
             raise BoekFout(f"Er is geen btw-code voor de regel van {r['tarief']}%.")
         regel = {"GLAccount": rek["ID"], "AmountFC": _getal(r["bedrag_exact"]), "VATCode": r["code"],
-                 "Description": (v.get("omschrijving") or "")[:60]}
+                 "Description": (r.get("omschrijving") or v.get("omschrijving") or "")[:60]}
         if r.get("btw_exact") is not None:
             regel["VATAmountFC"] = _getal(r["btw_exact"])
         regels.append(regel)
@@ -168,7 +168,7 @@ def leren(c, v):
         return
     a = v.get("antwoorden") or {}
     codes = {"alles": a["buitenland"]} if a.get("buitenland") and a["buitenland"] not in ("0", "negeren") else \
-        {str(r["tarief"]): r["code"] for r in v["regels"] if r.get("code")}
+        {str(r["tarief"]): r["code"] for r in v["regels"] if r.get("code") and not r.get("verschil")}
     c.execute("""INSERT INTO adm_regels (relatie, naam, soort, rekening, codes) VALUES (%s, %s, %s, %s, %s)
                  ON CONFLICT (relatie) DO UPDATE SET naam = EXCLUDED.naam, soort = EXCLUDED.soort, rekening = EXCLUDED.rekening,
                    codes = EXCLUDED.codes, bijgewerkt = now()""",
@@ -268,7 +268,7 @@ def voorbeeld(c, sid):
     v, vragen = vs.maken(c, sid, g, (stuk["voorstel"] or {}).get("antwoorden") or {}, stuk["waarschuwingen"] or [], gg)
     inkoop = v["soort"] == "inkoop"
     rel = v.get("relatie") or {}
-    uit = {"stappen": [], "kop": [], "regels": [], "journaal": [], "fout": ""}
+    uit = {"stappen": [], "kop": [], "regels": [], "journaal": [], "fout": "", "verschil": v.get("verschil")}
     if vragen:
         uit["fout"] = "Eerst de vragen beantwoorden: " + vragen[0]["vraag"]
     if rel.get("nieuw"):
@@ -309,9 +309,9 @@ def voorbeeld(c, sid):
     btw_reks = {}
     for r in v["regels"]:
         info = gg.code_info(r["code"])
-        uit["regels"].append({"rekening": r["rekening"], "naam": gg.rekening_naam(r["rekening"]), "omschrijving": v.get("omschrijving") or "",
+        uit["regels"].append({"rekening": r["rekening"], "naam": gg.rekening_naam(r["rekening"]), "omschrijving": r.get("omschrijving") or v.get("omschrijving") or "",
                               "code": r["code"], "code_naam": r.get("code_naam") or "", "bedrag": r["bedrag_exact"],
-                              "btw": r["btw_exact"] if r["btw_exact"] is not None else "Exact rekent", "rubriek": r.get("rubriek")})
+                              "btw": r["btw_exact"] if r["btw_exact"] is not None else "Exact rekent", "rubriek": r.get("rubriek"), "verschil": bool(r.get("verschil"))})
         uit["journaal"].append((r["rekening"], gg.rekening_naam(r["rekening"]), r["grondslag"] * teken))
         tegen += r["grondslag"] + r["btw"]
         if r.get("code_type") == "V":

@@ -195,6 +195,21 @@ async def aanpassen(request: Request, sid: int):
     return _naar(f"/administratie/stuk/{sid}", melding="Voorstel aangepast.")
 
 
+@router.post("/administratie/stuk/{sid}/verschil")
+async def verschil(request: Request, sid: int):
+    """Wat het verschil tussen de factuur en de betaling is: als eigen regel meeboeken, of niet."""
+    controleer_herkomst(request)
+    f = await request.form()
+    keuze = str(f.get("keuze") or "")
+    if keuze == "rekening":
+        keuze = f"rekening:{f.get('rekening') or ''}"
+    with db.pool.connection() as c:
+        _stuk_of_404(c, sid)
+        if not verwerken.verschil(c, sid, keuze, "scherm"):
+            return _naar(f"/administratie/stuk/{sid}", fout="Deze keuze kan niet voor dit verschil.")
+    return _naar(f"/administratie/stuk/{sid}", melding="Verschil verwerkt in het voorstel." if keuze else "Kies opnieuw wat het verschil is.")
+
+
 @router.post("/administratie/stuk/{sid}/boeken")
 async def boeken_(request: Request, sid: int):
     controleer_herkomst(request)

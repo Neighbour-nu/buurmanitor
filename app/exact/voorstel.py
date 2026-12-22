@@ -207,6 +207,46 @@ def ander_stuk(c, stuk_id, relatie, g):
                      (stuk_id, relatie["id"], nr)).fetchone()
 
 
+# ---------------------------------------------------------------- verschil tussen factuur en betaling
+
+VERSCHIL_WAARSCHUWING = "niet gelijk aan de betaling"
+
+
+def betaald(c, stuk_id, soort):
+    """Wat er betaald (inkoop) of ontvangen (verkoop) is volgens de bankregel bij dit stuk, of None."""
+    r = c.execute("""SELECT r.bedrag FROM adm_stukken s JOIN exact_regels r ON r.id::text = substr(s.ref, 6)
+                     WHERE s.id = %s AND s.ref LIKE 'bank:%%'""", (stuk_id,)).fetchone()
+    if not r or not r["bedrag"] or (r["bedrag"] < 0) != (soort == "inkoop"):
+        return None
+    return abs(Decimal(str(r["bedrag"]))).quantize(Decimal("0.01"))
+
+
+def verschil_opties(gg, soort, bedrag, rekening):
+    """Wat het verschil kan zijn: {keuze: (naam op de boeking, rekening, label)}. Pure functie op de stamgegevens.
+    bedrag: betaling min factuur. 'los' boekt het verschil niet mee."""
+    uit = {}
+    if bedrag > 0 and soort == "inkoop":
+        uit["fooi"] = ("Fooi", rekening, "Fooi: zelfde rekening als de bon, zonder btw")
+    woorden = ("rekenverschil", "betalingsverschil") if soort == "inkoop" else ("betalingsverschil", "rekenverschil")
+    rek = next((r for r in (gg.rekening_met(w, balans=False) for w in woorden) if r), "")
+    if rek:
+        uit["afronding"] = ("Betalingsverschil", rek, f"Afronding of klein verschil: {rek} {gg.rekening_naam(rek)}")
+    if bedrag > 0 and soort == "inkoop":
+        rek = gg.rekening_met("r/c", "rekening courant", "rekening-courant", balans=True)
+        if rek:
+            uit["prive"] = ("Privé", rek, f"Privé: {rek} {gg.rekening_naam(rek)}")
+    uit["los"] = ("", "", "Niet meeboeken: alleen de factuur")
+    return uit
+
+
+def verschil_keuze(gg, opties, keuze):
+    """(naam, rekening) bij een keuze, ook voor 'rekening:<code>'; None als de keuze niet (meer) kan. Pure functie."""
+    if (keuze or "").startswith("rekening:"):
+        rek = keuze.removeprefix("rekening:")
+        return ("Verschil met de betaling", rek) if rek in gg.rekeningen else None
+    return opties[keuze][:2] if keuze in opties else None
+
+
 # ---------------------------------------------------------------- het voorstel
 
 def _optie(label, waarde, uitleg=""):
@@ -275,6 +315,11 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
             vragen.append({"id": "dubbel", "vraag": f"In Exact staat al een boeking van {relatie['naam']} met hetzelfde bedrag rond deze datum "
                            f"(boekstuk {boekstuk}). Is dit dezelfde factuur?",
                            "opties": [_optie("Ja, niet boeken", "negeren"), _optie("Nee, wel boeken", "toch")]})
+
+    # het bedrag van de betaling: een verschil wordt hieronder een eigen vraag, geen algemene waarschuwing
+    bet = betaald(c, stuk_id, soort) if g["valuta"] in ("", "EUR", None) and not g["creditnota"] and g["btw_regels"] else None
+    if bet is not None:
+        controles = [w for w in controles if VERSCHIL_WAARSCHUWING not in w]
 
     # controles (bedragen, op naam, valuta)
     controles = [w for w in controles if "geen factuur" not in w]
@@ -394,6 +439,25 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
             notities.append(f"Geen btw-code gevonden voor {tarief}%.")
     if not regels:
         vragen.append({"id": "bedragen", "vraag": "Ik vond geen bedragen op dit stuk. Vul ze in op het scherm.", "opties": [], "kiezen": True})
+    # verschil met de betaling (fooi, afronding): op verzoek als eigen regel, zodat de boeking gelijk is aan de betaling
+    verschil = bet - sum((r["grondslag"] + r["btw"] for r in regels), NUL) if bet is not None else NUL
+    if verschil:
+        opties = verschil_opties(gg, soort, verschil, rekening)
+        keuze = a.get("verschil") or ""
+        gekozen = verschil_keuze(gg, opties, keuze)
+        voorstel["verschil"] = {"bedrag": verschil, "betaald": bet, "keuze": keuze if gekozen else "", "naam": gekozen[0] if gekozen else "",
+                                "opties": [{"waarde": k, "label": o[2]} for k, o in opties.items()]}
+        if gekozen and gekozen[1]:
+            code = gg.code_voor(0, soort)
+            regels.append({"tarief": 0, "grondslag": verschil, "btw": NUL, "code": code, "code_naam": gg.code_info(code).get("Description") or "",
+                           "code_type": "N", "rubriek": gg.rubriek(code, soort) if code else "", "rekening": gekozen[1],
+                           "bedrag_exact": verschil, "btw_exact": None, "verschil": True, "omschrijving": gekozen[0]})
+        elif not gekozen and "controle" not in a:
+            meer = "meer" if verschil > 0 else "minder"
+            wat = "betaald" if soort == "inkoop" else "ontvangen"
+            vragen.append({"id": "verschil", "vraag": f"Er is € {abs(verschil):.2f} {meer} {wat} (€ {bet:.2f}) dan op de factuur staat. "
+                           "Wat is dat verschil?",
+                           "opties": [_optie(o[2], k) for k, o in opties.items()] + [_optie("Niet boeken", "negeren")]})
     voorstel["regels"] = regels
     voorstel["btw_totaal"] = sum((r["btw"] for r in regels), NUL)
     if regel_rel and regel_rel["codes"]:
@@ -406,6 +470,6 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
 
     # wat al beantwoord is (ook via het scherm), telt niet meer als vraag
     vragen = [v for v in vragen if v["id"] not in a]
-    if any(a.get(k) == "negeren" for k in ("soort", "relatie", "dubbel", "controle", "buitenland", "bijzonder")):
+    if any(a.get(k) == "negeren" for k in ("soort", "relatie", "dubbel", "controle", "buitenland", "bijzonder", "verschil")):
         voorstel["negeren"] = True
     return voorstel, vragen

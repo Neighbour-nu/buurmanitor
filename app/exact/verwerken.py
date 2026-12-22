@@ -134,6 +134,27 @@ def handmatig(c, sid, wijzigingen, door="martijn"):
     return herzien(c, sid, a)
 
 
+def verschil(c, sid, keuze, door="martijn"):
+    """Wat het verschil tussen factuur en betaling is (fooi, afronding, privé, een eigen rekening, los, of '' om opnieuw
+    te kiezen). Geeft False als deze keuze niet kan."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] in ("boeken", "geboekt", "controle") or not stuk["gelezen"]:
+        return False
+    a = dict((stuk["voorstel"] or {}).get("antwoorden") or {})
+    a.pop("verschil", None)
+    gg = vs.Gegevens(c)
+    v, _ = vs.maken(c, sid, uitlezen.normaliseer(stuk["gelezen"]), a, stuk["waarschuwingen"] or [], gg)
+    info = v.get("verschil")
+    if keuze:
+        opties = vs.verschil_opties(gg, v["soort"], info["bedrag"], v.get("rekening")) if info else {}
+        if not info or vs.verschil_keuze(gg, opties, keuze) is None:
+            return False
+        a["verschil"] = keuze
+    stukken.log(c, sid, f"verschil met de betaling: {keuze or 'opnieuw kiezen'}", door)
+    herzien(c, sid, a, gg)
+    return True
+
+
 def negeren(c, sid, door="martijn"):
     if not stukken.claim(c, sid, ("nieuw", "vraag", "klaar", "dubbel", "fout"), "genegeerd"):
         return False
@@ -195,6 +216,9 @@ def samenvatting(stuk):
     if v.get("rekening"):
         regels.append(f"Rekening {e(v['rekening'])} {e(v.get('rekening_naam'))}")
         for r in v.get("regels") or []:
+            if r.get("verschil"):
+                regels.append(f"· {e(r.get('omschrijving'))}: {_euro(r.get('grondslag'))} op {e(r.get('rekening'))}, zonder btw")
+                continue
             regels.append(f"· btw {e(r.get('code'))} {e(r.get('code_naam'))}: {_euro(r.get('grondslag'))} + {_euro(r.get('btw'))}"
                           + (f" ({e(r['rubriek'])})" if r.get("rubriek") else ""))
     if (v.get("relatie") or {}).get("nieuw"):

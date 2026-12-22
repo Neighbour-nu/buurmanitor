@@ -231,6 +231,13 @@ passende bestanden erbij (zelfde bedrag, naam in de bestandsnaam of bovenaan de 
 knop Koppelen. Met automatisch koppelen gaat een factuur die duidelijk past (bedrag en naam, en geen tweede kandidaat
 die bijna even goed is) meteen als stuk naar die betaling; boeken gebeurt ook dan pas na akkoord.
 
+Verschil tussen factuur en betaling (stuk dat bij een betaling hoort): is er meer of minder betaald dan op de factuur
+staat, dan vraagt Buurmanitor wat dat is, in Telegram en op de pagina van het stuk. Fooi (zelfde rekening als de bon),
+afronding (rekenverschillen of betalingsverschillen), privé (rekening-courant) of een zelf gekozen rekening: dan komt
+er een extra regel zonder btw in de boeking, zodat die gelijk is aan de betaling en zonder restant af te letteren is.
+"Niet meeboeken" laat de boeking zoals de factuur is (deelbetaling, of nog een factuur bij dezelfde betaling). De
+extra regel telt niet mee in wat Buurmanitor voor de relatie onthoudt.
+
 Relatie aanvullen: op de pagina van een stuk staat wat de factuur zegt naast wat Exact van de relatie weet (btw-nummer,
 KvK, adres, e-mail, IBAN). Met de knop Aanvullen in Exact vult Buurmanitor alleen lege velden in (een PUT op de
 relatie) en voegt hij het IBAN toe als dat er nog niet is. Wat al in Exact staat, wordt nooit overschreven; vlak voor

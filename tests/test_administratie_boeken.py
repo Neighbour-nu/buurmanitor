@@ -30,7 +30,7 @@ KOP = {"Remote-User": "martijn", "X-Proxy-Geheim": "test-geheim"}
 FORM = KOP | {"Origin": "https://buurmanitor.neighbour.nu"}
 D = 252499
 KPN_ID = "aaaaaaaa-0000-0000-0000-000000000001"
-REK = {c: f"bbbbbbbb-0000-0000-0000-{i:012d}" for i, c in enumerate(["4500", "4600", "45300", "8000", "1600", "1300", "1500", "1510", "17200"])}
+REK = {c: f"bbbbbbbb-0000-0000-0000-{i:012d}" for i, c in enumerate(["4500", "4600", "45300", "8000", "1600", "1300", "1500", "1510", "17200", "91650"])}
 
 
 def ubl_factuur(nummer="F2026-001", btw_nummer="NL009292056B01", naam="KPN B.V.", land="NL", grondslag="100.00", btw="21.00"):
@@ -108,7 +108,7 @@ STAM = {
     "rekening": [{"ID": REK[c], "Code": c, "Description": d, "Type": t, "BalanceType": b} for c, d, t, b in [
         ("4500", "Telefoonkosten", 120, "W"), ("4600", "Software", 120, "W"), ("45300", "Representatie", 120, "W"), ("8000", "Omzet", 110, "W"),
         ("1600", "Crediteuren", 22, "B"), ("1300", "Debiteuren", 20, "B"), ("1500", "Btw te vorderen", 24, "B"),
-        ("1510", "Btw af te dragen", 24, "B"), ("17200", "R/c M.J.H. Buurman", 90, "B")]],
+        ("1510", "Btw af te dragen", 24, "B"), ("17200", "R/c M.J.H. Buurman", 90, "B"), ("91650", "Rekenverschillen", 120, "W")]],
     "btwcode": [{"ID": "v1", "Code": "2", "Description": "BTW 21% exclusief", "Percentage": 0.21, "Type": "E", "VATTransactionType": "B",
                  "GLToClaimCode": "1500", "GLToPayCode": "1510"},
                 {"ID": "v2", "Code": "4", "Description": "BTW 21% inclusief", "Percentage": 0.21, "Type": "I", "VATTransactionType": "B"},
@@ -545,6 +545,67 @@ def test_betalingen_zonder_factuur(klant, exact):
         assert s["status"] == "vraag" and any(v["id"] == "controle" for v in s["vragen"])
         assert any("niet gelijk aan de betaling" in w for w in s["waarschuwingen"]) and any("ontvangen" in w for w in s["waarschuwingen"])
     assert klant.post("/administratie/betaling/geen-uuid/geen", headers=FORM).status_code == 404
+
+
+def test_verschil_met_betaling(klant, exact, monkeypatch):
+    """Fooi: de bon is 229,75 en er is 240,00 betaald. De fooi komt als eigen regel in de boeking."""
+    from app.exact import boeken, stukken, verwerken  # pylint: disable=import-outside-toplevel
+    from app.exact import uitlezen as ul
+    rid = "00000000-0000-0000-0003-000000000011"
+    monkeypatch.setattr(ul, "met_claude", lambda *a, **k: {
+        "soort": "inkoop", "tegenpartij": {"naam": "KPN B.V.", "btw_nummer": "NL009292056B01"}, "factuurnummer": "4275",
+        "factuurdatum": "2026-12-21", "totaal": 229.75, "btw_regels": [{"tarief": 9, "grondslag": 210.78, "btw": 18.97}],
+        "omschrijving": "Diner", "bijzonder": "representatie"})
+    with _c() as c:
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
+                     VALUES (%s, '00000000-0000-0000-0004-000000000011', '2026-12-21', '24', 26240011, 1, '2299', '', 'Restaurant', -240)""", (rid,))
+        sid, _ = stukken.toevoegen(c, "upload", "bon.jpg", "image/jpeg", b"\xff\xd8 fooi", ref=f"bank:{rid}")
+        # de betaling is hier niet 'open' volgens het dagboek; de waarschuwing komt normaal van betalingen.controles
+        verwerken.ronde(c)
+        verwerken.antwoord(c, sid, "bijzonder", "representatie")
+        s = _stuk(c, sid)
+        assert s["status"] == "vraag" and [q["id"] for q in s["vragen"]] == ["verschil"]
+        assert "10.25 meer betaald" in s["vragen"][0]["vraag"]
+        assert [o["waarde"] for o in s["vragen"][0]["opties"]] == ["fooi", "afronding", "prive", "los", "negeren"]
+        # een oud stuk waarbij 'toch boeken' al gekozen was: geen vraag, wel de keuze op het scherm
+        stukken.bewaar(c, sid, waarschuwingen=["Het totaal op de factuur (229.75) is niet gelijk aan de betaling (240.00)."])
+        verwerken.antwoord(c, sid, "controle", "toch")
+        assert _stuk(c, sid)["status"] == "klaar"
+    pagina = klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    assert "Verschil met de betaling: € 10,25" in pagina and "Fooi: zelfde rekening" in pagina and "⚠️" not in pagina
+
+    def kies(**data):
+        r = klant.post(f"/administratie/stuk/{sid}/verschil", headers=FORM, data=data, follow_redirects=False)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    assert "kan niet" in kies(keuze="onzin") and "kan niet" in kies(keuze="rekening", rekening="99999")
+
+    def regel():
+        with _c() as c:
+            return _stuk(c, sid)["voorstel"]["regels"][1:]
+    kies(keuze="prive")
+    assert regel()[0]["rekening"] == "17200"
+    kies(keuze="rekening", rekening="4600")
+    assert regel()[0]["rekening"] == "4600"
+    kies(keuze="los")
+    assert regel() == []
+    kies(keuze="")
+    kies(keuze="fooi")
+    assert regel()[0]["rekening"] == "45300" and regel()[0]["omschrijving"] == "Fooi"
+    pagina = klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    assert "Wordt meegeboekt als <b>Fooi</b>" in pagina and "gelijk aan de factuur plus fooi" in pagina
+    assert 'name="grondslag_0"' in pagina and 'name="grondslag_1"' not in pagina  # de fooi staat niet tussen de regels van de bon
+    # Opslaan op het scherm laat de fooi staan; bedrag van de bon aangepast: de fooi rekent mee
+    klant.post(f"/administratie/stuk/{sid}/aanpassen", headers=FORM, data={"relatie": KPN_ID, "rekening": "45300", "tarief_0": "0",
+                                                                           "grondslag_0": "230.00", "btw_0": "0.00", "code_0": "0"})
+    assert Decimal(regel()[0]["grondslag"]) == Decimal("10.00")
+    with _c() as c:
+        assert sum(Decimal(str(r["bedrag"])) for r in boeken.voorbeeld(c, sid)["regels"]) == Decimal("240.00")
+        assert "Fooi: € 10,00 op 45300" in verwerken.samenvatting(_stuk(c, sid))
+        assert verwerken.boek(c, sid).startswith("geboekt")
+        regels = exact.posts[-1][1]["PurchaseEntryLines"]
+        assert [(r["AmountFC"], r["Description"]) for r in regels] == [(230.0, "Diner"), (10.0, "Fooi")]
+        assert _stuk(c, sid)["status"] == "geboekt"
+        assert c.execute("SELECT rekening, codes FROM adm_regels").fetchone()["rekening"] == "45300"
 
 
 def test_toewijzing_woorden():
