@@ -85,6 +85,12 @@
     {% if v and s.status not in ('nieuw',) %}
     <h2>Boekingsvoorstel</h2>
     {% set vast = s.status in ('boeken', 'geboekt', 'controle') %}
+    <style>
+      .boekregels { table-layout: fixed; width: 100%; }
+      .boekregels th:nth-child(1) { width: 4.2em; } .boekregels th:nth-child(2) { width: 6.8em; } .boekregels th:nth-child(3) { width: 6.2em; }
+      .boekregels td { padding-left: 4px; padding-right: 4px; }
+      .boekregels input[type=text], .boekregels select { width: 100%; max-width: 100%; min-width: 0; box-sizing: border-box; padding-left: 6px; padding-right: 4px; }
+    </style>
     <form method="post" action="/administratie/stuk/{{ s.id }}/aanpassen">
       <p><label>Soort <select name="soort" {{ 'disabled' if vast }}>
         <option value="inkoop" {{ 'selected' if v.soort == 'inkoop' }}>inkoop (dagboek {{ v.dagboek if v.soort == 'inkoop' else '60' }})</option>
@@ -98,12 +104,12 @@
         {% if not v.rekening %}<option value="">kies...</option>{% endif %}
         {% for r in rekeningen %}<option value="{{ r.code }}" {{ 'selected' if v.rekening == r.code }}>{{ r.code }} {{ r.naam }}{{ ' (balans)' if r.balans }}</option>{% endfor %}
       </select></label></p>
-      <table class="tabel">
+      <table class="tabel boekregels">
         <tr><th>Tarief</th><th class="getal">Zonder btw</th><th class="getal">Btw</th><th>Btw-code</th></tr>
         {% for r in v.regels or [] if not r.verschil %}
         <tr><td>{{ r.tarief }}%<input type="hidden" name="tarief_{{ loop.index0 }}" value="{{ r.tarief }}"></td>
           <td class="getal"><input type="text" name="grondslag_{{ loop.index0 }}" value="{{ r.grondslag }}" size="9" {{ 'disabled' if vast }}></td>
-          <td class="getal"><input type="text" name="btw_{{ loop.index0 }}" value="{{ r.btw }}" size="8" style="min-width:5.5em" {{ 'disabled' if vast }}></td>
+          <td class="getal"><input type="text" name="btw_{{ loop.index0 }}" value="{{ r.btw }}" size="8" {{ 'disabled' if vast }}></td>
           <td><select name="code_{{ loop.index0 }}" {{ 'disabled' if vast }}>
             {% if not r.code %}<option value="">kies...</option>{% endif %}
             {% for c in codes %}<option value="{{ c.code }}" {{ 'selected' if r.code == c.code }}>{{ c.code }} {{ c.naam }} ({{ c.rubriek }})</option>{% endfor %}
