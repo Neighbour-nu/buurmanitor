@@ -30,7 +30,7 @@ KOP = {"Remote-User": "martijn", "X-Proxy-Geheim": "test-geheim"}
 FORM = KOP | {"Origin": "https://buurmanitor.neighbour.nu"}
 D = 252499
 KPN_ID = "aaaaaaaa-0000-0000-0000-000000000001"
-REK = {c: f"bbbbbbbb-0000-0000-0000-{i:012d}" for i, c in enumerate(["4500", "4600", "45300", "8000", "1600", "1300", "1500", "1510", "17200", "91650"])}
+REK = {c: f"bbbbbbbb-0000-0000-0000-{i:012d}" for i, c in enumerate(["4500", "4600", "45300", "8000", "1600", "1300", "1500", "1510", "17200", "91650", "80040", "55400"])}
 
 
 def ubl_factuur(nummer="F2026-001", btw_nummer="NL009292056B01", naam="KPN B.V.", land="NL", grondslag="100.00", btw="21.00"):
@@ -108,7 +108,8 @@ STAM = {
     "rekening": [{"ID": REK[c], "Code": c, "Description": d, "Type": t, "BalanceType": b} for c, d, t, b in [
         ("4500", "Telefoonkosten", 120, "W"), ("4600", "Software", 120, "W"), ("45300", "Representatie", 120, "W"), ("8000", "Omzet", 110, "W"),
         ("1600", "Crediteuren", 22, "B"), ("1300", "Debiteuren", 20, "B"), ("1500", "Btw te vorderen", 24, "B"),
-        ("1510", "Btw af te dragen", 24, "B"), ("17200", "R/c M.J.H. Buurman", 90, "B"), ("91650", "Rekenverschillen", 120, "W")]],
+        ("1510", "Btw af te dragen", 24, "B"), ("17200", "R/c M.J.H. Buurman", 90, "B"), ("91650", "Rekenverschillen", 120, "W"),
+        ("80040", "Omzet training/workshop", 110, "W"), ("55400", "Transactiekosten Mollie", 120, "W")]],
     "btwcode": [{"ID": "v1", "Code": "2", "Description": "BTW 21% exclusief", "Percentage": 0.21, "Type": "E", "VATTransactionType": "B",
                  "GLToClaimCode": "1500", "GLToPayCode": "1510"},
                 {"ID": "v2", "Code": "4", "Description": "BTW 21% inclusief", "Percentage": 0.21, "Type": "I", "VATTransactionType": "B"},
@@ -1139,6 +1140,75 @@ def test_stripe_uitbetalingen(klant, exact, monkeypatch):
         assert stripe.ophalen(c) == "0 uitbetalingen nieuw" and gevraagd == ["/v1/payouts"]  # complete uitbetalingen niet opnieuw
     tekst = klant.get("/administratie/stripe", headers=KOP).text
     assert "Piet Paal" in tekst and "26240482" in tekst and "Keeperscongres: 2 kaarten" in tekst
+    with _c() as c:
+        c.execute("DELETE FROM stripe_uitbetaling")
+
+
+def test_stripe_boeken(klant, exact, monkeypatch):
+    """De verkoop in een Stripe-storting boeken: omzet met 21% btw, kosten apart, totaal gelijk aan de storting."""
+    import base64  # pylint: disable=import-outside-toplevel
+    import io
+
+    from pypdf import PdfReader  # pylint: disable=import-outside-toplevel
+
+    from app.exact import ophalen, stripe, stripe_boeken  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(stripe, "tickettailor", lambda: [
+        {"order_id": "or_89241023", "besteld": dt.datetime(2026, 12, 15, 9, tzinfo=dt.timezone.utc), "totaal_cent": 5900, "aantal": 1, "tickettypes": {},
+         "evenement": "Keeperscongres (2027)", "status": "completed"}])
+    monkeypatch.setattr(ophalen, "stamgegevens", lambda c, s=None: {})
+    stripe_id = "aaaaaaaa-0000-0000-0000-000000000410"
+
+    def regel(dag, bruto, kosten, naam, oms="", soort="betaling"):
+        return {"id": "t", "soort": soort, "moment": dt.datetime.combine(dag, dt.time(9), dt.timezone.utc).isoformat(), "bruto": bruto, "kosten": kosten,
+                "netto": str(Decimal(bruto) - Decimal(kosten)), "naam": naam, "omschrijving": oms, "verwijzing": ""}
+    d = dt.date
+    with _c() as c:
+        c.execute("DELETE FROM stripe_uitbetaling")
+        c.execute("INSERT INTO adm_btw_ingediend (jaar, maand) VALUES (2026, 10)")
+        for uid, aankomst, bedrag, regels in [
+                ("po_dec", d(2026, 12, 18), "58.71", [regel(d(2026, 12, 15), "59.00", "0.29", "Harm (H.) Zeinstra", "or_89241023")]),
+                ("po_nov", d(2026, 11, 5), "118.61", [regel(d(2026, 11, 2), "118.90", "0.29", "Yorik")]),
+                ("po_okt", d(2026, 10, 16), "88.71", [regel(d(2026, 10, 13), "89.00", "0.29", "Meike")]),
+                ("po_raar", d(2026, 12, 19), "10.00", [regel(d(2026, 12, 16), "10.00", "0.00", "", soort="correctie")])]:
+            c.execute("INSERT INTO stripe_uitbetaling (id, aankomst, bedrag, status, regels, compleet) VALUES (%s, %s, %s, 'paid', %s, true)",
+                      (uid, aankomst, bedrag, json.dumps(regels)))
+        o = {u["id"]: u for u in stripe_boeken.verrijk(c, stripe.overzicht(c))}
+        assert "relatie Stripe staat niet" in o["po_dec"]["boek_fout"]
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('relatie', %s, %s)", (stripe_id, json.dumps({"ID": stripe_id, "Code": " 410", "Name": "Stripe"})))
+        # Petra boekte november al: omzet en kosten met btw
+        for i, (rek, bedrag, btw) in enumerate([("1300", 118.61, 0), ("8000", -98.26, -20.64), ("8000", 0.24, 0.05), ("1510", -20.59, 0)]):
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, relatie_naam, bedrag, btw_bedrag)
+                         VALUES (%s, '00000000-0000-0000-0008-000000000001', '2026-11-05', '70', 26700086, %s, %s, 'Stripe', %s, %s)""",
+                      (f"00000000-0000-0000-0088-00000000000{i}", i, rek, bedrag, btw))
+        o = {u["id"]: u for u in stripe_boeken.verrijk(c, stripe.overzicht(c))}
+    assert o["po_nov"]["verkoop"] == 26700086 and "al ingediend" in o["po_okt"]["boek_fout"] and "correctie" in o["po_raar"]["boek_fout"]
+    v = o["po_dec"]["boeking"]
+    assert v["datum"] == "2026-12-15" and v["totaal"] == Decimal("58.71") and v["btw_totaal"] == Decimal("10.24")
+    pagina = klant.get("/administratie/stripe", headers=KOP).text
+    assert pagina.count("Akkoord: boeken in Exact") == 1 and "26700086" in pagina and "Congres 89241023 Harm" in pagina
+    pdf = klant.get("/administratie/stripe/po_dec/specificatie", headers=KOP).content
+    tekst = PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
+    assert "Harm (H.) Zeinstra" in tekst and "89241023" in tekst and "geen factuur" in tekst and "€ 58,71" in tekst
+    assert klant.get("/administratie/stripe/po_okt/specificatie", headers=KOP).status_code == 404
+
+    def boek(uid="po_dec"):
+        r = klant.post(f"/administratie/stripe/{uid}/boeken", headers=FORM, follow_redirects=False)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    # verbinding weg: niet stil opnieuw, wel een melding; daarna nog eens zonder tweede document
+    exact.onzeker = True
+    assert "Niet geboekt" in boek() and "Kijk in Exact" in urllib.parse.unquote_plus(boek())
+    exact.onzeker = False
+    assert "melding=Geboekt in Exact" in boek()
+    assert [p for p, _ in exact.posts].count("documents/Documents") == 1
+    body = exact.posts[-1][1]
+    assert exact.posts[-1][0] == "salesentry/SalesEntries" and body["Customer"] == stripe_id and body["YourRef"] == "po_dec" and body["EntryDate"].startswith("2026-12-15")
+    assert [(r["AmountFC"], r["VATCode"], r.get("VATAmountFC")) for r in body["SalesEntryLines"]] == [(59.0, "4", 10.24), (-0.29, "0", None)]
+    bijlage = next(b for p, b in exact.posts if p == "documents/DocumentAttachments")
+    assert base64.b64decode(bijlage["Attachment"]).startswith(b"%PDF")
+    n = len(exact.posts)
+    assert "al geboekt" in boek() and len(exact.posts) == n  # niet twee keer
+    assert "verkoop geboekt" in klant.get("/administratie/stripe", headers=KOP).text
+    assert "Niet geboekt" in boek("po_okt") and "Niet geboekt" in boek("po_onbekend") and len(exact.posts) == n
     with _c() as c:
         c.execute("DELETE FROM stripe_uitbetaling")
 

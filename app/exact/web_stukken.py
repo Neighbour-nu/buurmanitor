@@ -16,6 +16,7 @@ from . import (
     debiteuren,
     drive_facturen,
     stripe,
+    stripe_boeken,
     stukken,
     toewijzing,
     uitlezen,
@@ -614,10 +615,34 @@ async def debiteur_afschrijven_boeken(request: Request, hid: str):
 @router.get("/administratie/stripe", response_class=HTMLResponse)
 def stripe_lijst(request: Request, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
-        uitbetalingen = stripe.overzicht(c)
-        links = api.boeking_links(c, [u["bank"]["boekstuk"] for u in uitbetalingen if u["bank"]])
+        uitbetalingen = stripe_boeken.verrijk(c, stripe.overzicht(c))
+        links = api.boeking_links(c, [u["bank"]["boekstuk"] for u in uitbetalingen if u["bank"]] + [u["verkoop"] for u in uitbetalingen if u["verkoop"]],
+                                  {u["verkoop"]: u["boek_info"]["entry"] for u in uitbetalingen if u["verkoop"] and (u["boek_info"] or {}).get("entry")})
     return templates.TemplateResponse(request, "administratie_stripe.html", ctx(
         request, "administratie", uitbetalingen=uitbetalingen, links=links, actief=bool(config.STRIPE_SLEUTEL), melding=melding, fout=fout))
+
+
+@router.post("/administratie/stripe/{uid}/boeken")
+async def stripe_boeken_(request: Request, uid: str):
+    """Na akkoord: de kaartverkoop in deze uitbetaling boeken in Exact."""
+    controleer_herkomst(request)
+
+    def doe():
+        with db.pool.connection() as c:
+            return stripe_boeken.boek(c, uid[:80])
+    uit = await asyncio.to_thread(doe)
+    return _naar("/administratie/stripe", **({"melding": uit} if uit.startswith("Geboekt") else {"fout": uit}))
+
+
+@router.get("/administratie/stripe/{uid}/specificatie")
+def stripe_specificatie(uid: str):
+    """De specificatie (pdf) die bij de boeking in Exact komt, vooraf te bekijken."""
+    with db.pool.connection() as c:
+        u = next((x for x in stripe_boeken.verrijk(c, stripe.overzicht(c)) if x["id"] == uid), None)
+    if not u or not u["boeking"]:
+        raise HTTPException(404)
+    return Response(stripe_boeken.specificatie(u, u["boeking"]), media_type="application/pdf",
+                    headers={"Content-Disposition": f"inline; filename=stripe-{u['aankomst']:%Y-%m-%d}.pdf", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/administratie/stripe/verversen")

@@ -68,6 +68,9 @@
         {% if r.stuk %}
           <a href="/administratie/stuk/{{ r.stuk.id }}">Aangeleverd: {{ status.get(r.stuk.status, r.stuk.status) }}</a>
         {% else %}
+          {% if 'stripe' in ((r.relatie_naam or '') ~ (r.omschrijving or '')) | lower %}
+          <p><a class="knop vol" href="/administratie/stripe">Bekijk de kopers en boek de verkoop</a><br><span class="noot">Kies "omzet al geboekt" alleen als de verkoop al in Exact staat.</span></p>
+          {% endif %}
           {% for d in r.drive %}
           <form method="post" action="/administratie/betaling/{{ r.id }}/drive/{{ d.id }}" class="knoppenrij">
             <a href="https://drive.google.com/file/d/{{ d.id }}/view" target="_blank" rel="noopener">📄 {{ d.naam | truncate(50) }}</a>

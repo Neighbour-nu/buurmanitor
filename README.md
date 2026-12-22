@@ -277,6 +277,11 @@ Stripe-uitbetalingen (Administratie > Stripe-uitbetalingen): de kaarten voor het
 het eigen Stripe-account. Met een beperkte sleutel (`STRIPE_SLEUTEL`, alleen lezen) haalt Buurmanitor per storting op welke
 kopers en kosten erin zitten, zoekt de bankregel in Exact erbij en de bestelling uit Ticket Tailor (via ZEROHERO). Er wordt
 niets geboekt. Bewaard wordt de naam van de koper, geen e-mailadres of kaartgegevens.
+Staat de verkoop van een storting nog niet in het verkoopboek (herkend aan relatie Stripe, bedrag en datum), dan boekt
+Buurmanitor hem na akkoord (`stripe_boeken.py`): één verkoopboeking per storting op de relatie Stripe, per bestelling een
+regel op omzet training/workshop met 21% btw inclusief, de kosten als minregel zonder btw op transactiekosten, datum de
+dag van de laatste betaling. Het totaal is gelijk aan de storting. Als document gaat een eigen specificatie mee; de
+facturen aan de kopers maakt Ticket Tailor zelf. Alleen voor maanden waarvan de btw-aangifte nog niet is ingediend.
 
 Met "Geen match" verdwijnt een suggestie die zeker niet klopt (`adm_debiteur_nee`), ook bij Betalingen zonder factuur.
 Heeft de betaler een heel andere naam dan de klant, dan geldt dat voor alle facturen van die klant, tenzij het

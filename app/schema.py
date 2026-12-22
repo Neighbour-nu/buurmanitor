@@ -928,6 +928,10 @@ MIGRATIES = [
         regels jsonb NOT NULL DEFAULT '[]',
         compleet boolean NOT NULL DEFAULT false,
         bijgewerkt timestamptz NOT NULL DEFAULT now())""",
+    # De verkoopboeking die Buurmanitor na akkoord bij een uitbetaling maakte: '' (nog niet), bezig, geboekt, controle of fout.
+    "ALTER TABLE stripe_uitbetaling ADD COLUMN IF NOT EXISTS boek_status text NOT NULL DEFAULT ''",
+    "ALTER TABLE stripe_uitbetaling ADD COLUMN IF NOT EXISTS boek_info jsonb NOT NULL DEFAULT '{}'",
+    "ALTER TABLE stripe_uitbetaling ADD COLUMN IF NOT EXISTS boek_moment timestamptz",
     # Petra's btw-overzicht (uit haar Excel), om Buurmanitors berekening mee te vergelijken.
     """CREATE TABLE IF NOT EXISTS btw_petra (
         jaar int NOT NULL,

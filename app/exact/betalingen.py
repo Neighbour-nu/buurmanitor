@@ -37,7 +37,7 @@ REDEN_HINTS = [
     ("salaris", re.compile(r"salaris|nettoloon|loon\b", re.IGNORECASE)),
     ("eigen_rekening", re.compile(r"neighbour holding|m\.?\s?j\.?\s?h\.? buurman|spaarrekening|hypotheek", re.IGNORECASE)),
     ("bankkosten", re.compile(r"transactiekosten|transactierapportage|\brente\b|kosten betaalrekening", re.IGNORECASE)),
-    ("psp", re.compile(r"settlement payout|stripe technology|stichting mollie payments", re.IGNORECASE)),
+    ("psp", re.compile(r"settlement payout|stichting mollie payments", re.IGNORECASE)),
 ]
 
 
