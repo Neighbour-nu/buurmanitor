@@ -155,6 +155,20 @@ def verschil(c, sid, keuze, door="martijn"):
     return True
 
 
+def splitsen(c, sid, door="martijn"):
+    """De posten op de factuur als aparte regels in het voorstel zetten, elk op zijn eigen rekening."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] in ("boeken", "geboekt", "controle") or not stuk["gelezen"]:
+        return False
+    a = (stuk["voorstel"] or {}).get("antwoorden") or {}
+    v, _ = vs.maken(c, sid, uitlezen.normaliseer(stuk["gelezen"]), a, stuk["waarschuwingen"] or [])
+    if not v.get("posten"):
+        return False
+    handmatig(c, sid, {"regels": [{"tarief": p["tarief"], "grondslag": str(p["grondslag"]), "btw": str(p["btw"]), "omschrijving": p["omschrijving"],
+                                   "rekening": p["rekening"]} for p in v["posten"]]}, door)
+    return True
+
+
 def negeren(c, sid, door="martijn"):
     if not stukken.claim(c, sid, ("nieuw", "vraag", "klaar", "dubbel", "fout"), "genegeerd"):
         return False
@@ -219,7 +233,7 @@ def samenvatting(stuk):
             if r.get("verschil"):
                 regels.append(f"· {e(r.get('omschrijving'))}: {_euro(r.get('grondslag'))} op {e(r.get('rekening'))}, zonder btw")
                 continue
-            regels.append(f"· btw {e(r.get('code'))} {e(r.get('code_naam'))}: {_euro(r.get('grondslag'))} + {_euro(r.get('btw'))}"
+            regels.append((f"· {e(r.get('omschrijving'))} op {e(r.get('rekening'))}, btw " if r.get("eigen_rekening") else "· btw ") + f"{e(r.get('code'))} {e(r.get('code_naam'))}: {_euro(r.get('grondslag'))} + {_euro(r.get('btw'))}"
                           + (f" ({e(r['rubriek'])})" if r.get("rubriek") else ""))
     if (v.get("relatie") or {}).get("nieuw"):
         regels.append("Nieuwe relatie: wordt aangemaakt in Exact.")

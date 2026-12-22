@@ -2,6 +2,7 @@
 import asyncio
 import json
 import uuid
+from decimal import Decimal
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Request
@@ -168,32 +169,51 @@ async def aanpassen(request: Request, sid: int):
         if rekening in gg.rekeningen:
             w["rekening"] = rekening
         soort = str(f.get("soort") or "")
-        codes = {}
-        regels = []
-        i = 0
-        while f.get(f"tarief_{i}") is not None and i < 10:
-            code = str(f.get(f"code_{i}") or "")
-            if code in gg.codes:
-                codes[str(i)] = code
+        codes, regels = {}, []
+        for i in range(20):  # lege regels slaan we over: zo haal je er een weg
+            if f.get(f"tarief_{i}") is None:
+                continue
             grond, btw_ = uitlezen.bedrag(f.get(f"grondslag_{i}")), uitlezen.bedrag(f.get(f"btw_{i}"))
+            if grond is None:
+                continue
             try:
                 tarief = int(str(f.get(f"tarief_{i}") or "0"))
             except ValueError:
                 tarief = 0
-            if grond is not None:
-                regels.append({"tarief": tarief, "grondslag": str(grond), "btw": str(btw_ or 0)})
-            i += 1
-        if codes:
-            w["codes"] = codes
+            if btw_ is None:
+                btw_ = (grond * tarief / 100).quantize(Decimal("0.01"))
+            code = str(f.get(f"code_{i}") or "")
+            if code in gg.codes:
+                codes[str(len(regels))] = code
+            r = {"tarief": tarief, "grondslag": str(grond), "btw": str(btw_)}
+            eigen, oms = str(f.get(f"rekening_{i}") or ""), str(f.get(f"omschrijving_{i}") or "").strip()[:60]
+            if eigen in gg.rekeningen:
+                r["rekening"] = eigen
+            if oms:
+                r["omschrijving"] = oms
+            regels.append(r)
+        w["codes"] = codes or ""
         gelezen = uitlezen.normaliseer(s["gelezen"])
         oud = [{"tarief": r["tarief"], "grondslag": str(r["grondslag"]), "btw": str(r["btw"])} for r in gelezen["btw_regels"]]
-        if regels and regels != oud:
-            w["regels"] = regels
+        if regels:
+            w["regels"] = regels if regels != oud else ""  # weer zoals gelezen: de eigen regels vervallen
         if soort in ("inkoop", "verkoop"):
             verwerken.antwoord(c, sid, "soort", soort, "scherm")
         verwerken.handmatig(c, sid, w, "scherm")
         verwerken.melden(c, sid)
     return _naar(f"/administratie/stuk/{sid}", melding="Voorstel aangepast.")
+
+
+@router.post("/administratie/stuk/{sid}/splitsen")
+async def splitsen(request: Request, sid: int):
+    """De posten op de factuur verdelen over hun eigen rekeningen."""
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        _stuk_of_404(c, sid)
+        if not verwerken.splitsen(c, sid, "scherm"):
+            return _naar(f"/administratie/stuk/{sid}", fout="Er zijn geen posten om te verdelen.")
+        verwerken.melden(c, sid)
+    return _naar(f"/administratie/stuk/{sid}", melding="De posten staan nu apart. Controleer de rekeningen.")
 
 
 @router.post("/administratie/stuk/{sid}/verschil")

@@ -236,6 +236,11 @@ passende bestanden erbij (zelfde bedrag, naam in de bestandsnaam of bovenaan de 
 knop Koppelen. Met automatisch koppelen gaat een factuur die duidelijk past (bedrag en naam, en geen tweede kandidaat
 die bijna even goed is) meteen als stuk naar die betaling; boeken gebeurt ook dan pas na akkoord.
 
+Een factuur over meer rekeningen (leaseprijs en brandstof): elke regel in het voorstel kan een eigen rekening en omschrijving
+hebben, en met "Regel toevoegen" splits je een regel. Herkent Claude bij het uitlezen verschillende soorten kosten (`posten`,
+alleen als ze samen precies op de factuur uitkomen), dan staat er een knop om ze te verdelen. Na het boeken onthoudt
+Buurmanitor per relatie welke post op welke rekening hoort (`adm_regels.posten`) en verdeelt hij ze de volgende keer zelf.
+
 Verschil tussen factuur en betaling (stuk dat bij een betaling hoort): is er meer of minder betaald dan op de factuur
 staat, dan vraagt Buurmanitor wat dat is, in Telegram en op de pagina van het stuk. Fooi (zelfde rekening als de bon),
 afronding (rekenverschillen of betalingsverschillen), privé (rekening-courant) of een zelf gekozen rekening: dan komt

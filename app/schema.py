@@ -981,6 +981,8 @@ MIGRATIES = [
         codes jsonb NOT NULL DEFAULT '{}',
         automatisch boolean NOT NULL DEFAULT false,
         bijgewerkt timestamptz NOT NULL DEFAULT now())""",
+    # Facturen met posten op verschillende rekeningen (leaseprijs en brandstof): {"brandstofvoorschot": "44000", ...}.
+    "ALTER TABLE adm_regels ADD COLUMN IF NOT EXISTS posten jsonb NOT NULL DEFAULT '{}'",
     # Logboek: alles wat Buurmanitor met een stuk deed, en alles wat hij in Exact schreef.
     """CREATE TABLE IF NOT EXISTS adm_log (
         id bigserial PRIMARY KEY,

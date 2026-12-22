@@ -594,7 +594,7 @@ def test_verschil_met_betaling(klant, exact, monkeypatch):
     assert regel()[0]["rekening"] == "45300" and regel()[0]["omschrijving"] == "Fooi"
     pagina = klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
     assert "Wordt meegeboekt als <b>Fooi</b>" in pagina and "gelijk aan de factuur plus fooi" in pagina
-    assert 'name="grondslag_0"' in pagina and 'name="grondslag_1"' not in pagina  # de fooi staat niet tussen de regels van de bon
+    assert 'name="grondslag_0"' in pagina and 'value="10.25"' not in pagina  # de fooi staat niet tussen de regels van de bon
     # Opslaan op het scherm laat de fooi staan; bedrag van de bon aangepast: de fooi rekent mee
     klant.post(f"/administratie/stuk/{sid}/aanpassen", headers=FORM, data={"relatie": KPN_ID, "rekening": "45300", "tarief_0": "0",
                                                                            "grondslag_0": "230.00", "btw_0": "0.00", "code_0": "0"})
@@ -652,6 +652,60 @@ def test_bankregel_open_of_verwerkt(klant, exact):
     pagina = klant.get("/administratie/betalingen", headers=KOP).text
     assert "Mogelijk dubbel in de kosten (1)" in pagina and "26600294" in pagina and "ExactOnlineNL" not in pagina
     assert klant.get("/administratie", headers=KOP).status_code == 200
+
+
+def test_factuur_over_meer_rekeningen(klant, exact, monkeypatch):
+    """Leaseprijs en brandstof op één factuur: verdelen, onthouden en de volgende keer vanzelf."""
+    from app.exact import stukken, verwerken  # pylint: disable=import-outside-toplevel
+    from app.exact import uitlezen as ul
+    assert vs.post_sleutel("Brandstofvoorschot januari 2027") == "brandstofvoorschot"
+    nummer = {"n": "14612011"}
+    monkeypatch.setattr(ul, "met_claude", lambda *a, **k: {
+        "soort": "inkoop", "tegenpartij": {"naam": "KPN B.V.", "btw_nummer": "NL009292056B01"}, "factuurnummer": nummer["n"], "factuurdatum": "2026-12-15",
+        "totaal": 995.45, "btw_regels": [{"tarief": 21, "grondslag": 822.69, "btw": 172.76}], "omschrijving": "Lease januari",
+        "posten": [{"omschrijving": "Basis-leaseprijs", "tarief": 21, "grondslag": 624.25, "btw": 131.09, "rekening": "4500"},
+                   {"omschrijving": "Brandstofvoorschot", "tarief": 21, "grondslag": 198.44, "rekening": "4600"}]})
+    # posten die niet optellen, tellen niet mee
+    g = ul.normaliseer(dict(ul.met_claude(), posten=[{"omschrijving": "a", "tarief": 21, "grondslag": 1}, {"omschrijving": "b", "tarief": 21, "grondslag": 2}]))
+    assert g["posten"] == []
+
+    def nieuw(inhoud):
+        with _c() as c:
+            sid, _ = stukken.toevoegen(c, "upload", "lease.jpg", "image/jpeg", inhoud)
+            verwerken.ronde(c)
+            return sid
+
+    def regels(sid):
+        with _c() as c:
+            return [(r["rekening"], str(r["grondslag"]), str(r["btw"])) for r in _stuk(c, sid)["voorstel"]["regels"]]
+    sid = nieuw(b"\xff\xd8 lease1")
+    assert regels(sid) == [("4500", "822.69", "172.76")]
+    assert "Verdeel over deze rekeningen" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    klant.post(f"/administratie/stuk/{sid}/splitsen", headers=FORM)
+    verdeeld = [("4500", "624.25", "131.09"), ("4600", "198.44", "41.67")]
+    assert regels(sid) == verdeeld
+    pagina = klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    assert "Verdeel over deze rekeningen" not in pagina and 'value="Brandstofvoorschot"' in pagina and "Regel toevoegen" in pagina
+    # weer samenvoegen (tweede regel leeg), en met de hand splitsen; de btw rekent hij zelf uit
+    basis = {"relatie": KPN_ID, "rekening": "4500", "tarief_0": "21", "code_0": "2"}
+    klant.post(f"/administratie/stuk/{sid}/aanpassen", headers=FORM, data=basis | {"grondslag_0": "822.69", "btw_0": "172.76", "tarief_1": "21", "grondslag_1": ""})
+    assert regels(sid) == [("4500", "822.69", "172.76")]
+    klant.post(f"/administratie/stuk/{sid}/aanpassen", headers=FORM, data=basis | {
+        "grondslag_0": "624,25", "btw_0": "131,09", "omschrijving_0": "Basis-leaseprijs", "rekening_0": "4500", "tarief_1": "21", "grondslag_1": "",
+        "tarief_2": "21", "grondslag_2": "198,44", "btw_2": "", "rekening_2": "4600", "omschrijving_2": "Brandstofvoorschot", "code_2": "4"})
+    assert regels(sid) == verdeeld
+    with _c() as c:
+        assert [r["code"] for r in _stuk(c, sid)["voorstel"]["regels"]] == ["2", "4"]
+        assert "Brandstofvoorschot op 4600" in verwerken.samenvatting(_stuk(c, sid))
+        assert verwerken.boek(c, sid).startswith("geboekt")
+        geboekt = exact.posts[-1][1]["PurchaseEntryLines"]
+        assert [(r["GLAccount"], r["AmountFC"], r["Description"]) for r in geboekt] == [(REK["4500"], 624.25, "Basis-leaseprijs"), (REK["4600"], 240.11, "Brandstofvoorschot")]
+        assert c.execute("SELECT posten FROM adm_regels").fetchone()["posten"] == {"basis leaseprijs": "4500", "brandstofvoorschot": "4600"}
+    # de volgende keer vanzelf
+    nummer["n"] = "14612999"
+    sid = nieuw(b"\xff\xd8 lease2")
+    assert regels(sid) == verdeeld
+    assert "zoals je eerder voor deze relatie deed" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
 
 
 def test_toewijzing_woorden():

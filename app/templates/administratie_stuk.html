@@ -103,20 +103,42 @@
         {% for r in v.regels or [] if not r.verschil %}
         <tr><td>{{ r.tarief }}%<input type="hidden" name="tarief_{{ loop.index0 }}" value="{{ r.tarief }}"></td>
           <td class="getal"><input type="text" name="grondslag_{{ loop.index0 }}" value="{{ r.grondslag }}" size="9" {{ 'disabled' if vast }}></td>
-          <td class="getal"><input type="text" name="btw_{{ loop.index0 }}" value="{{ r.btw }}" size="8" {{ 'disabled' if vast }}></td>
+          <td class="getal"><input type="text" name="btw_{{ loop.index0 }}" value="{{ r.btw }}" size="8" style="min-width:5.5em" {{ 'disabled' if vast }}></td>
           <td><select name="code_{{ loop.index0 }}" {{ 'disabled' if vast }}>
             {% if not r.code %}<option value="">kies...</option>{% endif %}
             {% for c in codes %}<option value="{{ c.code }}" {{ 'selected' if r.code == c.code }}>{{ c.code }} {{ c.naam }} ({{ c.rubriek }})</option>{% endfor %}
           </select></td></tr>
+        <tr><td></td><td colspan="3">
+          <select name="rekening_{{ loop.index0 }}" aria-label="Rekening van deze regel" {{ 'disabled' if vast }}>
+            <option value="">op de rekening hierboven</option>
+            {% for x in rekeningen %}<option value="{{ x.code }}" {{ 'selected' if r.eigen_rekening == x.code }}>{{ x.code }} {{ x.naam }}{{ ' (balans)' if x.balans }}</option>{% endfor %}</select>
+          <input type="text" name="omschrijving_{{ loop.index0 }}" value="{{ r.omschrijving or '' }}" placeholder="omschrijving (mag leeg)" maxlength="60" {{ 'disabled' if vast }}></td></tr>
         {% endfor %}
+        {% if v.regels and not vast %}{% set n = v.regels | rejectattr('verschil', 'defined') | list | length %}
+        {% for i in range(n, n + 2) %}
+        <tr class="extra-regel" hidden><td><select name="tarief_{{ i }}" aria-label="Tarief"><option value="21">21%</option><option value="9">9%</option><option value="0">0%</option></select></td>
+          <td class="getal"><input type="text" name="grondslag_{{ i }}" size="9" placeholder="bedrag"></td>
+          <td class="getal"><input type="text" name="btw_{{ i }}" size="8" placeholder="vanzelf"></td>
+          <td><select name="code_{{ i }}"><option value="">btw-code vanzelf</option>{% for c in codes %}<option value="{{ c.code }}">{{ c.code }} {{ c.naam }} ({{ c.rubriek }})</option>{% endfor %}</select></td></tr>
+        <tr class="extra-regel" hidden><td></td><td colspan="3"><select name="rekening_{{ i }}" aria-label="Rekening van deze regel"><option value="">op de rekening hierboven</option>
+            {% for x in rekeningen %}<option value="{{ x.code }}">{{ x.code }} {{ x.naam }}{{ ' (balans)' if x.balans }}</option>{% endfor %}</select>
+          <input type="text" name="omschrijving_{{ i }}" placeholder="omschrijving (mag leeg)" maxlength="60"></td></tr>
+        {% endfor %}{% endif %}
         {% if not v.regels %}
         <tr><td><input type="text" name="tarief_0" value="21" size="3">%</td><td class="getal"><input type="text" name="grondslag_0" size="9"></td>
           <td class="getal"><input type="text" name="btw_0" size="8"></td><td><select name="code_0"><option value="">kies...</option>
           {% for c in codes %}<option value="{{ c.code }}">{{ c.code }} {{ c.naam }} ({{ c.rubriek }})</option>{% endfor %}</select></td></tr>
         {% endif %}
       </table>
-      {% if not vast %}<p><button class="knop" type="submit">Opslaan</button></p>{% endif %}
+      {% if not vast %}<p class="knoppenrij"><button class="knop" type="submit">Opslaan</button>
+        {% if v.regels %}<button class="knop" type="button" onclick="document.querySelectorAll('.extra-regel').forEach(r => r.hidden = false); this.hidden = true">Regel toevoegen</button>{% endif %}</p>{% endif %}
+      {% if g.totaal and v.totaal and (g.totaal | float - v.totaal | float) | abs > 0.01 %}<p class="noot">De regels tellen op tot {{ euro(v.totaal) }}; op de factuur staat {{ euro(g.totaal) }}.</p>{% endif %}
     </form>
+    {% if voorbeeld and voorbeeld.posten and not vast %}
+    <h3>Deze factuur heeft verschillende soorten kosten</h3>
+    <ul>{% for p in voorbeeld.posten %}<li>{{ p.omschrijving }}: {{ euro(p.grondslag) }} op {{ p.rekening }} {{ p.rekening_naam }}</li>{% endfor %}</ul>
+    <form method="post" action="/administratie/stuk/{{ s.id }}/splitsen"><button class="knop" type="submit">Verdeel over deze rekeningen</button></form>
+    {% endif %}
     {% for r in v.redenen or [] %}<p class="noot">{{ r }}</p>{% endfor %}
     {% set ver = voorbeeld.verschil if voorbeeld else v.verschil %}
     {% for w in s.waarschuwingen or [] if not (ver and 'niet gelijk aan de betaling' in w) %}<p class="noot">⚠️ {{ w }}</p>{% endfor %}

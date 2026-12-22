@@ -149,6 +149,12 @@ def _rel(rid, i):
     return {"id": rid, "code": str(i.get("Code") or "").strip(), "naam": i.get("Name") or ""}
 
 
+def post_sleutel(omschrijving):
+    """'Brandstofvoorschot jan 2027' -> 'brandstofvoorschot': waaraan een post de volgende keer herkend wordt. Pure functie."""
+    maanden = {m.casefold() for m in btw.MAANDEN} | {m.casefold() for m in btw.MAANDNAMEN}
+    return " ".join(w for w in re.findall(r"[^\W\d_]{3,}", (omschrijving or "").casefold()) if w not in maanden)
+
+
 def patroon(c, gg, relatie_code, soort):
     """Hoe deze relatie de laatste twee jaar geboekt is: [(rekening, btw-code, boekingen)] en het aantal boekingen."""
     dagboeken = [k for k in gg.dagboeken if gg.soort_dagboek(k) == soort]
@@ -266,7 +272,8 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
             bedrag as _bedrag,  # pylint: disable=import-outside-toplevel
         )
         g = dict(g, btw_regels=[{"tarief": int(r.get("tarief") or 0), "grondslag": _bedrag(r.get("grondslag")) or NUL,
-                                 "btw": _bedrag(r.get("btw")) or NUL} for r in hand["regels"]])
+                                 "btw": _bedrag(r.get("btw")) or NUL, "omschrijving": r.get("omschrijving") or "",
+                                 "rekening": r.get("rekening") if r.get("rekening") in gg.rekeningen else ""} for r in hand["regels"]])
         g["totaal"] = sum((r["grondslag"] + r["btw"] for r in g["btw_regels"]), NUL)
         controles = [w for w in controles if "tellen niet op" not in w and "klopt niet" not in w and "Geen totaal" not in w]
     vragen, notities = [], []
@@ -400,6 +407,20 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
     voorstel["rekening"] = rekening
     voorstel["rekening_naam"] = gg.rekening_naam(rekening)
 
+    # posten op verschillende rekeningen (leaseprijs en brandstof): zelf verdelen als Martijn dat voor deze relatie al deed,
+    # anders aanbieden op het scherm
+    posten = g.get("posten") or []
+    if posten and not hand.get("regels") and not behandeling:
+        geleerd = (regel_rel or {}).get("posten") or {}
+        verdeeld = [dict(p, rekening=next((r for r in (geleerd.get(post_sleutel(p["omschrijving"])), p["rekening"]) if r and r in gg.rekeningen), rekening))
+                    for p in posten]
+        if len({p["rekening"] for p in verdeeld}) > 1:
+            if all(geleerd.get(post_sleutel(p["omschrijving"])) for p in posten):
+                g = dict(g, btw_regels=verdeeld)
+                voorstel["redenen"].append("Posten verdeeld over de rekeningen zoals je eerder voor deze relatie deed.")
+            else:
+                voorstel["posten"] = [dict(p, rekening_naam=gg.rekening_naam(p["rekening"])) for p in verdeeld]
+
     # regels per btw-tarief
     voorkeur = {}
     if regel_rel:
@@ -433,7 +454,7 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
             bedrag_exact, btw_exact = grond, btw_
         regels.append({"tarief": tarief, "grondslag": grond, "btw": btw_, "code": code,
                        "code_naam": gg.code_info(code).get("Description") or "", "code_type": soort_code,
-                       "rubriek": gg.rubriek(code, soort) if code else "", "rekening": hand.get(f"rekening_{i}") or rekening,
+                       "rubriek": gg.rubriek(code, soort) if code else "", "rekening": r.get("rekening") or rekening, "eigen_rekening": r.get("rekening") or "", "omschrijving": r.get("omschrijving") or "",
                        "bedrag_exact": bedrag_exact * teken, "btw_exact": btw_exact * teken if btw_exact is not None else None})
         if not code:
             notities.append(f"Geen btw-code gevonden voor {tarief}%.")

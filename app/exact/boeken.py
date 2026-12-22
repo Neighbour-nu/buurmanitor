@@ -169,10 +169,13 @@ def leren(c, v):
     a = v.get("antwoorden") or {}
     codes = {"alles": a["buitenland"]} if a.get("buitenland") and a["buitenland"] not in ("0", "negeren") else \
         {str(r["tarief"]): r["code"] for r in v["regels"] if r.get("code") and not r.get("verschil")}
-    c.execute("""INSERT INTO adm_regels (relatie, naam, soort, rekening, codes) VALUES (%s, %s, %s, %s, %s)
+    posten = {vs.post_sleutel(r["omschrijving"]): r["rekening"] for r in v["regels"] if r.get("eigen_rekening") and vs.post_sleutel(r.get("omschrijving"))}
+    if len({r["rekening"] for r in v["regels"] if not r.get("verschil")}) < 2:
+        posten = {}
+    c.execute("""INSERT INTO adm_regels (relatie, naam, soort, rekening, codes, posten) VALUES (%s, %s, %s, %s, %s, %s)
                  ON CONFLICT (relatie) DO UPDATE SET naam = EXCLUDED.naam, soort = EXCLUDED.soort, rekening = EXCLUDED.rekening,
-                   codes = EXCLUDED.codes, bijgewerkt = now()""",
-              (rel["id"], rel.get("naam") or "", v["soort"], v["rekening"], json.dumps(codes)))
+                   codes = EXCLUDED.codes, posten = adm_regels.posten || EXCLUDED.posten, bijgewerkt = now()""",
+              (rel["id"], rel.get("naam") or "", v["soort"], v["rekening"], json.dumps(codes), json.dumps(posten)))
 
 
 def boeken(c, sid, door="martijn"):
@@ -268,7 +271,7 @@ def voorbeeld(c, sid):
     v, vragen = vs.maken(c, sid, g, (stuk["voorstel"] or {}).get("antwoorden") or {}, stuk["waarschuwingen"] or [], gg)
     inkoop = v["soort"] == "inkoop"
     rel = v.get("relatie") or {}
-    uit = {"stappen": [], "kop": [], "regels": [], "journaal": [], "fout": "", "verschil": v.get("verschil")}
+    uit = {"stappen": [], "kop": [], "regels": [], "journaal": [], "fout": "", "verschil": v.get("verschil"), "posten": v.get("posten")}
     if vragen:
         uit["fout"] = "Eerst de vragen beantwoorden: " + vragen[0]["vraag"]
     if rel.get("nieuw"):

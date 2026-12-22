@@ -116,6 +116,7 @@ meer Neighbour en ZEROHERO; directeur Martijn Buurman). Geef ALLEEN een JSON-obj
  "factuurnummer": "", "factuurdatum": "JJJJ-MM-DD", "vervaldatum": "JJJJ-MM-DD of leeg", "valuta": "EUR",
  "totaal": totaalbedrag inclusief btw als getal (bij een creditnota positief),
  "btw_regels": [{"tarief": 21, "grondslag": bedrag zonder btw, "btw": btw-bedrag}] per btw-tarief (0, 9, 21 of een ander percentage; zonder btw: tarief 0),
+ "posten": [{"omschrijving": "", "tarief": 21, "grondslag": bedrag zonder btw, "btw": btw-bedrag, "rekening": "rekeningcode uit de lijst hieronder"}] ALLEEN als de factuur uit verschillende soorten kosten of omzet bestaat die op verschillende rekeningen horen (bijvoorbeeld leaseprijs en brandstof), hooguit 8 posten die samen precies de btw_regels vormen; tel gelijksoortige regels bij elkaar op. Anders [],
  "omschrijving": "korte omschrijving van wat er gekocht of verkocht is, hooguit 60 tekens",
  "betaalkenmerk": "betalingskenmerk als dat er staat, anders leeg",
  "al_betaald": true als op het stuk staat dat het al betaald is (pinbon, creditcard, automatische incasso uitgevoerd),
@@ -160,7 +161,7 @@ def met_claude(c, mime, data, rekeningschema="", notitie=""):
     systeem = INSTRUCTIE + ("\n\nRekeningschema (code: omschrijving):\n" + rekeningschema if rekeningschema else "")
     vraag = "Lees dit stuk uit." + (f" Opmerking van Martijn bij het aanleveren: {notitie}" if notitie else "")
     tekst = claude.gesprek(c, "administratie", systeem, [{"role": "user", "content": [_blok(mime, data), {"type": "text", "text": vraag}]}],
-                           model=config.CLAUDE_MODEL, max_tokens=2000, timeout=180, inspanning="low")
+                           model=config.CLAUDE_MODEL, max_tokens=3000, timeout=180, inspanning="low")
     g = json_uit(tekst)
     g["bron"] = "claude"
     return g
@@ -204,7 +205,35 @@ def normaliseer(g):
     g["rekeningen"] = [{"code": str(x.get("code") or "").strip(), "reden": str(x.get("reden") or "")[:120]}
                        for x in (g.get("rekeningen") or []) if isinstance(x, dict) and x.get("code")][:3]
     g["al_betaald"] = bool(g.get("al_betaald"))
+    g["posten"] = _posten(g)
     return g
+
+
+def _posten(g):
+    """De posten van een factuur met verschillende soorten kosten, alleen als ze per tarief precies op de btw-regels uitkomen
+    (op afronding na; die gaat naar de laatste post). Anders leeg. Pure functie."""
+    uit = []
+    for p in g.get("posten") or []:
+        grond = bedrag(p.get("grondslag")) if isinstance(p, dict) else None
+        try:
+            tarief = round(float(p.get("tarief") or 0)) if grond is not None else 0
+        except (TypeError, ValueError):
+            return []
+        if grond is None:
+            return []
+        btw_ = bedrag(p.get("btw"))
+        uit.append({"tarief": tarief, "grondslag": grond, "btw": (grond * tarief / 100).quantize(Decimal("0.01")) if btw_ is None else btw_,
+                    "omschrijving": str(p.get("omschrijving") or "").strip()[:60], "rekening": str(p.get("rekening") or "").strip()})
+    if not 2 <= len(uit) <= 12 or {p["tarief"] for p in uit} != {r["tarief"] for r in g["btw_regels"]}:
+        return []
+    for tarief in {p["tarief"] for p in uit}:
+        deel = [p for p in uit if p["tarief"] == tarief]
+        for veld in ("grondslag", "btw"):
+            verschil = sum((r[veld] for r in g["btw_regels"] if r["tarief"] == tarief), NUL) - sum((p[veld] for p in deel), NUL)
+            if abs(verschil) > Decimal("0.05"):
+                return []
+            deel[-1][veld] += verschil
+    return uit
 
 
 def controleren(g):
