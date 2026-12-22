@@ -216,7 +216,7 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "exact_stam", "exact_regels",
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
         c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
@@ -778,3 +778,54 @@ def test_verkoopfacturen_en_koppelen(klant, exact):
         assert r["hoe"] == "gekozen" and r["deel"]
         assert debiteuren.overzicht(c, vandaag)["facturen"][0]["betaling"] == "door jou gekoppeld aan een ontvangst"
     assert "deelbetaling?" in klant.get("/administratie/betalingen", headers=KOP).text
+
+
+def test_verkoopfactuur_mollie_en_afschrijven(klant, exact):
+    from app.exact import debiteuren  # pylint: disable=import-outside-toplevel
+    vandaag = dt.datetime.now(dt.timezone.utc).date()
+    ms = lambda d: f"/Date({int(dt.datetime(d.year, d.month, d.day, tzinfo=dt.timezone.utc).timestamp() * 1000)})/"
+    iv = "cccccccc-0000-0000-0000-0000000000d1"
+    with _c() as c:
+        c.execute("DELETE FROM adm_debiteur")
+        c.execute("DELETE FROM mollie_items")
+        for hid, naam, bedrag, nr, kid in [(11, "IV Academy B.V.", 250.0, 26700201, iv), (12, "Jan Jansen", 36.65, 26700202, None)]:
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', %s, %s)", (str(hid), json.dumps({
+                "HID": hid, "AccountId": kid, "AccountName": naam, "Amount": bedrag, "JournalCode": "70", "InvoiceNumber": nr, "EntryNumber": nr,
+                "InvoiceDate": ms(vandaag - dt.timedelta(days=200)), "DueDate": ms(vandaag - dt.timedelta(days=180))})))
+        # de regels van factuur 26700201 (omzet 206,61 met 21% btw)
+        for regel, (rek, bedrag, code) in enumerate([("1300", 250, ""), ("8000", -206.61, "2"), ("1510", -43.39, "")], 1):
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, bedrag, btw_code)
+                         VALUES (%s, '00000000-0000-0000-0011-000000000001', %s, '70', 26700201, %s, %s, %s, %s)""",
+                      (f"00000000-0000-0000-0012-{regel:012d}", vandaag - dt.timedelta(days=200), regel, rek, bedrag, code))
+        # een Mollie-betaling voor het boek van Jan Jansen
+        c.execute("""INSERT INTO mollie_items (soort, id, moment, bedrag, omschrijving, gegevens) VALUES
+                     ('betaling', 'tr_boek1', now() - interval '3 days', 36.65, 'De Keeper-mindset bestelling 26700202',
+                      '{"status": "paid", "details": {"consumerName": "J. Jansen"}}')""")
+        o = debiteuren.overzicht(c, vandaag)
+        jan = next(f for f in o["facturen"] if f["klant"] == "Jan Jansen")
+        assert jan["kandidaten"][0]["bron"] == "mollie" and jan["kandidaten"][0]["score"] >= 2
+    r = klant.post("/administratie/debiteuren/12/koppelen", headers=FORM, data={"bron": "mollie", "ref": "tr_boek1"}, follow_redirects=False)
+    assert "gekoppeld aan Mollie-betaling tr_boek1" in urllib.parse.unquote_plus(r.headers["location"])
+    with _c() as c:
+        o = debiteuren.overzicht(c, vandaag)
+        assert [f["klant"] for f in o["facturen"]] == ["IV Academy B.V."] and o["afgedaan"][0]["klant"] == "Jan Jansen"
+        assert o["totaal"] == Decimal("250.00")
+        v, probleem = debiteuren.afschrijf_voorstel(c, 11, reden="failliet")
+        assert "Kies de rekening" in probleem
+        v, probleem = debiteuren.afschrijf_voorstel(c, 11, "45300", True, "failliet")
+        assert not probleem and [(r["code"], r["grondslag"], r["btw"]) for r in v["regels"]] == [("2", Decimal("206.61"), Decimal("43.39"))]
+    assert "Dit gebeurt er in Exact als je akkoord geeft" in klant.get("/administratie/debiteuren/11/afschrijven?rekening=45300", headers=KOP).text
+    r = klant.post("/administratie/debiteuren/11/afschrijven", headers=FORM, data={"rekening": "45300", "met_btw": "1", "reden": "failliet"},
+                   follow_redirects=False)
+    assert "Afgeschreven: creditnota boekstuk" in urllib.parse.unquote_plus(r.headers["location"]), r.headers["location"]
+    pad, body = exact.posts[-1]
+    assert pad == "salesentry/SalesEntries" and body["Type"] == 21 and body["Customer"] == iv and body["YourRef"] == "Afboeking 26700201"
+    assert body["SalesEntryLines"] == [{"GLAccount": REK["45300"], "AmountFC": -206.61, "VATCode": "2", "VATAmountFC": -43.39,
+                                        "Description": "Oninbaar: factuur 26700201 (failliet)"}]
+    with _c() as c:
+        o = debiteuren.overzicht(c, vandaag)
+        assert not o["facturen"] and {f["afgehandeld"]["status"] for f in o["afgedaan"]} == {"oninbaar", "betaald"}
+        assert "al afgeschreven" in debiteuren.afschrijven(c, 11, "45300", True, "failliet")
+    r = klant.post("/administratie/debiteuren/11/terug", headers=FORM, follow_redirects=False)
+    assert "draai je in Exact terug" in urllib.parse.unquote_plus(r.headers["location"])
+    assert "Gekoppeld of afgeschreven" in klant.get("/administratie/debiteuren", headers=KOP).text

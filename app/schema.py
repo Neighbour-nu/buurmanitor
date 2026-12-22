@@ -992,6 +992,15 @@ MIGRATIES = [
     "ALTER TABLE adm_bank ADD COLUMN IF NOT EXISTS reden text NOT NULL DEFAULT ''",
     # Of de factuur in Exact die Martijn bij een betaling koos (status 'factuur'): de openstaande post uit Exact.
     "ALTER TABLE adm_bank ADD COLUMN IF NOT EXISTS factuur jsonb",
+    # Wat Martijn met een openstaande verkoopfactuur deed: gekoppeld aan een betaling (Mollie of bank) of afgeschreven
+    # als oninbaar (met de creditnota die Buurmanitor boekte). Afletteren in Exact gebeurt daarna nog apart.
+    """CREATE TABLE IF NOT EXISTS adm_debiteur (
+        hid text PRIMARY KEY,
+        status text NOT NULL CHECK (status IN ('betaald', 'oninbaar')),
+        bron text NOT NULL DEFAULT '',
+        ref text NOT NULL DEFAULT '',
+        info jsonb NOT NULL DEFAULT '{}',
+        bijgewerkt timestamptz NOT NULL DEFAULT now())""",
     # Over welke maanden de btw-aangifte al is ingediend (door Martijn aangevinkt, of gezien aan een teruggaaf).
     """CREATE TABLE IF NOT EXISTS adm_btw_ingediend (
         jaar int NOT NULL,

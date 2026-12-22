@@ -482,10 +482,70 @@ async def toewijzing_actie(request: Request, tid: int):
 # ---------------------------------------------------------------- openstaande verkoopfacturen
 
 @router.get("/administratie/debiteuren", response_class=HTMLResponse)
-def debiteuren_lijst(request: Request):
+def debiteuren_lijst(request: Request, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
         o = debiteuren.overzicht(c)
-        links = api.boeking_links(c, [f["boekstuk"] for f in o["facturen"]])
+        links = api.boeking_links(c, [f["boekstuk"] for f in o["facturen"] + o["afgedaan"]]
+                                  + [(f["afgehandeld"].get("info") or {}).get("boekstuk") for f in o["afgedaan"]])
         bijgewerkt = c.execute("SELECT max(bijgewerkt) AS t FROM exact_stam WHERE soort = 'open_verkoop'").fetchone()["t"]
     return templates.TemplateResponse(request, "administratie_debiteuren.html", ctx(
-        request, "administratie", o=o, links=links, bijgewerkt=bijgewerkt))
+        request, "administratie", o=o, links=links, bijgewerkt=bijgewerkt, melding=melding, fout=fout))
+
+
+
+@router.post("/administratie/debiteuren/{hid}/koppelen")
+async def debiteur_koppelen(request: Request, hid: str):
+    controleer_herkomst(request)
+    f = await request.form()
+    with db.pool.connection() as c:
+        try:
+            uit = debiteuren.koppelen(c, hid[:40], str(f.get("bron") or ""), str(f.get("ref") or "")[:100])
+        except ValueError as e:
+            return _naar("/administratie/debiteuren", fout=str(e))
+    return _naar("/administratie/debiteuren", melding=uit + " Afletteren gebeurt nog in Exact.")
+
+
+@router.post("/administratie/debiteuren/{hid}/terug")
+async def debiteur_terug(request: Request, hid: str):
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        r = c.execute("SELECT status FROM adm_debiteur WHERE hid = %s", (hid[:40],)).fetchone()
+        if r and r["status"] == "oninbaar":
+            return _naar("/administratie/debiteuren", fout="Deze factuur is afgeschreven met een creditnota in Exact; dat draai je in Exact terug.")
+        c.execute("DELETE FROM adm_debiteur WHERE hid = %s", (hid[:40],))
+        stukken.log(c, None, f"koppeling van verkoopfactuur (HID {hid[:40]}) weggehaald", "scherm")
+    return _naar("/administratie/debiteuren", melding="Ontkoppeld.")
+
+
+@router.get("/administratie/debiteuren/{hid}/afschrijven", response_class=HTMLResponse)
+def debiteur_afschrijven(request: Request, hid: str, rekening: str = "", met_btw: str = "1", reden: str = "failliet", fout: str = ""):
+    with db.pool.connection() as c:
+        v, probleem = debiteuren.afschrijf_voorstel(c, hid[:40], rekening, met_btw == "1", reden[:60])
+        gg = vs.Gegevens(c)
+        rekeningen = [{"code": k, "naam": i.get("Description") or ""} for k, i in sorted(gg.rekeningen.items())
+                      if gg.is_resultaat(k) and i.get("BalanceType") != "B"]
+        links = api.boeking_links(c, [v["boekstuk_factuur"]] if v else [])
+    return templates.TemplateResponse(request, "administratie_afschrijven.html", ctx(
+        request, "administratie", v=v, probleem=probleem, hid=hid, rekeningen=rekeningen, met_btw=met_btw == "1", reden=reden, links=links,
+        fout=fout))
+
+
+@router.post("/administratie/debiteuren/{hid}/afschrijven")
+async def debiteur_afschrijven_boeken(request: Request, hid: str):
+    """Na akkoord: de creditnota boeken in Exact."""
+    controleer_herkomst(request)
+    f = await request.form()
+    rekening, met_btw, reden = str(f.get("rekening") or ""), f.get("met_btw") == "1", str(f.get("reden") or "")[:60]
+
+    def doe():
+        with db.pool.connection() as c:
+            return debiteuren.afschrijven(c, hid[:40], rekening, met_btw, reden)
+    try:
+        uit = await asyncio.to_thread(doe)
+    except api.ExactFout as e:
+        return _naar(f"/administratie/debiteuren/{quote(hid[:40])}/afschrijven", fout=f"Exact gaf een fout: {e}", rekening=rekening,
+                     met_btw="1" if met_btw else "0", reden=reden)
+    if not uit.startswith("Afgeschreven"):
+        return _naar(f"/administratie/debiteuren/{quote(hid[:40])}/afschrijven", fout=uit, rekening=rekening, met_btw="1" if met_btw else "0",
+                     reden=reden)
+    return _naar("/administratie/debiteuren", melding=uit + " Letter de creditnota in Exact af tegen de factuur.")

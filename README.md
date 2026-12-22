@@ -246,6 +246,13 @@ met vervaldatum, dagen te laat, totalen per ouderdom en per klant, en of er al e
 (zelfde bedrag, of gekoppeld). Bij een te late factuur maakt Buurmanitor een herinnering klaar als mailto-link naar
 het e-mailadres van de relatie in Exact; er wordt niets vanzelf verstuurd.
 
+Per openstaande verkoopfactuur kan Martijn ook: koppelen aan een betaling (Mollie-betalingen uit `mollie_items` en
+open ontvangsten in de bank met hetzelfde bedrag, met het factuurnummer of de klantnaam in de omschrijving bovenaan),
+of afschrijven als oninbaar (bijvoorbeeld bij faillissement). Afschrijven boekt na akkoord een verkoopcreditnota op de
+klant voor het open bedrag, met dezelfde btw-code als de factuur (dan verlaagt hij de btw in rubriek 1a) of zonder
+btw-correctie, op de rekening voor oninbare debiteuren. Factuur en creditnota letter je daarna in Exact af. Beide
+worden vastgelegd in `adm_debiteur` en tellen niet meer mee in de totalen.
+
 De app-registratie in Exact heeft geen eigen rechten: Buurmanitor mag wat de gekoppelde gebruiker mag. Kan die
 gebruiker zelf boeken, relaties aanmaken en documenten toevoegen, dan kan Buurmanitor dat ook.
 

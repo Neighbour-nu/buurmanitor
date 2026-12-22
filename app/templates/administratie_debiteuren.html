@@ -8,6 +8,8 @@
       <a href="/administratie/betalingen">Betalingen zonder factuur</a> · <a href="/administratie">Administratie</a></p>
   </div>
 </section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 
 <div class="raster">
   <section class="kaart">
@@ -47,9 +49,39 @@
         {% elif f.betaling %}<span class="label groen">{{ f.betaling }}</span>
         {% elif f.dagen > 0 %}<span class="label rood">{{ f.dagen }} dagen te laat</span>
         {% else %}<span class="noot">nog {{ -f.dagen }} dagen</span>{% endif %}</td>
-      <td>{% if not f.credit and f.dagen > 0 and not f.betaling %}<a class="knop" href="{{ f.mailto }}">Herinnering</a>{% endif %}</td></tr>
+      <td>{% if not f.credit and f.dagen > 0 and not f.betaling %}<a class="knop" href="{{ f.mailto }}">Herinnering</a>{% endif %}
+        {% if not f.credit %}<a class="knop" href="/administratie/debiteuren/{{ f.hid }}/afschrijven">Afschrijven</a>{% endif %}</td></tr>
+    {% if f.kandidaten %}
+    <tr><td></td><td colspan="6">
+      {% for k in f.kandidaten %}
+      <form method="post" action="/administratie/debiteuren/{{ f.hid }}/koppelen" class="knoppenrij">
+        <input type="hidden" name="bron" value="{{ k.bron }}"><input type="hidden" name="ref" value="{{ k.ref }}">
+        <span class="noot">{{ k.tekst }}{% if k.score >= 2 %} · factuurnummer staat erin{% elif k.score == 1 %} · klantnaam staat erin{% endif %}</span>
+        <button class="knop{% if loop.first and k.score %} vol{% endif %}" type="submit">Koppelen</button></form>
+      {% endfor %}
+    </td></tr>
+    {% endif %}
     {% endfor %}
   </table>
   {% else %}<p class="noot">Geen openstaande verkoopfacturen, of ze zijn nog niet opgehaald (klik bij Administratie op Nu bijwerken).</p>{% endif %}
 </section>
+
+{% if o.afgedaan %}
+<section class="kaart">
+  <h2>Gekoppeld of afgeschreven, nog afletteren in Exact ({{ o.afgedaan | length }})</h2>
+  <p class="noot">Deze tellen niet meer mee in de totalen. In Exact staan ze nog open tot ze zijn afgeletterd (Financieel &gt; Bank en kas &gt;
+    Afschriften &gt; Af te handelen voor betalingen; bij een creditnota de factuur en creditnota tegen elkaar). Vraag Claude om dat te doen.</p>
+  <table class="tabel">
+    {% for f in o.afgedaan %}{% set a = f.afgehandeld %}
+    <tr><td>{{ f.klant }}</td>
+      <td>{% if links.get(f.boekstuk) %}<a href="{{ links[f.boekstuk] }}" target="_blank" rel="noopener">{{ f.nummer }}</a>{% else %}{{ f.nummer }}{% endif %}</td>
+      <td class="getal">{{ euro(f.open) }}</td>
+      <td>{% if a.status == 'oninbaar' %}<span class="label">afgeschreven{% if a.info.reden %} ({{ a.info.reden }}){% endif %}</span>
+          creditnota boekstuk {% if links.get(a.info.boekstuk) %}<a href="{{ links[a.info.boekstuk] }}" target="_blank" rel="noopener">{{ a.info.boekstuk }}</a>{% else %}{{ a.info.boekstuk }}{% endif %}
+        {% else %}<span class="label groen">betaald</span> {{ a.info.tekst }}{% endif %}</td>
+      <td>{% if a.status == 'betaald' %}<form method="post" action="/administratie/debiteuren/{{ f.hid }}/terug"><button class="knop" type="submit">Ontkoppelen</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
 {% endblock %}
