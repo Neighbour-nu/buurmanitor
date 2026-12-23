@@ -8,6 +8,7 @@
 """
 import datetime as dt
 import json
+import re
 import uuid
 from decimal import Decimal
 
@@ -172,6 +173,8 @@ def verwijderd(c, d):
     return weg
 
 
+# Wat wel op een kruispost hoort: overboekingen tussen eigen rekeningen en de betaaldiensten
+EIGEN = re.compile(r"neighbour holding|buurman|spaarrekening|mollie|stripe|settlement|paypal", re.IGNORECASE)
 ONBESTEMD = ("nog te matchen", "vraagpost")  # rekeningen waar Exact een bankregel parkeert die nog niemand verwerkt heeft
 
 
@@ -200,11 +203,18 @@ def bank_regels(c, alleen_id=None):
         ORDER BY r.datum DESC, r.boekstuk DESC""", {"id": nummer} if nummer else {})]
 
 
+def op_kruispost(r, namen):
+    """Staat een betaling aan een ander op kruisposten? Dan is hij niet echt verwerkt. Pure functie."""
+    return bool((r["bedrag"] or 0) < 0 and any("kruispost" in n for n in namen)
+                and not EIGEN.search(f"{r.get('relatie_naam') or ''} {r.get('omschrijving') or ''}"))
+
+
 def bank_open(c, alleen_id=None):
     """Bankregels waar nog iets mee moet:
     - er is nog geen tegenrekening, of hij staat op de rekening 'nog te matchen' of vraagposten;
     - hij staat op crediteuren of debiteuren, maar is nog niet afgeletterd: de betaling staat zelf nog in de openstaande posten.
-    Staat hij op een kostenrekening, de rekening-courant of een kruispost, of is hij tegen een factuur afgeletterd, dan is hij
+    - er is iets betaald aan een ander, en Exact zette dat op kruisposten (doet Exact soms bij een nieuwe leverancier).
+    Staat hij op een kostenrekening, de rekening-courant of (bij een eigen rekening of Mollie) een kruispost, of is hij tegen een factuur afgeletterd, dan is hij
     verwerkt en komt hij hier niet terug."""
     soorten = {str(r["sleutel"]).strip(): (str(r["type"] or ""), (r["naam"] or "").casefold()) for r in c.execute(
         "SELECT sleutel, gegevens->>'Type' AS type, gegevens->>'Description' AS naam FROM exact_stam WHERE soort = 'rekening'")}
@@ -219,13 +229,18 @@ def bank_open(c, alleen_id=None):
         tegen = [soorten.get(k, ("", "")) for k in r["tegen"]]
         if not tegen or any(any(w in naam for w in ONBESTEMD) or soort in ("10", "12") for soort, naam in tegen):
             return True
+        if op_kruispost(r, [naam for _, naam in tegen]):
+            return True
         if not any(soort in ("20", "22") for soort, _ in tegen):
             return False
         if posten:
             bedrag, oms = abs(Decimal(str(r["bedrag"] or 0))), (r["omschrijving"] or "").strip()
             return any(abs(b - bedrag) < Decimal("0.01") or (o and oms.startswith(o[:40])) for b, o in posten.get(str(r["boekstuk"]), []))
         return not r["tegen_factuur"]
-    return [r for r in bank_regels(c, alleen_id) if is_open(r)]
+    uit = [r for r in bank_regels(c, alleen_id) if is_open(r)]
+    for r in uit:
+        r["kruispost"] = op_kruispost(r, [soorten.get(k, ("", ""))[1] for k in r["tegen"]])
+    return uit
 
 
 def alles_ophalen(c):

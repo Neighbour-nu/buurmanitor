@@ -644,12 +644,15 @@ def test_bankregel_open_of_verwerkt(klant, exact):
     eid, vandaag = "00000000-0000-0000-0009-000000000001", dt.datetime.now(dt.timezone.utc).date()
     gevallen = [("parkeren", 1.00, "4600", "Q-Park betaling"), ("parkeren2", 15.40, "4600", "Q-Park betaling"), ("afgeletterd", 119.79, "1600", "ExactOnlineNL"),
                 ("vodafone", 1680.56, "1600", "VODAFONE LIBERTEL"), ("onbekend", 24.70, "21100", "ovpay"), ("prive", 50, "17200", "Pellopay"),
-                ("split", 12.10, None, "Bon met btw"), ("los", 7, "", "Geen tegenregel")]
+                ("split", 12.10, None, "Bon met btw"), ("los", 7, "", "Geen tegenregel"),
+                ("kruis", 1578.95, "12200", "Fitwinkel Helmond B.V. Factuur 20262062"), ("eigen", 10000, "12200", "NEIGHBOUR HOLDING BV"),
+                ("mollie", -150.16, "12200", "Stichting X")]
     ids = {}
     with _c() as c:
         c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
             ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}'),
             ('rekening', '21100', '{"Code": "21100", "Description": "Tussenrekening nog te matchen bankmutaties", "Type": 90, "BalanceType": "B"}'),
+            ('rekening', '12200', '{"Code": "12200", "Description": "Kruisposten liquide middelen", "Type": 90, "BalanceType": "B"}'),
             ('open_inkoop', '9', '{"HID": 9, "Amount": -1680.56, "Description": "VODAFONE LIBERTEL", "EntryNumber": 26240502, "JournalCode": " 24"}')""")
         n = 0
 
@@ -667,19 +670,20 @@ def test_bankregel_open_of_verwerkt(klant, exact):
             elif tegen:
                 regel(tegen, bedrag, oms)
             ids[regel("11004", -bedrag, oms)] = naam
-        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los"}
+        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los", "kruis"}
         per_naam = {v: k for k, v in ids.items()}
         assert betalingen.betaling(c, per_naam["parkeren"]) is None and betalingen.betaling(c, per_naam["vodafone"])["bedrag"] < 0
         assert betalingen.al_als_kosten(c, per_naam["parkeren2"]) == [("4600", "Software")] and betalingen.al_als_kosten(c, per_naam["prive"]) == []
         # zonder bankposten in de openstaande lijst: dan telt het factuurnummer op de regel
         c.execute("DELETE FROM exact_stam WHERE soort = 'open_inkoop'")
         c.execute("UPDATE exact_regels SET factuurnummer = 26600284 WHERE omschrijving = 'ExactOnlineNL'")
-        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los"}
+        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los", "kruis"}
         # een factuur geboekt bij een betaling die al op kosten stond
         sid, _ = stukken.toevoegen(c, "upload", "kpn.xml", "application/xml", ubl_factuur("F-DUBBEL"), ref=f"bank:{per_naam['parkeren2']}")
         stukken.bewaar(c, sid, status="geboekt", exact_boekstuk=26600294, gelezen={"tegenpartij": {"naam": "KPN"}, "factuurnummer": "F-DUBBEL"})
     pagina = klant.get("/administratie/betalingen", headers=KOP).text
     assert "Mogelijk dubbel in de kosten (1)" in pagina and "26600294" in pagina and "ExactOnlineNL" not in pagina
+    assert "Fitwinkel" in pagina and pagina.count("Staat in Exact op Kruisposten") == 1 and "NEIGHBOUR HOLDING BV" not in pagina
     # 'Is niet dubbel': de melding verdwijnt voor deze betaling. Een latere betaling van hetzelfde bedrag bij de factuur die nog
     # openstaat, wordt wel gemeld; een betaling van voor de factuurdatum niet.
     klant.post(f"/administratie/betaling/{per_naam['parkeren2']}/niet-dubbel", headers=FORM, data={"boekstuk": "26600294"})

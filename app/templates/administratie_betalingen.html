@@ -79,7 +79,7 @@
     <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}<br><span class="noot">{{ r.dagboek_naam }}</span></td>
       <td><span class="label{% if r.richting == 'in' %} groen{% endif %}">{{ r.richting }}</span></td>
       <td class="getal">{{ euro(r.betaald) }}</td>
-      <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span>
+      <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span>{% if r.kruispost %}<br><span class="noot"><b>Staat in Exact op Kruisposten.</b> Zet hem daar eerst op Crediteuren bij de juiste relatie, dan kun je afletteren.</span>{% endif %}
         {% if r.hint %}<br><span class="label">waarschijnlijk geen factuur</span>{% endif %}</td>
       <td>
         {% if r.stuk %}
@@ -130,7 +130,7 @@
     {% for r in o.afletteren %}
     <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td><span class="label{% if r.richting == 'in' %} groen{% endif %}">{{ r.richting }}</span></td>
       <td class="getal">{{ euro(r.betaald) }}</td>
-      <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span></td>
+      <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span>{% if r.kruispost %}<br><span class="noot"><b>Staat in Exact op Kruisposten.</b> Zet hem daar eerst op Crediteuren bij de juiste relatie, dan kun je afletteren.</span>{% endif %}</td>
       {% set nr = r.factuur.EntryNumber if r.hoe != 'stuk' else r.stuk.exact_boekstuk %}
       {% set bs %}{% if links.get(nr) %}<a href="{{ links[nr] }}" target="_blank" rel="noopener">{{ nr }}</a>{% else %}{{ nr }}{% endif %}{% endset %}
       <td>{% if r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ bs }}
