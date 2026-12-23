@@ -185,6 +185,9 @@ Tokens staan versleuteld in de database (kluis). Ophalen gaat via het sync-endpo
 gewijzigd is). Bankregels die nog op de tussenrekening van hun dagboek staan, zijn de regels die nog verwerkt moeten
 worden.
 
+Bovenaan elke pagina van Administratie staat een menu (`_administratie_menu.html`) met tellers voor wat er nog te doen is
+(`app/exact/menu.py`): stukken, betalingen zonder factuur, declaraties en een btw-aangifte die nog ingediend moet worden.
+
 ### Btw-aangifte invullen
 
 Administratie > Btw-aangifte invullen (`app/exact/aangifte.py`) toont per vak welk bedrag Martijn bij Mijn Belastingdienst

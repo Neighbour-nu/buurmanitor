@@ -17,7 +17,7 @@
       {% else %}Neem deze bedragen over bij Mijn Belastingdienst Zakelijk. Uiterlijk <b>{{ a.uiterlijk.strftime('%d-%m-%Y') }}</b> indienen.{% endif %}</p>
   </div>
 </section>
-<p><a href="/administratie">Terug naar Administratie</a> · <a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a></p>
+<p><a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a></p>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 

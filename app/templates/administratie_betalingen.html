@@ -5,8 +5,7 @@
   <div>
     <h1>Betalingen zonder factuur</h1>
     <p class="motto">Bankregels van SNS en Mollie die in Exact nog niet verwerkt zijn, uit de maanden waarvan de btw-aangifte nog moet
-      ({{ per.maanden | join(' en ') if per.maanden | length <= 2 else per.maanden | join(', ') }}), naast de openstaande facturen gelegd. Upload bij een betaling de factuur; Buurmanitor maakt dan het voorstel en boekt na jouw akkoord.
-      <a href="/administratie/stukken">Stukken</a> · <a href="/administratie/toewijzing">Toewijzingsregels</a> · <a href="/administratie/debiteuren">Openstaande verkoopfacturen</a> · <a href="/administratie">Administratie</a></p>
+      ({{ per.maanden | join(' en ') if per.maanden | length <= 2 else per.maanden | join(', ') }}), naast de openstaande facturen gelegd. Upload bij een betaling de factuur; Buurmanitor maakt dan het voorstel en boekt na jouw akkoord.</p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}

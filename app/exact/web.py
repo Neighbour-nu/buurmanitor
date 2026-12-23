@@ -73,13 +73,12 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
         dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access
         leveranciers = btw.leveranciers(c, jaar)
         codes = btw.codes_overzicht(c)
-        stuk_tellers = stukken.tellers(c)
     return templates.TemplateResponse(request, "administratie.html", ctx(
         request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, alles=alles, start=start, maanden=maanden,
         vergelijking=vergelijking, bank=bank[:60], bank_aantal=len(bank),
         bank_ouder=len(bank_alle) - len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
         ingesteld=api.ingesteld(), kluis_actief=kluis.actief(), mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(),
-        rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout, stuk_tellers=stuk_tellers, stuk_status=stukken.STATUS))
+        rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout))
 
 
 @router.get("/administratie/btw/{jaar}/{maand}", response_class=HTMLResponse)

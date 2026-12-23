@@ -920,3 +920,17 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
 .btwtabel tr.saldo td { font-weight: 600; }
 .btwmaand { border-top: 1px solid var(--lijn); padding: 10px 0; }
 .btwmaand > summary { font-size: 18px; font-weight: 600; }
+
+/* Menu van Administratie */
+.admmenu { display: flex; gap: 2px; background: var(--wit); border: 1px solid var(--lijn); border-radius: 10px; padding: 5px; margin: 0 0 22px;
+           overflow-x: auto; scrollbar-width: none; box-shadow: 0 1px 3px rgba(20, 66, 126, .06); position: relative; }
+.admmenu::-webkit-scrollbar { display: none; }
+.admmenu a { flex: 1 0 auto; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 9px 8px; border-radius: 7px; white-space: nowrap;
+             font-family: var(--kop); font-weight: 600; font-size: 16px; letter-spacing: .02em; color: var(--zacht); text-decoration: none; transition: background .15s, color .15s; }
+.admmenu a:hover { background: var(--ijs); color: var(--blauwdonker); }
+.admmenu a.actief { background: var(--blauw); color: var(--wit); }
+.admmenu a:focus-visible { outline-offset: -2px; }
+.admmenu svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.admmenu .aantal { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--rood); color: var(--wit); font: 600 12px/20px Barlow, Arial, sans-serif; text-align: center; }
+.admmenu a.actief .aantal { background: var(--wit); color: var(--blauwdonker); }
+@media (prefers-reduced-motion: reduce) { .admmenu a { transition: none; } }

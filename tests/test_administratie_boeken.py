@@ -1636,3 +1636,20 @@ def test_stripe_ontbrekend_recht(monkeypatch):
     assert "Read) op Payouts." in str(e.value) and "heim" not in str(e.value)
     assert stripe.regel(stripe._mutaties("po_1")[0])["naam"] == "Piet Paal"  # pylint: disable=protected-access
     assert "gevraagd: /payouts" in stripe.recht_melding("", "/payouts")
+
+
+def test_menu(klant, exact):
+    """Het menu staat op elke pagina van Administratie, met het juiste onderdeel actief en tellers voor wat er te doen is."""
+    from app.exact import menu, stukken  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "bon.pdf", "application/pdf", b"%PDF-1.4 menu")
+        c.execute("UPDATE adm_stukken SET status = 'vraag' WHERE id = %s", (sid,))
+    assert menu.tellers()["stukken"] == 1 and menu.tellers()["declaraties"] == 0
+    for pad, naam in [("", "Overzicht"), ("/stukken", "Stukken"), (f"/stuk/{sid}", "Stukken"), ("/betalingen", "Betalingen"), ("/declaraties", "Declaraties"),
+                      ("/debiteuren", "Verkoop"), ("/stripe", "Stripe"), ("/aangifte/2026/11", "Btw-aangifte"), ("/btw/2026/11", "Btw-aangifte"),
+                      ("/toewijzing", "Regels")]:
+        r = klant.get("/administratie" + pad, headers=KOP)
+        assert r.status_code == 200, pad
+        actief = r.text.split('aria-current="page">')
+        assert r.text.count('class="admmenu"') == 1 and f"<span>{naam}</span>" in r.text.split('class="actief" aria-current="page">')[1][:400], (pad, len(actief))
+    assert 'class="admmenu"' not in klant.get("/gezondheid", headers=KOP).text
