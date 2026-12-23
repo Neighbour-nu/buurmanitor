@@ -19,6 +19,9 @@
 {% elif s.fout and s.status in ('fout', 'controle', 'dubbel', 'klaar', 'vraag') %}<p class="item{% if s.status in ('fout', 'controle') %} urgent{% endif %}">{{ s.fout }}</p>{% endif %}
 {% if s.exact_boekstuk %}<p class="item">In Exact: boekstuk {% if links.get(s.exact_boekstuk) %}<a href="{{ links[s.exact_boekstuk] }}" target="_blank" rel="noopener"><b>{{ s.exact_boekstuk }}</b></a>{% else %}<b>{{ s.exact_boekstuk }}</b>{% endif %}{% if s.geboekt %}, geboekt {{ geleden(s.geboekt) }}{% endif %}.</p>{% endif %}
 
+{% if te_betalen %}<p class="item">{% if s.overgemaakt %}<span class="label groen">overgemaakt</span> gemeld {{ geleden(s.overgemaakt) }} · <a href="/administratie/stuk/{{ s.id }}/betalen">betaalgegevens</a>
+  {% else %}Nog niet betaald? <a class="knop vol" href="/administratie/stuk/{{ s.id }}/betalen">Betalen met je bankapp</a>{% endif %}</p>{% endif %}
+
 <div class="raster">
   <section class="kaart">
     <h2>Het stuk</h2>

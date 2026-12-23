@@ -134,6 +134,7 @@ class NepExact:
         self.postbus = []
         self.open = []  # openstaande posten (PayablesList en ReceivablesList)
         self.open_stuk = False
+        self.rekeningen = []
 
     def __call__(self, verzoek, timeout):
         url = urllib.parse.urlsplit(verzoek.full_url)
@@ -168,7 +169,7 @@ class NepExact:
                 raise urllib.error.HTTPError(verzoek.full_url, 400, "fout", {}, None)
             return 200, {}, json.dumps({"d": {"results": self.open}}).encode()
         if pad == "crm/BankAccounts":
-            return 200, {}, json.dumps({"d": {"results": []}}).encode()
+            return 200, {}, json.dumps({"d": {"results": self.rekeningen}}).encode()
         if pad == "documents/DocumentTypes":
             return 200, {}, json.dumps({"d": {"results": [{"ID": 20, "Description": "Inkoopfactuur"}, {"ID": 10, "Description": "Verkoopfactuur"}]}}).encode()
         if pad == "documents/Documents":
@@ -1653,3 +1654,68 @@ def test_menu(klant, exact):
         actief = r.text.split('aria-current="page">')
         assert r.text.count('class="admmenu"') == 1 and f"<span>{naam}</span>" in r.text.split('class="actief" aria-current="page">')[1][:400], (pad, len(actief))
     assert 'class="admmenu"' not in klant.get("/gezondheid", headers=KOP).text
+
+
+def test_betalen(klant, exact):
+    """De QR-code voor de bankapp, en de controles vooraf: IBAN, afwijkend nummer, al betaald, incasso."""
+    from app.exact import betalen, stukken, verwerken  # pylint: disable=import-outside-toplevel
+    goed = "NL91ABNA0417164300"
+    assert betalen.iban_goed("nl91 abna 0417 1643 00") and betalen.iban_goed("BE68539007547034")
+    assert not any(betalen.iban_goed(x) for x in ("NL91ABNA0417164301", "NL91ABNA041716430", "", "NL00BANK0123456789"))
+    regels = betalen.epc("KPN\nB.V.", goed, Decimal("121"), "Factuur F-1").split("\n")
+    assert regels == ["BCD", "002", "1", "SCT", "", "KPN B.V.", goed, "EUR121.00", "", "", "Factuur F-1"]
+    assert betalen.epc("X", goed, Decimal("1"), "RF18 5390 0754 7034").split("\n")[-2:] == ["RF18539007547034", ""]
+    vandaag = dt.date.today()
+    with _c() as c:
+        sid, _ = stukken.toevoegen(c, "upload", "kpn.xml", "application/xml", ubl_factuur("F-BET").replace(b"NL00BANK0123456789", goed.encode()))
+        verwerken.uitlezen_en_voorstellen(c, sid)
+        s = _stuk(c, sid)
+        assert s["gelezen"]["tegenpartij"]["iban"] == goed, s["gelezen"]
+        b = betalen.scherm(c, sid)
+        assert not b["stop"] and not b["let_op"] and b["bekend"] == "nieuw" and b["omschrijving"] == "1234 5678 9012 3456" and b["kenmerk"] and "<svg" in b["qr"]
+        assert not betalen.kan(dict(s, prive_betaald=True)) and not betalen.kan(dict(s, ref="bank:x")) and not betalen.kan(dict(s, gelezen=dict(s["gelezen"], creditnota=True)))
+    assert "Betalen met je bankapp" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    r = klant.get(f"/administratie/stuk/{sid}/betalen", headers=KOP)
+    assert "NL91 ABNA 0417 1643 00" in r.text and "Ik heb het nagekeken" not in r.text and r.headers["cache-control"] == "no-store"
+    exact.rekeningen = [{"ID": "x", "BankAccount": "NL20INGB0001234567"}]
+    r = klant.get(f"/administratie/stuk/{sid}/betalen", headers=KOP)
+    assert "ander rekeningnummer dan in Exact" in r.text and "Ik heb het nagekeken" in r.text
+    exact.rekeningen = [{"ID": "x", "BankAccount": goed}]
+    with _c() as c:
+        assert betalen.scherm(c, sid)["bekend"] == "bekend"
+        stukken.log(c, sid, "relatie KPN aangevuld in Exact: IBAN", "scherm", iban=True)
+        assert betalen.scherm(c, sid)["bekend"] == "nieuw"  # dat nummer kwam uit deze factuur zelf
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+            ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}')""")
+        for n, (dag, oms, bedrag) in enumerate([(vandaag - dt.timedelta(days=400), "KPN B.V. RCUR 123", -50), (vandaag + dt.timedelta(days=1), "KPN B.V. F-BET", -121)]):
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                         VALUES (%s, %s, %s, '24', 1, 1, '11004', %s, %s)""", (f"00000000-0000-0000-0044-{n:012d}", f"00000000-0000-0000-0043-{n:012d}", dag, oms, bedrag))
+        tekst = " ".join(betalen.scherm(c, sid)["let_op"])
+        assert "lijkt al betaald" in tekst and "schreef eerder automatisch af" in tekst
+        c.execute("""UPDATE adm_stukken SET gelezen = jsonb_set(gelezen, '{tegenpartij,iban}', '"NL91ABNA0417164301"') WHERE id = %s""", (sid,))
+        b = betalen.scherm(c, sid)
+        assert "controlegetal" in b["stop"][0] and not b["qr"]
+    klant.post(f"/administratie/stuk/{sid}/betalen", headers=FORM, data={"gedaan": "1"})
+    with _c() as c:
+        assert not betalen.te_betalen(c, _stuk(c, sid))  # de bank laat zien dat hij betaald is
+        c.execute("DELETE FROM exact_regels")
+        assert betalen.te_betalen(c, _stuk(c, sid))
+    assert "overgemaakt</span> gemeld" in klant.get(f"/administratie/stuk/{sid}", headers=KOP).text
+    klant.post(f"/administratie/stuk/{sid}/betalen", headers=FORM, data={"gedaan": "0"})
+    with _c() as c:
+        assert _stuk(c, sid)["overgemaakt"] is None
+
+
+def test_betalen_qr_leesbaar():
+    """De code is echt te scannen (alleen als opencv er is)."""
+    cv2, numpy = pytest.importorskip("cv2"), pytest.importorskip("numpy")
+    import io  # pylint: disable=import-outside-toplevel
+
+    import segno  # pylint: disable=import-outside-toplevel
+
+    from app.exact import betalen  # pylint: disable=import-outside-toplevel
+    inhoud = betalen.epc("Café Zoë & Zn.", "NL91ABNA0417164300", Decimal("1234.50"), "Factuur 2026-0001")
+    b = io.BytesIO()
+    segno.make(inhoud, error="m", micro=False, encoding="utf-8").save(b, kind="png", scale=8, border=4)
+    beeld = cv2.imdecode(numpy.frombuffer(b.getvalue(), numpy.uint8), cv2.IMREAD_GRAYSCALE)
+    assert cv2.QRCodeDetector().detectAndDecode(beeld)[0] == inhoud

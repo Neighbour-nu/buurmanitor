@@ -13,6 +13,7 @@ from ..kern.web import controleer_herkomst, ctx, templates
 from . import (
     aangifte,
     api,
+    betalen,
     betalingen,
     boeken,
     debiteuren,
@@ -101,13 +102,14 @@ def stuk(request: Request, sid: int, melding: str = "", fout: str = ""):
         log = stukken.logboek(c, sid, 50)
         voorbeeld = boeken.voorbeeld(c, sid) if s["status"] in ("klaar", "vraag", "fout") else None
         aanvulling = exact_relatie.voorstel(c, s) if s["gelezen"] and not s["prive_betaald"] else None
+        te_betalen = betalen.te_betalen(c, s)
         dubbel_nr = ((s["voorstel"] or {}).get("dubbel") or {}).get("boekstuk")
         links = api.boeking_links(c, [s["exact_boekstuk"], dubbel_nr],
                                   {s["exact_boekstuk"]: s["exact_entry"]} if s["exact_entry"] and s["exact_boekstuk"] else None)
     return templates.TemplateResponse(request, "administratie_stuk.html", ctx(
         request, "administratie", s=s, g=s["gelezen"] or {}, v=s["voorstel"] or {}, relaties=relaties, rekeningen=rekeningen, codes=codes,
         regel=regel, log=log, status=stukken.STATUS, melding=melding, fout=fout, voorbeeld=voorbeeld, aanvulling=aanvulling,
-        links=links, dubbel_nr=dubbel_nr))
+        links=links, dubbel_nr=dubbel_nr, te_betalen=te_betalen))
 
 
 @router.post("/administratie/stuk/{sid}/relatie-aanvullen")

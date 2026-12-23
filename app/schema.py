@@ -1081,6 +1081,8 @@ MIGRATIES = [
         boekstuk int,
         fout text NOT NULL DEFAULT '',
         moment timestamptz NOT NULL DEFAULT now())""",
+    # Martijn gaf aan dat hij deze factuur heeft overgemaakt (via het betaalscherm), zodat hij niet twee keer betaalt
+    "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS overgemaakt timestamptz",
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS prive_betaald boolean NOT NULL DEFAULT false",
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS declaratie_id int REFERENCES adm_declaratie(id) ON DELETE SET NULL",
     # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.

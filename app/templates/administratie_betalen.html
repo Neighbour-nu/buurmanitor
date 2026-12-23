@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block titel %}Betalen {{ b.naam }} · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<style>
+  .qr { text-align: center; } .qr svg { width: 270px; height: 270px; max-width: 100%; border: 1px solid var(--lijn); border-radius: 8px; background: #fff; }
+  .betaal dt { font-size: 13px; color: var(--zacht); margin-top: 12px; } .betaal dd { margin: 2px 0 0; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+  .betaal b { font-size: 18px; overflow-wrap: anywhere; }
+</style>
+<section class="kopregel"><div>
+  <h1>Betalen: {{ b.naam or s.naam }}</h1>
+  <p class="motto"><a href="/administratie/stuk/{{ s.id }}">Terug naar de factuur</a>{% if b.vervalt %} · betalen vóór <b>{{ b.vervalt.strftime('%d-%m-%Y') }}</b>{% if b.te_laat %} <span class="label rood">te laat</span>{% endif %}{% endif %}</p>
+</div></section>
+{% for x in b.stop + b.let_op %}<p class="item urgent">{{ x }}</p>{% endfor %}
+<div class="raster">
+  {% if b.qr %}
+  <section class="kaart">
+    <h2>Scan met je bankapp</h2>
+    {% if b.let_op %}<details><summary>Ik heb het nagekeken: toon de code</summary><div class="qr">{{ b.qr | safe }}</div></details>
+    {% else %}<div class="qr">{{ b.qr | safe }}</div>{% endif %}
+    <p class="noot">Open de app van je bank, kies de QR-scanner en scan de code in je zakelijke profiel. Alles staat dan ingevuld.
+      Controleer het en keur de betaling goed. De gewone camera werkt hier niet voor.</p>
+  </section>
+  {% endif %}
+  <section class="kaart betaal">
+    <h2>De gegevens</h2>
+    <dl>
+      {% for label, toon, kopie in [('Rekeningnummer', b.iban_leesbaar, b.iban), ('Naam', b.naam, b.naam),
+          ('Bedrag', euro(b.bedrag) if b.bedrag else '', ('%.2f' | format(b.bedrag)).replace('.', ',') if b.bedrag else ''),
+          ('Betalingskenmerk' if b.kenmerk else 'Omschrijving', b.omschrijving, b.omschrijving)] %}
+      <dt>{{ label }}{% if loop.first %}{% if b.bekend == 'bekend' %} <span class="label groen">bekend in Exact</span>{% elif b.bekend == 'nieuw' %} <span class="label">nieuw: vergelijk met de factuur</span>
+        {% elif b.bekend == 'anders' %} <span class="label rood">wijkt af van Exact</span>{% elif b.bekend == 'onbekend' %} <span class="label">niet vergeleken met Exact</span>{% endif %}{% endif %}</dt>
+      <dd><b>{{ toon or 'niet gevonden' }}</b>{% if kopie %}<button type="button" class="knop" data-kopie="{{ kopie }}">Kopieer</button>{% endif %}</dd>
+      {% endfor %}
+    </dl>
+    <p class="noot">Zit je op je telefoon? Kopieer de gegevens dan naar je bankapp.{% if b.kenmerk %} Heeft je bank een apart veld voor het betalingskenmerk, gebruik dat dan.{% endif %}</p>
+    <form method="post" action="/administratie/stuk/{{ s.id }}/betalen">
+      {% if s.overgemaakt %}<input type="hidden" name="gedaan" value="0"><button class="knop" type="submit">Toch niet overgemaakt</button>
+      {% else %}<input type="hidden" name="gedaan" value="1"><button class="knop vol" type="submit">Ik heb dit overgemaakt</button>{% endif %}
+    </form>
+  </section>
+</div>
+<script>
+document.querySelectorAll("button[data-kopie]").forEach(function (k) {
+  k.addEventListener("click", function () { navigator.clipboard.writeText(k.dataset.kopie).then(function () { k.textContent = "Gekopieerd"; setTimeout(function () { k.textContent = "Kopieer"; }, 1500); }); });
+});
+</script>
+{% endblock %}

@@ -200,6 +200,13 @@ die de Belastingdienst na het verzenden geeft, kan worden geüpload (op Administ
 maand en de bedragen eruit, controleert of ze optellen, meldt wat anders is dan verwacht en bewaart de pdf. Buurmanitor
 verstuurt zelf niets naar de Belastingdienst.
 
+### Een factuur betalen
+
+Bij een inkoopfactuur die nog niet betaald is, staat de knop "Betalen met je bankapp" (`app/exact/betalen.py`). Het scherm toont een
+EPC-QR-code (SEPA-overboeking) met rekeningnummer, naam, bedrag en omschrijving; ASN (voorheen SNS), ING, Knab en bunq kunnen die scannen.
+Buurmanitor heeft geen toegang tot de bank: Martijn keurt de betaling zelf goed. Vooraf controleert Buurmanitor het controlegetal
+van de IBAN, of het nummer afwijkt van dat in Exact (fraude), of er al betaald is en of de leverancier automatisch incasseert.
+
 ### Declaraties (privé betaald)
 
 Zakelijke aankopen die Martijn met zijn eigen creditcard betaalt, levert hij aan bij Administratie > Declaraties, of via de

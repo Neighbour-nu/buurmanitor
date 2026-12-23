@@ -81,7 +81,7 @@ def haal(c, sid, met_data=False):
 
 KOLOMMEN = ("id", "bron", "ref", "hash", "naam", "mime", "data", "notitie", "ontvangen", "status", "gelezen", "voorstel", "vragen",
             "waarschuwingen", "fout", "exact_document", "exact_entry", "exact_boekstuk", "telegram_bericht", "geboekt", "bijgewerkt", "prive_betaald",
-            "declaratie_id")
+            "declaratie_id", "overgemaakt")
 
 
 def bewaar(c, sid, **velden):

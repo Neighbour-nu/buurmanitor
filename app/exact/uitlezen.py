@@ -96,6 +96,7 @@ def ubl(data):
             "factuurdatum": t("cbc:IssueDate"), "vervaldatum": t("cbc:DueDate") or t("cac:PaymentMeans/cbc:PaymentDueDate"),
             "valuta": t("cbc:DocumentCurrencyCode") or "EUR", "totaal": totaal, "btw_regels": regels,
             "omschrijving": omschrijving[:80], "betaalkenmerk": t("cac:PaymentMeans/cbc:PaymentID"), "al_betaald": False,
+            "incasso": t("cac:PaymentMeans/cbc:PaymentMeansCode") in ("49", "59"),
             "bijzonder": None, "rekeningen": [], "twijfel": "", "bron": "e-factuur"}
 
 
@@ -120,6 +121,7 @@ meer Neighbour en ZEROHERO; directeur Martijn Buurman). Geef ALLEEN een JSON-obj
  "omschrijving": "korte omschrijving van wat er gekocht of verkocht is, hooguit 60 tekens",
  "betaalkenmerk": "betalingskenmerk als dat er staat, anders leeg",
  "al_betaald": true als op het stuk staat dat het al betaald is (pinbon, creditcard, automatische incasso uitgevoerd),
+ "incasso": true als er staat dat het bedrag automatisch wordt of is afgeschreven (automatische incasso, machtiging), anders false,
  "bijzonder": null, of "representatie" (etentje, borrel, relatiegeschenk), "prive" (lijkt privé), "investering" (duurzaam bedrijfsmiddel boven 450 euro), "boete", of "buitenland_btw" (buitenlandse btw op de factuur of btw verlegd),
  "rekeningen": [{"code": "rekeningcode uit de lijst hieronder", "reden": "kort waarom"}] de beste drie rekeningen voor deze kosten of omzet,
  "twijfel": "wat je niet zeker weet, anders leeg"
@@ -205,6 +207,7 @@ def normaliseer(g):
     g["rekeningen"] = [{"code": str(x.get("code") or "").strip(), "reden": str(x.get("reden") or "")[:120]}
                        for x in (g.get("rekeningen") or []) if isinstance(x, dict) and x.get("code")][:3]
     g["al_betaald"] = bool(g.get("al_betaald"))
+    g["incasso"] = g.get("incasso") is True
     g["posten"] = _posten(g)
     return g
 
