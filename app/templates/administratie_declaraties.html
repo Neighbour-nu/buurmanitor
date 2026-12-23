@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block titel %}Declaraties · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Declaraties</h1>
+    <p class="motto">Zakelijke aankopen die je met je eigen creditcard betaalde. Per maand wordt dat één boeking in Exact en één bedrag dat je naar jezelf overmaakt.
+      <a href="/administratie">Terug naar Administratie</a></p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+<div class="raster">
+  <section class="kaart">
+    <h2>Bonnen aanleveren</h2>
+    <form method="post" action="/administratie/declaraties" enctype="multipart/form-data">
+      <p><input type="file" name="bestanden" multiple accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*" aria-label="Bonnen en facturen"></p>
+      <p><input type="text" name="notitie" placeholder="Opmerking (mag leeg), bijvoorbeeld: lunch met een spreker" aria-label="Opmerking" style="width:100%"></p>
+      <button class="knop vol" type="submit">Uploaden</button>
+    </form>
+    <p class="noot">Of stuur een foto of pdf naar de Telegram-bot met <b>declaratie</b> als bijschrift.</p>
+  </section>
+  <section class="kaart" id="relatie">
+    <h2>Geboekt op</h2>
+    {% if rel %}<p><b>{{ rel.naam }}</b> ({{ rel.code }})</p><details><summary>Andere relatie kiezen</summary>
+    {% else %}<p class="item urgent">Kies één keer op welke relatie in Exact je declaraties komen.</p>{% endif %}
+    <form method="post" action="/administratie/declaraties/relatie">
+      {% if relaties %}<p><select name="relatie" aria-label="Relatie"><option value="nieuw">Nieuwe relatie aanmaken</option>
+        {% for r in relaties %}<option value="{{ r.id }}">{{ r.naam }} ({{ r.code }})</option>{% endfor %}</select></p>
+      {% else %}<input type="hidden" name="relatie" value="nieuw">{% endif %}
+      <p><label>Naam van de nieuwe relatie <input type="text" name="naam" value="{{ standaard_naam }}" maxlength="50"></label></p>
+      <button class="knop" type="submit">Vastleggen</button>
+    </form>
+    {% if rel %}</details>{% endif %}
+  </section>
+</div>
+
+{% for m in maanden %}
+<section class="kaart" id="m{{ m.jaar }}-{{ m.maand }}">
+  <h2>{{ m.naam }}{% if m.loopt %} <span class="label">loopt nog</span>{% endif %}</h2>
+  {% if m.wacht %}
+  <h3>Hier moet je nog iets doen ({{ m.wacht | length }})</h3>
+  <table class="tabel">
+    {% for s in m.wacht %}<tr><td>{{ s.dag.strftime('%d-%m-%Y') }}</td><td><a href="/administratie/stuk/{{ s.id }}">{{ ((s.gelezen or {}).tegenpartij or {}).naam or s.naam }}</a></td>
+      <td class="noot">{% if s.vragen %}{{ s.vragen[0].vraag }}{% else %}{{ s.fout or status.get(s.status, s.status) }}{% endif %}</td>
+      <td>{% if s.status != 'nieuw' %}<a class="knop" href="/administratie/stuk/{{ s.id }}">Bekijken</a>{% endif %}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if m.klaar %}
+  <h3>Staat klaar ({{ m.klaar | length }})</h3>
+  <table class="tabel">
+    <tr><th>Datum</th><th>Leverancier</th><th>Omschrijving</th><th>Rekening</th><th class="getal">Btw terug</th><th class="getal">Bedrag</th></tr>
+    {% for s in m.klaar %}
+    <tr><td>{{ s.dag.strftime('%d-%m-%Y') }}</td><td><a href="/administratie/stuk/{{ s.id }}">{{ (s.v.relatie or {}).naam or s.naam }}</a></td>
+      <td>{{ s.v.omschrijving }}</td>
+      <td class="noot">{% for r in s.v.regels | map(attribute='rekening') | unique %}{{ r }}{{ ', ' if not loop.last }}{% endfor %} {{ s.v.rekening_naam }}</td>
+      <td class="getal">{{ euro(s.btw) }}</td><td class="getal">{{ euro(s.bedrag) }}</td></tr>
+    {% endfor %}
+    <tr><th colspan="4">Totaal</th><th class="getal">{{ euro(m.btw) }}</th><th class="getal">{{ euro(m.totaal) }}</th></tr>
+  </table>
+  <p class="noot">Na je akkoord komt dit in Exact als één inkoopboeking{% if rel %} op {{ rel.naam }}{% endif %}, met alle bonnen als bijlage.
+    {% if m.wacht %}Bonnen waar nog een vraag bij staat gaan niet mee; die komen in een volgende declaratie.{% endif %}
+    {% if m.loopt %}Deze maand loopt nog: komen er later bonnen bij, dan wordt dat een tweede declaratie.{% endif %}</p>
+  {% if rel %}
+  <form method="post" action="/administratie/declaraties/{{ m.jaar }}/{{ m.maand }}/boeken" onsubmit="this.querySelector('button').disabled = true">
+    <input type="hidden" name="totaal" value="{{ m.totaal }}">
+    <button class="knop vol" type="submit">Akkoord: declaratie van {{ euro(m.totaal) }} boeken</button></form>
+  {% endif %}
+  {% endif %}
+</section>
+{% else %}
+<section class="kaart"><p class="noot">Er staan geen bonnen open.</p></section>
+{% endfor %}
+
+{% if eerdere %}
+<section class="kaart" id="eerdere">
+  <h2>Gemaakte declaraties</h2>
+  <table class="tabel">
+    <tr><th>Nummer</th><th>Bonnen</th><th class="getal">Bedrag</th><th>In Exact</th><th>Uitbetaling</th></tr>
+    {% for d in eerdere %}
+    <tr><td style="white-space:nowrap">{{ d.nummer }}</td><td>{{ d.bonnen }}</td><td class="getal">{{ euro(d.totaal) }}</td>
+      <td>{% if d.boekstuk %}{% if links.get(d.boekstuk) %}<a href="{{ links[d.boekstuk] }}" target="_blank" rel="noopener">{{ d.boekstuk }}</a>{% else %}{{ d.boekstuk }}{% endif %}
+        {% else %}{{ {'bezig': 'wordt geboekt', 'fout': 'niet geboekt'}.get(d.status, 'geboekt') }}{% endif %}
+        {% if d.fout %}<p class="noot">⚠️ {{ d.fout }}</p>{% endif %}
+        {% if d.vast %}<div class="knoppenrij"><form method="post" action="/administratie/declaraties/{{ d.id }}/opnieuw"><button class="knop vol" type="submit">Opnieuw proberen</button></form>
+          <form method="post" action="/administratie/declaraties/{{ d.id }}/loslaten"><button class="knop" type="submit">Loslaten</button></form></div>{% endif %}</td>
+      <td>{% if d.betaald %}<span class="label groen">betaald</span> op {{ d.betaald.datum.strftime('%d-%m-%Y') }}
+        {% elif d.status in ('geboekt', 'controle') %}<span class="label rood">nog overmaken</span> {{ euro(d.totaal) }} van de zakelijke rekening naar jezelf, met als omschrijving <b>{{ d.nummer }}</b>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+{% endblock %}

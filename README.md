@@ -197,6 +197,16 @@ die de Belastingdienst na het verzenden geeft, kan worden geüpload (op Administ
 maand en de bedragen eruit, controleert of ze optellen, meldt wat anders is dan verwacht en bewaart de pdf. Buurmanitor
 verstuurt zelf niets naar de Belastingdienst.
 
+### Declaraties (privé betaald)
+
+Zakelijke aankopen die Martijn met zijn eigen creditcard betaalt, levert hij aan bij Administratie > Declaraties, of via de
+Telegram-bot met "declaratie" als bijschrift; bij een gewoon stuk kan het ook met de knop "Privé betaald". Elke bon wordt uitgelezen
+en krijgt een eigen rekening en btw-code. Na akkoord wordt een maand één inkoopboeking op Martijns eigen relatie (`app/exact/declaratie.py`,
+nummer `DECL-2026-12`), met alle bonnen als bijlage; het totaal is het bedrag dat hij naar zichzelf overmaakt. Buurmanitor betaalt niets.
+Boven 100 euro vraagt hij of de factuur op naam van Neighbour Holding staat, want anders is de btw niet aftrekbaar. Bij vreemde valuta
+of fooi vult Martijn in wat er in euro is afgeschreven. Is de btw-aangifte van een maand al ingediend, dan gaat de bon mee in de
+eerste maand die nog open is.
+
 ### Stukken aanleveren en boeken (fase 2 en 3)
 
 Facturen en bonnetjes komen binnen via Administratie > Stukken (upload), een foto of pdf naar de Telegram-bot van

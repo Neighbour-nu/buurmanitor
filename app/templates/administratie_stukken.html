@@ -6,6 +6,7 @@
     <h1>Stukken</h1>
     <p class="motto">Facturen en bonnetjes voor Exact. Buurmanitor leest ze uit, maakt een boekingsvoorstel en vraagt jou wat hij niet zeker weet.
       Er wordt pas geboekt als jij akkoord geeft. <a href="/administratie/betalingen">Betalingen zonder factuur</a> ·
+      <a href="/administratie/declaraties">Declaraties (privé betaald)</a> ·
       <a href="/administratie">Terug naar Administratie</a></p>
   </div>
 </section>
@@ -46,6 +47,7 @@
       <td class="getal">{{ euro(g.totaal) if g.totaal else '' }}</td>
       <td class="noot">{% if r.status == 'vraag' and r.vragen %}{{ r.vragen[0].vraag | truncate(110) }}
         <a class="knop" href="/administratie/stuk/{{ r.id }}">Beantwoorden</a>
+        {% elif r.status == 'klaar' and r.prive_betaald %}<a href="/administratie/declaraties">In je declaratie</a>
         {% elif r.status == 'klaar' %}<a class="knop vol" href="/administratie/stuk/{{ r.id }}#akkoord">Bekijken en akkoord geven</a>
         {% elif r.fout %}{{ r.fout | truncate(110) }} <a href="/administratie/stuk/{{ r.id }}">bekijken</a>
         {% elif r.exact_boekstuk %}boekstuk {% if links.get(r.exact_boekstuk) %}<a href="{{ links[r.exact_boekstuk] }}" target="_blank" rel="noopener">{{ r.exact_boekstuk }}</a>{% else %}{{ r.exact_boekstuk }}{% endif %}{% else %}<a href="/administratie/stuk/{{ r.id }}">bekijken</a>{% endif %}</td></tr>

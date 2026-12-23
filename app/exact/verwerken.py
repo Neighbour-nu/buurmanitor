@@ -9,6 +9,7 @@
   waarschuwing is. Je ziet het dan achteraf in Telegram en in het logboek.
 """
 import datetime as dt
+import re
 import threading
 import traceback
 
@@ -17,6 +18,7 @@ from . import api, betalingen, boeken, ophalen, stukken, uitlezen
 from . import voorstel as vs
 
 PER_RONDE = 8
+PRIVE = re.compile(r"declar|priv[eé]|creditcard", re.I)  # bijschrift in Telegram: dit is privé betaald
 POSTBUS_ELKE = dt.timedelta(minutes=30)
 POSTBUS_DAGEN = 365
 POSTBUS_PER_RONDE = 10
@@ -170,6 +172,21 @@ def splitsen(c, sid, door="martijn"):
     return True
 
 
+def zet_prive(c, sid, aan, door="martijn"):
+    """Dit stuk is privé betaald (creditcard) en gaat in de declaratie, of juist niet. False als dat niet (meer) kan:
+    al geboekt, of het hoort bij een betaling van de zakelijke rekening."""
+    stuk = stukken.haal(c, sid)
+    if stuk["status"] in ("boeken", "geboekt", "controle") or (aan and (stuk["ref"] or "").startswith("bank:")):
+        return False
+    if stuk["prive_betaald"] == aan:
+        return True
+    c.execute("UPDATE adm_stukken SET prive_betaald = %s WHERE id = %s", (aan, sid))
+    stukken.log(c, sid, "privé betaald: naar de declaratie" if aan else "niet privé betaald: weer een gewone factuur", door)
+    if stuk["gelezen"]:
+        herzien(c, sid, telegram_melden=False)
+    return True
+
+
 def negeren(c, sid, door="martijn"):
     if not stukken.claim(c, sid, ("nieuw", "vraag", "klaar", "dubbel", "fout"), "genegeerd"):
         return False
@@ -197,6 +214,8 @@ def terugzetten(c, sid, door="martijn"):
 
 def boek(c, sid, door="martijn"):
     """Akkoord: boeken. Geeft de uitslag als tekst."""
+    if stukken.haal(c, sid)["prive_betaald"]:
+        return "Niet los geboekt: dit stuk is privé betaald en gaat mee in je declaratie."
     if not stukken.claim(c, sid, "klaar", "boeken"):
         stuk = stukken.haal(c, sid)
         return f"Niet geboekt: dit stuk staat op '{stukken.STATUS.get(stuk['status'], stuk['status'])}'."
@@ -265,6 +284,8 @@ def _slot(stuk):
         regels.append(f"\n❓ {e(stuk['vragen'][0]['vraag'])}")
         if len(stuk["vragen"]) > 1:
             regels.append(f"<i>(nog {len(stuk['vragen']) - 1} vraag erna)</i>")
+    elif status == "klaar" and stuk["prive_betaald"]:
+        regels.append("\n💳 Privé betaald: staat klaar voor je declaratie.")
     elif status == "klaar":
         regels.append("\nKlopt dit? Dan boek ik het in Exact.")
     elif status in ("geboekt", "controle"):
@@ -288,6 +309,9 @@ def knoppen(stuk):
         if tik:
             rijen = [[(o["label"][:60], f"adm:{stuk['id']}:{vraag['id']}:{i}")] for i, o in enumerate(vraag.get("opties") or [])]
         return rijen + [[("📄 Bekijken en zelf kiezen", link)]]
+    if stuk["status"] == "klaar" and stuk["prive_betaald"]:
+        rij = [("💳 Naar mijn declaratie", f"https://{config.PORTAL_HOST}/administratie/declaraties")]
+        return [rij, [("🗑 Niet declareren", f"adm:{stuk['id']}:neg")]] if tik else [rij]
     if stuk["status"] == "klaar":
         if tik:
             return [[("✅ Boeken", f"adm:{stuk['id']}:boek"), ("🗑 Niet boeken", f"adm:{stuk['id']}:neg")], [("✏️ Aanpassen", link)]]
@@ -364,9 +388,12 @@ def op_bestand(bot, bericht):
                                            notitie=bericht.get("caption") or "")
         except stukken.StukFout as e:
             return str(e)
+        prive = bool(PRIVE.search(bericht.get("caption") or "")) and zet_prive(c, sid, True, "telegram")
     if not nieuw:
         return f"Dit bestand had ik al (stuk {sid}). Zie {stukken.link(sid)}"
     op_achtergrond()
+    if prive:
+        return "💳 Ontvangen voor je declaratie. Ik lees hem uit en laat het weten als ik iets moet vragen."
     return "📥 Ontvangen. Ik lees hem uit en kom terug met een voorstel of een vraag."
 
 

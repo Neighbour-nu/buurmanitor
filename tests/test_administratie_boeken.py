@@ -223,10 +223,10 @@ def exact(klant, monkeypatch):
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "exact_stam", "exact_regels",
+        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "adm_declaratie", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
-        c.execute("DELETE FROM instellingen WHERE sleutel = 'adm_postbus_laatst'")
+        c.execute("DELETE FROM instellingen WHERE sleutel IN ('adm_postbus_laatst', 'adm_declarant')")
         api.bewaar(c, {"toegang": "toegang-1", "refresh": "ververs-1", "tot": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=9)},
                    D, "Neighbour Holding B.V.", "Martijn Buurman")
         for soort, rijen in STAM.items():
@@ -1032,6 +1032,113 @@ def test_aangifte_invullen(klant, exact):
         assert not c.execute("SELECT 1 FROM adm_btw_ingediend WHERE maand = 11").fetchone()
         c.execute("DELETE FROM btw_petra WHERE jaar = 2026")
         c.execute("DELETE FROM adm_btw_ingediend")
+
+
+def _bon(naam, totaal, tarief=21, datum=None, **meer):
+    btw_ = (Decimal(totaal) * tarief / (100 + tarief)).quantize(Decimal("0.01"))
+    return {"soort": "inkoop", "tegenpartij": {"naam": naam, "land": "NL"}, "totaal": str(totaal), "factuurdatum": datum, "omschrijving": f"Aankoop {naam}",
+            "btw_regels": [{"tarief": tarief, "grondslag": str(Decimal(totaal) - btw_), "btw": str(btw_)}], "al_betaald": True,
+            "rekeningen": [{"code": "4600", "reden": ""}], **meer}
+
+
+def test_declaratie(klant, exact, monkeypatch):
+    """Privé betaald: bonnen met vragen, een bon in dollars, één boeking per maand, en de uitbetaling herkennen."""
+    from app.exact import declaratie, stukken, uitlezen as lees, verwerken  # pylint: disable=import-outside-toplevel
+    vandaag = dt.date.today()
+    dag = vandaag.replace(day=1).isoformat()
+    bonnen = {b"bol": _bon("Bol", "60.50", datum=dag), b"groot": _bon("Webshop", "242.00", datum=dag, op_naam_van="M. Buurman"),
+              b"usd": _bon("Tool Inc", "50.00", 0, dag, valuta="USD"), b"eten": _bon("Bistro", "109.00", 9, dag, bijzonder="representatie"),
+              b"retour": _bon("Bol", "12.10", datum=dag, creditnota=True), b"eten2": _bon("Bistro", "54.50", 9, dag, bijzonder="representatie")}
+    bonnen[b"usd"]["tegenpartij"]["land"] = "US"
+
+    def lezen(_c2, stuk, _schema=""):
+        g = lees.normaliseer(bonnen[bytes(stuk["data"])])
+        return g, lees.controleren(g)
+    monkeypatch.setattr(lees, "lezen", lezen)
+
+    def upload(*namen):
+        return klant.post("/administratie/declaraties", headers=FORM, follow_redirects=False,
+                          files=[("bestanden", (f"{n.decode()}.jpg", n, "image/jpeg")) for n in namen])
+
+    def ids(c):
+        return {bytes(r["data"]): r["id"] for r in c.execute("SELECT id, data FROM adm_stukken")}
+    assert "5 bonnen ontvangen" in urllib.parse.unquote_plus(upload(b"bol", b"groot", b"usd", b"eten", b"retour").headers["location"])
+    with _c() as c:
+        verwerken.ronde(c)
+        i = ids(c)
+        vragen = {k: [v["id"] for v in _stuk(c, sid)["vragen"]] for k, sid in i.items()}
+        assert vragen[b"bol"] == ["rekening"]  # geen vraag over de relatie
+        assert vragen[b"groot"] == ["op_naam", "rekening"] and "eur" in vragen[b"usd"] and "buitenland" in vragen[b"usd"] and "bijzonder" in vragen[b"eten"]
+        assert "boven" not in verwerken.boek(c, i[b"bol"]) and _stuk(c, i[b"bol"])["status"] == "vraag"
+        for k in (b"bol", b"groot", b"usd", b"eten", b"retour"):
+            verwerken.antwoord(c, i[k], "rekening", "4600")
+        verwerken.antwoord(c, i[b"groot"], "op_naam", "bruto")
+        verwerken.antwoord(c, i[b"eten"], "bijzonder", "representatie")
+        verwerken.antwoord(c, i[b"usd"], "buitenland", "0")
+        assert _stuk(c, i[b"usd"])["status"] == "vraag"
+        assert "privé betaald" in verwerken.boek(c, i[b"bol"]) and not exact.posts
+    klant.post(f"/administratie/stuk/{i[b'usd']}/afgeschreven", headers=FORM, data={"eur": "46,20"})
+    klant.post(f"/administratie/stuk/{i[b'eten']}/afgeschreven", headers=FORM, data={"eur": "115"})  # met fooi
+    with _c() as c:
+        assert _stuk(c, i[b"usd"])["status"] == "klaar" and _stuk(c, i[b"eten"])["vragen"][0]["id"] == "verschil"
+        assert verwerken.verschil(c, i[b"eten"], "fooi") and _stuk(c, i[b"eten"])["status"] == "klaar"
+        m = declaratie.open_(c)[0]
+        assert m["totaal"] == Decimal("451.60") and m["btw"] == Decimal("8.40") and not m["wacht"]  # 60,50 + 242 + 46,20 + 115 - 12,10
+    assert "Kies één keer" in klant.get("/administratie/declaraties", headers=KOP).text
+    pad = f"/administratie/declaraties/{m['jaar']}/{m['maand']}/boeken"
+
+    def post(p, **data):
+        return urllib.parse.unquote_plus(klant.post(p, headers=FORM, data=data, follow_redirects=False).headers["location"])
+    assert "Kies eerst" in post(pad, totaal="451.60")
+    assert "Vastgelegd" in post("/administratie/declaraties/relatie", relatie="nieuw", naam="M.J.H. Buurman (declaraties)")
+    assert exact.posts[-1] == ("crm/Accounts", {"Name": "M.J.H. Buurman (declaraties)", "Country": "NL", "IsSupplier": True})
+    exact.posts.clear()
+    assert "intussen veranderd" in post(pad, totaal="400.00") and not exact.posts
+    pagina = klant.get("/administratie/declaraties", headers=KOP).text
+    assert "Akkoord: declaratie van € 451,60 boeken" in pagina
+    assert "privé betaald" in klant.get(f"/administratie/stuk/{i[b'bol']}", headers=KOP).text
+
+    # geen antwoord van Exact: niet dubbel, de bonnen blijven vast en opnieuw proberen lukt
+    exact.onzeker = True
+    assert "Niet geboekt" in post(pad, totaal="451.60")
+    with _c() as c:
+        d = declaratie.eerdere(c)[0]
+        assert d["status"] == "fout" and d["vast"] and _stuk(c, i[b"bol"])["status"] == "boeken" and declaratie.open_(c) == []
+    exact.onzeker = False
+    exact.posts.clear()
+    assert "Geboekt in Exact" in post(f"/administratie/declaraties/{d['id']}/opnieuw")
+    assert [p for p, _ in exact.posts] == ["purchaseentry/PurchaseEntries"]  # document en bijlagen stonden er al
+    body, nummer = exact.posts[-1][1], f"DECL-{m['jaar']}-{m['maand']:02d}"
+    assert body["YourRef"] == nummer and body["Supplier"] == "cccccccc-0000-0000-0000-000000000009" and len(body["PurchaseEntryLines"]) == 6
+    assert round(sum(r["AmountFC"] + (r.get("VATAmountFC") or 0 if r["VATCode"] == "2" else 0) for r in body["PurchaseEntryLines"]), 2) == 451.60
+    assert body["PurchaseEntryLines"][0]["Description"].startswith("Bol: Aankoop") and any(r["AmountFC"] < 0 for r in body["PurchaseEntryLines"])
+    assert "al geboekt" in post(f"/administratie/declaraties/{d['id']}/opnieuw") and len(exact.entries) == 1
+    with _c() as c:
+        d = declaratie.eerdere(c)[0]
+        assert d["status"] == "geboekt" and d["bonnen"] == 5 and len(d["bijlagen"]) == 6 and not d["betaald"], d["fout"]
+        assert _stuk(c, i[b"bol"])["status"] == "geboekt" and _stuk(c, i[b"bol"])["exact_boekstuk"] == d["boekstuk"]
+    # een tweede bon van dezelfde leveranciers: onthouden zonder relatie, en de btw op eten blijft niet aftrekbaar
+    upload(b"eten2")
+    with _c() as c:
+        verwerken.ronde(c)
+        s = _stuk(c, ids(c)[b"eten2"])
+        assert s["status"] == "klaar", s["vragen"]
+        m2 = declaratie.open_(c)[0]
+        assert (m2["totaal"], m2["btw"]) == (Decimal("54.50"), 0)
+        assert "Geboekt" in declaratie.boek(c, m2["jaar"], m2["maand"], m2["totaal"])
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES
+            ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}')""")
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                     VALUES ('00000000-0000-0000-0055-000000000001', '00000000-0000-0000-0054-000000000001', %s, '24', 1, 1, '11004', %s, -451.60)""",
+                  (vandaag, f"M Buurman {nummer.lower()}"))
+        betaald = {x["nummer"]: bool(x["betaald"]) for x in declaratie.eerdere(c)}
+        assert betaald == {nummer: True, f"{nummer}-2": False}
+        # al geboekt: kan niet meer van kenmerk wisselen
+        assert not verwerken.zet_prive(c, i[b"bol"], False)
+    pagina = klant.get("/administratie/declaraties", headers=KOP).text
+    assert "nog overmaken" in pagina and "betaald</span> op" in pagina
+    assert declaratie.maand_van(dt.date(2026, 10, 5), (2026, 12)) == (2026, 12) and declaratie.boekdatum(2026, 11, dt.date(2026, 12, 23)) == dt.date(2026, 11, 30)
+    assert stukken.STATUS["geboekt"] and declaratie.boekdatum(2026, 12, dt.date(2026, 12, 23)) == dt.date(2026, 12, 23)
 
 
 def _aangifte_pdf(regels, tijdvak="01-11-2026 t/m 30-11-2026", kop="Verzonden: Btw aangifte", naam="Neighbour Holding B.V."):

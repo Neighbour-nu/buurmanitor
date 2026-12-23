@@ -306,9 +306,12 @@ def controles(c, jaar, maand, cijfers):
              "/administratie/betalingen")
     if len(ontbreekt) > 10:
         meld(f"En nog {len(ontbreekt) - 10} betalingen zonder factuur.", "/administratie/betalingen")
-    for s in c.execute("""SELECT id, naam, status, gelezen->'tegenpartij'->>'naam' AS wie, gelezen->>'factuurdatum' AS datum FROM adm_stukken
+    for s in c.execute("""SELECT id, naam, status, prive_betaald, gelezen->'tegenpartij'->>'naam' AS wie, gelezen->>'factuurdatum' AS datum FROM adm_stukken
                           WHERE status = ANY(%s) ORDER BY id""", (list(stukken.OPEN),)).fetchall():
         if not s["datum"] or s["datum"][:10] <= eind.isoformat():
+            if s["prive_betaald"]:
+                meld(f"Bon van {s['wie'] or s['naam']} zit nog niet in een geboekte declaratie.", "/administratie/declaraties")
+                continue
             meld(f"Stuk {s['id']} ({s['wie'] or s['naam']}): {stukken.STATUS.get(s['status'], s['status'])}.", f"/administratie/stuk/{s['id']}")
     for u in stripe_boeken.verrijk(c, stripe.overzicht(c, [])):
         dag = dt.date.fromisoformat(u["boeking"]["datum"]) if u.get("boeking") else u["aankomst"]

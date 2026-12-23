@@ -80,7 +80,8 @@ def haal(c, sid, met_data=False):
 
 
 KOLOMMEN = ("id", "bron", "ref", "hash", "naam", "mime", "data", "notitie", "ontvangen", "status", "gelezen", "voorstel", "vragen",
-            "waarschuwingen", "fout", "exact_document", "exact_entry", "exact_boekstuk", "telegram_bericht", "geboekt", "bijgewerkt")
+            "waarschuwingen", "fout", "exact_document", "exact_entry", "exact_boekstuk", "telegram_bericht", "geboekt", "bijgewerkt", "prive_betaald",
+            "declaratie_id")
 
 
 def bewaar(c, sid, **velden):
@@ -118,7 +119,7 @@ def logboek(c, sid=None, aantal=100):
 
 def lijst(c, welke="open", aantal=200):
     statussen = list(OPEN) if welke == "open" else list(STATUS)
-    return c.execute("""SELECT id, bron, naam, mime, ontvangen, status, gelezen, voorstel, vragen, fout, exact_boekstuk, geboekt
+    return c.execute("""SELECT id, bron, naam, mime, ontvangen, status, gelezen, voorstel, vragen, fout, exact_boekstuk, geboekt, prive_betaald
                         FROM adm_stukken WHERE status = ANY(%s) ORDER BY (status = 'vraag') DESC, (status = 'klaar') DESC, ontvangen DESC
                         LIMIT %s""", (statussen, aantal)).fetchall()
 

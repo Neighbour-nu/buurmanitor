@@ -166,7 +166,8 @@ def terugkijken(c, pad, entry_id, v):
 def leren(c, v):
     """Wat er geboekt is, onthouden voor deze relatie (gaat de volgende keer voor Petra's patroon)."""
     rel = v.get("relatie") or {}
-    if not rel.get("id") or not v.get("rekening"):
+    onthoud = v.get("leer_id") or rel.get("id")
+    if not onthoud or not v.get("rekening"):
         return
     a = v.get("antwoorden") or {}
     codes = {"alles": a["buitenland"]} if a.get("buitenland") and a["buitenland"] not in ("0", "negeren") else \
@@ -177,7 +178,7 @@ def leren(c, v):
     c.execute("""INSERT INTO adm_regels (relatie, naam, soort, rekening, codes, posten) VALUES (%s, %s, %s, %s, %s, %s)
                  ON CONFLICT (relatie) DO UPDATE SET naam = EXCLUDED.naam, soort = EXCLUDED.soort, rekening = EXCLUDED.rekening,
                    codes = EXCLUDED.codes, posten = adm_regels.posten || EXCLUDED.posten, bijgewerkt = now()""",
-              (rel["id"], rel.get("naam") or "", v["soort"], v["rekening"], json.dumps(codes), json.dumps(posten)))
+              (onthoud, rel.get("naam") or "", v["soort"], v["rekening"], json.dumps(codes), json.dumps(posten)))
 
 
 def boeken(c, sid, door="martijn"):

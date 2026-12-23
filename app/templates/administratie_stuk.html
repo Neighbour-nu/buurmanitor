@@ -82,6 +82,22 @@
     {% endfor %}
     {% endif %}
 
+    {% if s.status not in ('boeken', 'geboekt', 'controle') and not (s.ref or '').startswith('bank:') %}
+    <form method="post" action="/administratie/stuk/{{ s.id }}/prive" class="knoppenrij">
+      <input type="hidden" name="aan" value="{{ '0' if s.prive_betaald else '1' }}">
+      {% if s.prive_betaald %}<span><span class="label groen">privé betaald</span> gaat mee in je <a href="/administratie/declaraties">declaratie</a></span>
+      <button class="knop" type="submit">Toch niet privé betaald</button>
+      {% else %}<button class="knop" type="submit">Privé betaald: naar mijn declaratie</button>{% endif %}
+    </form>
+    {% if s.prive_betaald and g %}
+    <form method="post" action="/administratie/stuk/{{ s.id }}/afgeschreven" class="knoppenrij">
+      <label>Afgeschreven van je creditcard, in euro
+        <input type="text" name="eur" inputmode="decimal" size="9" value="{{ (v.antwoorden or {}).eur or '' }}" placeholder="{{ g.totaal if (g.valuta or 'EUR') == 'EUR' else '' }}"></label>
+      <button class="knop" type="submit">Opslaan</button>
+      <span class="noot">Alleen nodig bij vreemde valuta, of als je meer betaalde dan op de bon staat (fooi).</span>
+    </form>{% endif %}
+    {% endif %}
+
     {% if v and s.status not in ('nieuw',) %}
     <h2>Boekingsvoorstel</h2>
     {% set vast = s.status in ('boeken', 'geboekt', 'controle') %}
@@ -95,11 +111,12 @@
       <p><label>Soort <select name="soort" {{ 'disabled' if vast }}>
         <option value="inkoop" {{ 'selected' if v.soort == 'inkoop' }}>inkoop (dagboek {{ v.dagboek if v.soort == 'inkoop' else '60' }})</option>
         <option value="verkoop" {{ 'selected' if v.soort == 'verkoop' }}>verkoop</option></select></label></p>
+      {% if s.prive_betaald %}<p>Leverancier: <b>{{ rel.naam or tp.naam }}</b> <span class="noot">(wordt geboekt op jouw declaratie)</span></p>{% else %}
       <p><label>Relatie <select name="relatie" {{ 'disabled' if vast }}>
         {% if not rel %}<option value="">kies...</option>{% endif %}
         <option value="nieuw" {{ 'selected' if rel.nieuw }}>Nieuwe relatie aanmaken: {{ tp.naam }}</option>
         {% for r in relaties %}<option value="{{ r.id }}" {{ 'selected' if rel.id == r.id }}>{{ r.naam }} ({{ r.code }})</option>{% endfor %}
-      </select></label></p>
+      </select></label></p>{% endif %}
       <p><label>Rekening <select name="rekening" {{ 'disabled' if vast }}>
         {% if not v.rekening %}<option value="">kies...</option>{% endif %}
         {% for r in rekeningen %}<option value="{{ r.code }}" {{ 'selected' if v.rekening == r.code }}>{{ r.code }} {{ r.naam }}{{ ' (balans)' if r.balans }}</option>{% endfor %}
@@ -170,7 +187,9 @@
     {% endif %}
 
     <div class="knoppenrij">
-      {% if s.status == 'klaar' %}
+      {% if s.status == 'klaar' and s.prive_betaald %}
+        <a class="knop vol" href="/administratie/declaraties">Staat klaar: naar mijn declaratie</a>
+      {% elif s.status == 'klaar' %}
         <a class="knop vol" href="#akkoord">Bekijk wat er in Exact gebeurt en geef akkoord</a>
       {% endif %}
       {% if s.status in ('nieuw', 'vraag', 'klaar', 'dubbel', 'fout') %}
@@ -195,7 +214,7 @@
   </section>
 </div>
 
-{% if voorbeeld %}
+{% if voorbeeld and not s.prive_betaald %}
 <section class="kaart" id="akkoord">
   <h2>Dit gebeurt er in Exact als je akkoord geeft</h2>
   <ol>{% for st in voorbeeld.stappen %}<li>{{ st }}</li>{% endfor %}</ol>

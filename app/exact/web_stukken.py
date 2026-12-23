@@ -100,7 +100,7 @@ def stuk(request: Request, sid: int, melding: str = "", fout: str = ""):
         regel = c.execute("SELECT * FROM adm_regels WHERE relatie = %s", (rel_id,)).fetchone() if rel_id else None
         log = stukken.logboek(c, sid, 50)
         voorbeeld = boeken.voorbeeld(c, sid) if s["status"] in ("klaar", "vraag", "fout") else None
-        aanvulling = exact_relatie.voorstel(c, s) if s["gelezen"] else None
+        aanvulling = exact_relatie.voorstel(c, s) if s["gelezen"] and not s["prive_betaald"] else None
         dubbel_nr = ((s["voorstel"] or {}).get("dubbel") or {}).get("boekstuk")
         links = api.boeking_links(c, [s["exact_boekstuk"], dubbel_nr],
                                   {s["exact_boekstuk"]: s["exact_entry"]} if s["exact_entry"] and s["exact_boekstuk"] else None)

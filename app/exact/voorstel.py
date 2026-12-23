@@ -10,6 +10,7 @@ Bij twijfel altijd een vraag: buitenland, representatie, privé, bedragen die ni
 """
 import datetime as dt
 import re
+import uuid
 from collections import Counter
 from decimal import Decimal
 
@@ -261,6 +262,36 @@ def verschil_keuze(gg, opties, keuze):
 
 # ---------------------------------------------------------------- het voorstel
 
+def prive_betaald(c, stuk_id):
+    """Betaalde Martijn dit stuk privé (creditcard)? Dan gaat het in zijn declaratie, niet als losse factuur van de leverancier."""
+    r = c.execute("SELECT prive_betaald FROM adm_stukken WHERE id = %s", (stuk_id,)).fetchone()
+    return bool(r and r["prive_betaald"])
+
+
+def leer_id(naam):
+    """Een vast id om rekening en btw te onthouden voor een leverancier die niet als relatie in Exact staat. Pure functie."""
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, "buurmanitor-leverancier-" + naam_sleutel(naam)))
+
+
+def ander_bonnetje(c, stuk_id, g):
+    """Dezelfde aankoop al eens gedeclareerd: zelfde leverancier, datum en bedrag (en nummer, als dat er is)."""
+    return c.execute("""SELECT id FROM adm_stukken WHERE id <> %s AND prive_betaald AND status NOT IN ('genegeerd', 'dubbel')
+                        AND lower(gelezen->'tegenpartij'->>'naam') = lower(%s) AND gelezen->>'factuurdatum' = %s
+                        AND (gelezen->>'totaal')::numeric = %s AND coalesce(gelezen->>'factuurnummer', '') = %s ORDER BY id LIMIT 1""",
+                     (stuk_id, g["tegenpartij"]["naam"], g["factuurdatum"], g["totaal"], g["factuurnummer"])).fetchone()
+
+
+def in_euro(g, eur):
+    """De bedragen van een bon in vreemde valuta omgerekend naar wat er in euro is afgeschreven. Pure functie."""
+    som = sum((r["grondslag"] + r["btw"] for r in g["btw_regels"]), NUL)
+    if not som:
+        return dict(g, valuta="EUR", totaal=eur, btw_regels=[{"tarief": 0, "grondslag": eur, "btw": NUL}])
+    regels = [dict(r, grondslag=(r["grondslag"] * eur / som).quantize(Decimal("0.01")), btw=(r["btw"] * eur / som).quantize(Decimal("0.01")))
+              for r in g["btw_regels"]]
+    regels[-1]["grondslag"] += eur - sum((r["grondslag"] + r["btw"] for r in regels), NUL)
+    return dict(g, valuta="EUR", totaal=eur, btw_regels=regels, posten=[])
+
+
 def _optie(label, waarde, uitleg=""):
     o = {"label": label, "waarde": waarde}
     if uitleg:
@@ -283,6 +314,22 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
         g["totaal"] = sum((r["grondslag"] + r["btw"] for r in g["btw_regels"]), NUL)
         controles = [w for w in controles if "tellen niet op" not in w and "klopt niet" not in w and "Geen totaal" not in w]
     vragen, notities = [], []
+    declaratie = prive_betaald(c, stuk_id)
+    afgeschreven = None  # wat er in euro van de creditcard ging, als Martijn dat invulde
+    if declaratie:
+        from .uitlezen import bedrag as _lees_bedrag  # pylint: disable=import-outside-toplevel
+        afgeschreven = _lees_bedrag(a.get("eur")) if a.get("eur") else None
+        controles = [w for w in controles if "op naam van" not in w and "niet in euro" not in w]
+        if g["soort"] == "verkoop":
+            g = dict(g, soort="inkoop")
+        if g["valuta"] not in ("", "EUR"):
+            if hand.get("regels"):
+                g = dict(g, valuta="EUR")
+            elif afgeschreven:
+                g, afgeschreven = in_euro(g, afgeschreven), None
+            else:
+                vragen.append({"id": "eur", "vraag": f"Deze bon is in {g['valuta']}. Hoeveel euro is er van je creditcard afgeschreven? Vul dat in bij Afgeschreven.",
+                               "opties": [], "kiezen": True})
 
     if a.get("soort") in ("inkoop", "verkoop"):
         soort = a["soort"]
@@ -305,6 +352,8 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
         relatie = {"id": None, "code": "", "naam": tp.get("naam") or "", "nieuw": True}
     elif keuze and keuze in gg.relaties:
         relatie = _rel(keuze, gg.relaties[keuze])
+    elif not relatie and declaratie:  # de schuld is aan Martijn: de leverancier hoeft geen relatie te zijn
+        relatie = {"id": None, "code": "", "naam": tp.get("naam") or "", "nieuw": False}
     elif not relatie:
         wie = "klant" if soort == "verkoop" else "leverancier"
         opties = [_optie(f"Is {k['naam']} ({k['code']})", k["id"]) for k in kandidaten]
@@ -315,6 +364,12 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
         relatie.setdefault("nieuw", False)
         relatie["gegevens"] = {k: tp.get(k) or "" for k in ("naam", "btw_nummer", "kvk", "iban", "land", "email", "adres", "postcode", "plaats")}
     voorstel["relatie"] = relatie
+    if declaratie:
+        voorstel["leer_id"] = relatie.get("id") or leer_id(relatie.get("naam"))
+        ander = ander_bonnetje(c, stuk_id, g) if g["totaal"] is not None and a.get("dubbel") != "toch" else None
+        if ander:
+            vragen.append({"id": "dubbel", "vraag": f"Deze aankoop lijkt al gedeclareerd (stuk {ander['id']}): zelfde leverancier, datum en bedrag. Is het dezelfde?",
+                           "opties": [_optie("Ja, niet nog eens declareren", "negeren"), _optie("Nee, wel declareren", "toch")]})
 
     # dubbel
     if relatie and relatie.get("id") and a.get("dubbel") != "toch":
@@ -331,6 +386,8 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
 
     # het bedrag van de betaling: een verschil wordt hieronder een eigen vraag, geen algemene waarschuwing
     bet = betaald(c, stuk_id, soort) if g["valuta"] in ("", "EUR", None) and not g["creditnota"] and g["btw_regels"] else None
+    if declaratie:
+        bet = afgeschreven if g["btw_regels"] and not g["creditnota"] else None
     if bet is not None:
         controles = [w for w in controles if VERSCHIL_WAARSCHUWING not in w]
 
@@ -341,8 +398,10 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
                        "opties": [_optie("Toch boeken zoals gelezen", "toch"), _optie("Niet boeken", "negeren")]})
 
     regel_rel = gg.regels.get(str((relatie or {}).get("id"))) if relatie and relatie.get("id") else None
+    if declaratie:
+        regel_rel = gg.regels.get(voorstel["leer_id"])
     pat, pat_n = patroon(c, gg, (relatie or {}).get("code"), soort) if relatie and relatie.get("code") else ([], 0)
-    voorstel["automatisch"] = bool(regel_rel and regel_rel["automatisch"])
+    voorstel["automatisch"] = bool(regel_rel and regel_rel["automatisch"]) and not declaratie
 
     # btw-behandeling: buitenland en bijzondere kosten
     behandeling = None  # None, of ('code', code) voor alle regels, of ('bruto', code) (geen aftrek: btw in de kosten)
@@ -367,6 +426,8 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
 
     bijz = g.get("bijzonder") if g.get("bijzonder") != "buitenland_btw" else None
     rekening_vast = ""
+    if bijz == "representatie" and regel_rel and {k for k in (regel_rel["codes"] or {}) if str(k).isdigit()} == {"0"} and not behandeling:
+        behandeling = ("bruto", gg.code_voor(0, soort))  # bij deze relatie koos Martijn eerder: btw niet aftrekbaar
     if bijz and not regel_rel:
         keuze_b = a.get("bijzonder")
         if keuze_b == "representatie":
@@ -380,8 +441,23 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
                       "boete": "een boete"}[bijz]
             vragen.append({"id": "bijzonder", "vraag": f"Dit lijkt {uitleg} ({g['omschrijving'] or tp.get('naam')}). Hoe boek ik het?",
                            "opties": [_optie("Zakelijk, gewoon als kosten", "zakelijk"),
-                                      _optie("Representatie: btw niet aftrekbaar", "representatie"),
-                                      _optie("Privé: via de rekening-courant", "prive"), _optie("Niet boeken", "negeren")]})
+                                      _optie("Representatie: btw niet aftrekbaar", "representatie")]
+                           + ([_optie("Privé: niet declareren", "negeren")] if declaratie else
+                              [_optie("Privé: via de rekening-courant", "prive"), _optie("Niet boeken", "negeren")])})
+
+    # boven 100 euro is de btw alleen aftrekbaar met een factuur op naam van de bv; een kassabon tot en met 100 euro is genoeg
+    if declaratie and not behandeling and any(r["btw"] for r in g["btw_regels"]) and tp.get("land") in ("", "NL"):
+        som = sum((r["grondslag"] + r["btw"] for r in g["btw_regels"]), NUL)
+        if som > 100 and not any(w in (g.get("op_naam_van") or "").casefold() for w in ("neighbour", "zerohero")):
+            if a.get("op_naam") == "bruto":
+                behandeling = ("bruto", gg.code_voor(0, soort))
+                voorstel["redenen"].append("De factuur staat niet op naam van Neighbour Holding: de btw zit in de kosten.")
+            elif a.get("op_naam") != "aftrek":
+                wie = f"op naam van {g['op_naam_van']}" if g.get("op_naam_van") else "zonder naam van de koper"
+                vragen.append({"id": "op_naam", "vraag": f"Deze factuur is hoger dan € 100 en staat {wie}. De btw is alleen aftrekbaar als hij op naam van "
+                               "Neighbour Holding staat. Wat doe ik?",
+                               "opties": [_optie("Btw niet aftrekken, alles als kosten", "bruto"),
+                                          _optie("Hij staat wel op naam van de bv: btw aftrekken", "aftrek"), _optie("Niet declareren", "negeren")]})
 
     # rekening
     rekening, waarom = hand.get("rekening") or rekening_vast, "door jou gekozen" if hand.get("rekening") else ""
@@ -470,6 +546,8 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
     verschil = bet - sum((r["grondslag"] + r["btw"] for r in regels), NUL) if bet is not None else NUL
     if verschil:
         opties = verschil_opties(gg, soort, verschil, rekening)
+        if declaratie:
+            opties.pop("prive", None)
         keuze = a.get("verschil") or ""
         gekozen = verschil_keuze(gg, opties, keuze)
         voorstel["verschil"] = {"bedrag": verschil, "betaald": bet, "keuze": keuze if gekozen else "", "naam": gekozen[0] if gekozen else "",
@@ -496,7 +574,7 @@ def maken(c, stuk_id, g, antwoorden=None, controles=(), gg=None):
                        "opties": [], "kiezen": True})
 
     # wat al beantwoord is (ook via het scherm), telt niet meer als vraag
-    vragen = [v for v in vragen if v["id"] not in a]
-    if any(a.get(k) == "negeren" for k in ("soort", "relatie", "dubbel", "controle", "buitenland", "bijzonder", "verschil")):
+    vragen = [v for v in vragen if v["id"] not in a or v["id"] == "eur"]  # eur: staat er alleen als het bedrag ontbreekt
+    if any(a.get(k) == "negeren" for k in ("soort", "relatie", "dubbel", "controle", "buitenland", "bijzonder", "verschil", "op_naam")):
         voorstel["negeren"] = True
     return voorstel, vragen

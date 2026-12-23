@@ -1065,6 +1065,24 @@ MIGRATIES = [
         van_jaar int,
         van_maand int,
         moment timestamptz NOT NULL DEFAULT now())""",
+    # Zakelijke aankopen die Martijn privé betaalde (creditcard). Eén declaratie is één inkoopboeking op zijn eigen relatie, met
+    # alle bonnen erbij; hij maakt dan één bedrag over. status: bezig, geboekt, controle of fout.
+    """CREATE TABLE IF NOT EXISTS adm_declaratie (
+        id serial PRIMARY KEY,
+        nummer text NOT NULL UNIQUE,
+        jaar int NOT NULL,
+        maand int NOT NULL,
+        status text NOT NULL DEFAULT 'bezig',
+        totaal numeric(14,2) NOT NULL DEFAULT 0,
+        voorstel jsonb NOT NULL DEFAULT '{}',
+        document uuid,
+        bijlagen jsonb NOT NULL DEFAULT '[]',
+        entry uuid,
+        boekstuk int,
+        fout text NOT NULL DEFAULT '',
+        moment timestamptz NOT NULL DEFAULT now())""",
+    "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS prive_betaald boolean NOT NULL DEFAULT false",
+    "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS declaratie_id int REFERENCES adm_declaratie(id) ON DELETE SET NULL",
     # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.
     "ALTER TABLE adm_stukken DROP CONSTRAINT IF EXISTS adm_stukken_bron_check",
     # Facturen in Google Drive: wat Buurmanitor erin las, om ze aan betalingen zonder factuur te koppelen.
