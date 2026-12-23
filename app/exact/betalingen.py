@@ -196,6 +196,8 @@ def al_als_kosten(c, regel_id):
     factuur in het inkoopboek, dan staan de kosten er twee keer."""
     gg = vs.Gegevens(c)
     r = next(iter(ophalen.bank_regels(c, regel_id)), None)
+    if any(str(gg.rekeningen.get(k, {}).get("Type")) == "22" for k in (r or {}).get("tegen") or []):
+        return []  # gesplitst: de factuur via crediteuren en de rest (fooi) op kosten, dus niet dubbel
     return [(k, gg.rekening_naam(k)) for k in (r or {}).get("tegen") or [] if gg.is_resultaat(k)
             and gg.rekeningen[k].get("BalanceType") != "B" and not any(w in gg.rekening_naam(k).casefold() for w in ophalen.ONBESTEMD)]
 

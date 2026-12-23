@@ -219,9 +219,9 @@ def bank_open(c, alleen_id=None):
     soorten = {str(r["sleutel"]).strip(): (str(r["type"] or ""), (r["naam"] or "").casefold()) for r in c.execute(
         "SELECT sleutel, gegevens->>'Type' AS type, gegevens->>'Description' AS naam FROM exact_stam WHERE soort = 'rekening'")}
     dagboeken = {r["sleutel"] for r in c.execute("SELECT sleutel FROM exact_stam WHERE soort = 'dagboek' AND gegevens->>'Type' IN ('12', '16')")}
-    posten = {}
+    posten, bekend = {}, False  # bekend: de lijst is opgehaald. Staat er dan geen bankpost meer in, dan is alles afgeletterd
     for r in c.execute("SELECT gegevens FROM exact_stam WHERE soort IN ('open_inkoop', 'open_verkoop')"):
-        p = r["gegevens"]
+        p, bekend = r["gegevens"], True
         if str(p.get("JournalCode") or "").strip() in dagboeken:
             posten.setdefault(str(p.get("EntryNumber")), []).append((abs(Decimal(str(p.get("Amount") or 0))), (p.get("Description") or "").strip()))
 
@@ -233,7 +233,7 @@ def bank_open(c, alleen_id=None):
             return True
         if not any(soort in ("20", "22") for soort, _ in tegen):
             return False
-        if posten:
+        if bekend:
             bedrag, oms = abs(Decimal(str(r["bedrag"] or 0))), (r["omschrijving"] or "").strip()
             return any(abs(b - bedrag) < Decimal("0.01") or (o and oms.startswith(o[:40])) for b, o in posten.get(str(r["boekstuk"]), []))
         return not r["tegen_factuur"]

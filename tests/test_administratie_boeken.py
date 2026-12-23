@@ -674,7 +674,16 @@ def test_bankregel_open_of_verwerkt(klant, exact):
         per_naam = {v: k for k, v in ids.items()}
         assert betalingen.betaling(c, per_naam["parkeren"]) is None and betalingen.betaling(c, per_naam["vodafone"])["bedrag"] < 0
         assert betalingen.al_als_kosten(c, per_naam["parkeren2"]) == [("4600", "Software")] and betalingen.al_als_kosten(c, per_naam["prive"]) == []
-        # zonder bankposten in de openstaande lijst: dan telt het factuurnummer op de regel
+        # een betaling met fooi: deels crediteuren, deels kosten. Dat is niet dubbel
+        regel("1600", 229.75, "Restaurant met fooi")
+        regel("4600", 10.25, "Restaurant met fooi")
+        fooi = regel("11004", -240, "Restaurant met fooi")
+        assert betalingen.al_als_kosten(c, fooi) == [] and betalingen.betaling(c, fooi) is None
+        c.execute("DELETE FROM exact_regels WHERE omschrijving = 'Restaurant met fooi'")
+        # de lijst is opgehaald en er staat geen enkele bankpost meer open: dan is ook een betaling van twee facturen klaar
+        c.execute("""UPDATE exact_stam SET gegevens = gegevens || '{"JournalCode": "60"}' WHERE soort = 'open_inkoop'""")
+        assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"onbekend", "los", "kruis"}
+        # zonder openstaande lijst: dan telt het factuurnummer op de regel
         c.execute("DELETE FROM exact_stam WHERE soort = 'open_inkoop'")
         c.execute("UPDATE exact_regels SET factuurnummer = 26600284 WHERE omschrijving = 'ExactOnlineNL'")
         assert {ids[str(r["id"])] for r in ophalen.bank_open(c)} == {"vodafone", "onbekend", "los", "kruis"}
