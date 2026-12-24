@@ -222,7 +222,6 @@ def exact(klant, monkeypatch):
     from app.exact import boeken, verwerken  # pylint: disable=import-outside-toplevel
     monkeypatch.setattr(verwerken, "op_achtergrond", lambda: None)
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
-    vandaag = dt.datetime.now(dt.timezone.utc).date()
     with _c() as c:
         for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "adm_declaratie", "exact_stam", "exact_regels",
                   "exact_koppeling"):
@@ -237,7 +236,7 @@ def exact(klant, monkeypatch):
         # zo boekte Petra KPN: twee keer op 4500 met code 2 (21% exclusief)
         for i, (entry, ref) in enumerate([(1, "F2026-0901"), (2, "F2026-1001")]):
             eid = f"00000000-0000-0000-0001-{entry:012d}"
-            datum = vandaag - dt.timedelta(days=60 - 30 * i)
+            datum = dt.date(2026, 10 + i, 1)  # vast: de testfactuur is van 1 december
             for regel, (rek, bedrag, code) in enumerate([("1600", -121, ""), ("4500", 100, "2"), ("1500", 21, "")], 1):
                 c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, relatie_code,
                              relatie_naam, bedrag, btw_code, uw_ref) VALUES (%s, %s, %s, %s, %s, '60', %s, %s, %s, '100', 'KPN B.V.', %s, %s, %s)""",
@@ -1732,3 +1731,91 @@ def test_betalen_qr_leesbaar():
     segno.make(inhoud, error="m", micro=False, encoding="utf-8").save(b, kind="png", scale=8, border=4)
     beeld = cv2.imdecode(numpy.frombuffer(b.getvalue(), numpy.uint8), cv2.IMREAD_GRAYSCALE)
     assert cv2.QRCodeDetector().detectAndDecode(beeld)[0] == inhoud
+
+
+def test_autos_berekening():
+    """Dezelfde uitkomst als Petra's tabblad (naar dagen), en de regels van de Belastingdienst: 1,5%, het maximum en de kilometers."""
+    from app.exact import autos  # pylint: disable=import-outside-toplevel
+
+    def auto(**k):
+        return {"waarde": Decimal(75441), "soort": "lease", "btw_aanschaf": Decimal(0), "van": dt.date(2024, 2, 6), "tot": None, "manier": "forfait",
+                "km_totaal": None, "km_prive": None, "btw_kosten": None, "bijdrage": Decimal(0)} | k
+    r = autos.bereken(auto(), 2024)
+    assert (r["btw"], r["dagen"], r["omzet"]) == (1836, 330, 0)  # Petra over 2024
+    assert autos.bereken(auto(waarde=Decimal(41104), van=dt.date(2020, 1, 1), tot=dt.date(2024, 2, 5)), 2024)["btw"] == 109  # Petra: Mercedes
+    assert autos.bereken(auto(), 2026)["btw"] == 2036 and autos.bereken(auto(), 2023)["btw"] == 0
+    assert autos.bereken(auto(van=dt.date(2022, 5, 1)), 2026)["percentage"] == Decimal("2.7")
+    assert autos.bereken(auto(van=dt.date(2021, 5, 1)), 2026)["btw"] == 1131  # later dan vier jaar: 1,5%
+    assert autos.bereken(auto(soort="marge"), 2026)["percentage"] == Decimal("1.5")
+    # voorbeeld van de Belastingdienst: 2,7% van 75.000 is 2.025, verlaagd tot 1.365
+    r = autos.bereken(auto(waarde=Decimal(75000), btw_kosten=Decimal(1365)), 2026)
+    assert r["btw"] == 1365 and "verlaagd" in r["uitleg"]
+    r = autos.bereken(auto(soort="koop", btw_aanschaf=Decimal(5000), btw_kosten=Decimal(500)), 2026)
+    assert r["btw"] == 1500
+    r = autos.bereken(auto(manier="werkelijk", km_totaal=30000, km_prive=6000, btw_kosten=Decimal(3200)), 2026)
+    assert r["btw"] == 640 and r["omzet"] == Decimal("3047.62")
+    assert len(autos.bereken(auto(manier="werkelijk"), 2026)["mist"]) == 2 and autos.bereken(auto(waarde=None), 2026)["mist"]
+    assert autos.bereken(auto(manier="geen"), 2026)["btw"] == 0 and autos.bereken(auto(bijdrage=Decimal(12100)), 2026)["let_op"][0].startswith("De btw over")
+    assert [autos.netjes(autos.kenteken(x)) for x in ("x-891-tx", "S921JH", "12abcd", "GKK 89 B")] == ["X-891-TX", "S-921-JH", "12-AB-CD", "GKK-89-B"]
+
+
+def test_autos_in_aangifte(klant, exact, monkeypatch):
+    from app.exact import aangifte, autos  # pylint: disable=import-outside-toplevel
+    gevraagd = []
+
+    def rdw(verzoek, timeout):  # noqa: ARG001
+        gevraagd.append(verzoek.full_url)
+        if "X891TX" in verzoek.full_url:
+            return json.dumps([{"kenteken": "X891TX", "merk": "BMW", "handelsbenaming": "I4 EDRIVE40", "catalogusprijs": "75441",
+                                "datum_eerste_toelating": "20240206", "datum_eerste_tenaamstelling_in_nederland": "20240206"}]).encode()
+        if "ZZ999Z" in verzoek.full_url:
+            return b"[]"
+        raise urllib.error.URLError("weg")
+    monkeypatch.setattr(autos, "_open", rdw)
+    with _c() as c:
+        c.execute("DELETE FROM adm_auto")
+        c.execute("UPDATE exact_stam SET gegevens = jsonb_set(gegevens, '{Description}', '\"Brandstofkosten auto''s\"') WHERE soort = 'rekening' AND sleutel = '4600'")
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, relatie_naam, bedrag, btw_bedrag, btw_code)
+                     VALUES ('00000000-0000-0000-0077-000000000001', '00000000-0000-0000-0077-000000000002', '2026-05-01', 2026, 5, '60', 1, 1, '4600', 'Leasebaas', 10000, 2100, '2')""")
+    pad = "/administratie/autos/2026"
+
+    def post(deel, **data):
+        r = klant.post(pad + deel, headers=FORM, data=data, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        return urllib.parse.unquote_plus(r.headers["location"])
+    assert klant.get("/administratie/autos", headers=KOP, follow_redirects=False).status_code == 303
+    assert "vak 1d" in klant.get("/administratie/aangifte/2026/12", headers=KOP).text and "nog geen auto" in klant.get(pad, headers=KOP).text
+    assert "eerst je auto" in post("/meenemen")
+    assert "RDW opgehaald" in post("/nieuw", kenteken="x-891-tx") and "staat er al" in post("/nieuw", kenteken="X891TX")
+    assert "kent dit kenteken niet" in post("/nieuw", kenteken="ZZ-999-Z") and "antwoordt nu niet" in post("/nieuw", kenteken="S-921-JH")
+    assert "Vul een kenteken" in post("/nieuw", kenteken="?")
+    with _c() as c:
+        ids = {r["kenteken"]: r["id"] for r in c.execute("SELECT id, kenteken FROM adm_auto")}
+    assert "mist nog" in post("/meenemen")
+    post(f"/{ids['ZZ999Z']}/weg")
+    basis = {"naam": "Skoda Kamiq", "bestuurder": "Brigit", "waarde": "33.781,00", "soort": "lease", "manier": "forfait", "van": "2022-06-01"}
+    assert "geen datum" in post(f"/{ids['S921JH']}", **(basis | {"van": "x"})) and "einddatum" in post(f"/{ids['S921JH']}", **(basis | {"tot": "2021-01-01"}))
+    assert "Opgeslagen" in post(f"/{ids['S921JH']}", **basis)
+    pagina = klant.get(pad, headers=KOP).text
+    assert "€ 2036" in pagina and "€ 912" in pagina and "€ 2948" in pagina and "Leasebaas" in pagina and "minder btw op autokosten" in pagina
+    waar = post("/meenemen")
+    assert waar.startswith("/administratie/aangifte/2026/12?") and "€ 2948" in waar
+    dec = klant.get("/administratie/aangifte/2026/12", headers=KOP).text
+    assert 'data-kopie="2948"' in dec and "X-891-TX" in dec and "staat er nog niet in" not in dec
+    with _c() as c:
+        assert autos.controle(c, 2026) is None and autos.stand(c, 2026) == "klopt"
+    # gewijzigd na het meenemen: melden, en opnieuw meenemen telt niet dubbel
+    post(f"/{ids['S921JH']}", **(basis | {"tot": "2026-06-30"}))
+    assert "opnieuw mee" in klant.get("/administratie/aangifte/2026/12", headers=KOP).text
+    post("/meenemen")
+    with _c() as c:
+        assert [e["btw"] for e in aangifte.extras(c, 2026, 12)] == [Decimal(2036), Decimal(452)]
+        aangifte.voeg_toe(c, 2026, 12, "1d", Decimal(0), Decimal(10), "zelf")
+        assert "dubbel" in autos.controle(c, 2026)
+        aangifte.indienen(c, 2026, 12)
+    assert "al vastgelegd" in post("/meenemen") and "ingediende aangifte" in post(f"/{ids['X891TX']}/weg")
+    assert "vastgelegd" in klant.get(pad, headers=KOP).text and len(autos.kenteken("")) == 0
+    with _c() as c:
+        c.execute("DELETE FROM adm_aangifte")
+        c.execute("DELETE FROM adm_aangifte_extra")
+        c.execute("DELETE FROM adm_auto")

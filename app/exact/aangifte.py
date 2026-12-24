@@ -331,8 +331,11 @@ def controles(c, jaar, maand, cijfers):
                  f"/administratie/btw/{jaar}/{maand}")
     else:
         meld("In Exact staan nog geen boekingen met btw in deze maand.")
-    if maand == 12 and not any(e["rubriek"] == "1d" for e in extras(c, jaar, maand)):
-        meld("Laatste aangifte van het jaar: vul bij 1d de btw over privégebruik van de auto's van de zaak in. Vraag Wilfried het bedrag.")
+    if maand == 12:
+        from . import autos  # pylint: disable=import-outside-toplevel  (autos gebruikt deze module)
+        tekst = autos.controle(c, jaar)
+        if tekst:
+            meld(tekst, f"/administratie/autos/{jaar}")
     if cijfers["3b"]["omzet"]:
         meld("Bij 3b staat een bedrag: doe ook de opgaaf ICP.")
     if _vorige(jaar, maand) > betalingen.periode(c)["laatst"]:

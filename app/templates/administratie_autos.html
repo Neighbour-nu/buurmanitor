@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block titel %}Privégebruik auto's {{ a.jaar }} · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<style>
+  .autovelden { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 16px; margin: 10px 0; }
+  .autovelden label { display: block; font-size: 14px; }
+  .autovelden input, .autovelden select { display: block; width: 100%; box-sizing: border-box; margin-top: 3px; }
+  .uitkomst { font-size: 18px; }
+</style>
+<section class="kopregel">
+  <div>
+    <h1>Privégebruik auto's {{ a.jaar }}</h1>
+    <p class="motto">Rijd je privé in een auto van de zaak, dan betaal je daar één keer per jaar btw over: vak 1d in de aangifte over december.</p>
+  </div>
+</section>
+<p><a href="/administratie/aangifte/{{ a.jaar }}/12">Btw-aangifte december {{ a.jaar }}</a> · <a href="/administratie/autos/{{ a.jaar - 1 }}">{{ a.jaar - 1 }}</a> · <a href="/administratie/autos/{{ a.jaar + 1 }}">{{ a.jaar + 1 }}</a></p>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+{% for x in a.autos %}
+<section class="kaart" id="auto{{ x.id }}">
+  <h2>{{ x.naam or 'Auto' }} <span class="noot">{{ x.plaat }}{% if x.bestuurder %} · {{ x.bestuurder }}{% endif %}</span></h2>
+  {% if x.r.mist %}<p class="item urgent">Vul nog in: {{ x.r.mist | join(', ') }}.</p>
+  {% else %}<p class="uitkomst"><b>€ {{ x.r.btw }}</b> <span class="noot">{{ x.r.uitleg }}</span></p>{% endif %}
+  {% for t in x.r.let_op %}<p class="item urgent">{{ t }}</p>{% endfor %}
+  {% if not a.ingediend %}
+  <form method="post" action="/administratie/autos/{{ a.jaar }}/{{ x.id }}">
+    <div class="autovelden">
+      <label>Auto <input type="text" name="naam" value="{{ x.naam }}" maxlength="80"></label>
+      <label>Wie rijdt erin <input type="text" name="bestuurder" value="{{ x.bestuurder }}" maxlength="80"></label>
+      <label>Cataloguswaarde (met btw en bpm) <input type="text" inputmode="decimal" name="waarde" value="{{ ('%.2f' | format(x.waarde)).replace('.', ',') if x.waarde is not none else '' }}"></label>
+      <label>In gebruik sinds <input type="date" name="van" value="{{ x.van or '' }}"></label>
+      <label>Tot en met (leeg: nog steeds) <input type="date" name="tot" value="{{ x.tot or '' }}"></label>
+      <label>Lease of gekocht <select name="soort">{% for k, n in soorten.items() %}<option value="{{ k }}"{% if k == x.soort %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+      <label>Privégebruik in {{ a.jaar }} <select name="manier">{% for k, n in manieren.items() %}<option value="{{ k }}"{% if k == x.manier %} selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+    </div>
+    <details{% if x.manier == 'werkelijk' or x.soort == 'koop' or x.bijdrage or x.btw_kosten is not none %} open{% endif %}><summary>Alleen invullen als het speelt</summary>
+      <div class="autovelden">
+        <label>Kilometers in {{ a.jaar }}, totaal <input type="text" inputmode="numeric" name="km_totaal" value="{{ x.km_totaal if x.km_totaal is not none else '' }}"></label>
+        <label>Waarvan privé en woon-werk <input type="text" inputmode="numeric" name="km_prive" value="{{ x.km_prive if x.km_prive is not none else '' }}"></label>
+        <label>Afgetrokken btw op deze auto in {{ a.jaar }} <input type="text" inputmode="decimal" name="btw_kosten" value="{{ ('%.2f' | format(x.btw_kosten)).replace('.', ',') if x.btw_kosten is not none else '' }}"></label>
+        <label>Eigen bijdrage van de bestuurder in {{ a.jaar }} <input type="text" inputmode="decimal" name="bijdrage" value="{{ ('%.2f' | format(x.bijdrage)).replace('.', ',') if x.bijdrage else '' }}"></label>
+        <label>Btw bij aankoop (alleen gekocht) <input type="text" inputmode="decimal" name="btw_aanschaf" value="{{ ('%.2f' | format(x.btw_aanschaf)).replace('.', ',') if x.btw_aanschaf else '' }}"></label>
+      </div>
+      <p class="noot">Kilometers: alleen met een sluitende administratie. Afgetrokken btw: je betaalt nooit meer dan je dit jaar voor de auto hebt afgetrokken.</p>
+    </details>
+    <p><button class="knop" type="submit">Opslaan</button></p>
+  </form>
+  <details><summary>Deze auto hoort hier niet</summary>
+    <p class="noot">Heb je hem ingeleverd? Vul dan bij Tot en met de datum in, dan telt hij alleen die dagen mee.</p>
+    <form method="post" action="/administratie/autos/{{ a.jaar }}/{{ x.id }}/weg"><button class="knop klein" type="submit">Weghalen</button></form></details>
+  {% endif %}
+</section>
+{% else %}
+<p class="item">Er staan nog geen auto's in. Voeg ze hieronder toe met het kenteken.</p>
+{% endfor %}
+
+{% if not a.ingediend %}
+<section class="kaart" id="nieuw">
+  <h2>Auto toevoegen</h2>
+  <p class="noot">Buurmanitor haalt het merk, de cataloguswaarde en de datum op bij de RDW.</p>
+  <form method="post" action="/administratie/autos/{{ a.jaar }}/nieuw" class="knoppenrij">
+    <input type="text" name="kenteken" placeholder="kenteken" aria-label="Kenteken" maxlength="12" required>
+    <button class="knop" type="submit">Toevoegen</button>
+  </form>
+</section>
+{% endif %}
+
+{% if a.autos %}
+<section class="kaart" id="aangifte">
+  <h2>In de aangifte</h2>
+  <p class="uitkomst">Samen <b>€ {{ a.totaal }}</b> bij vak 1d.</p>
+  {% if a.ingediend %}<p><span class="label groen">ingediend</span> De aangifte over december {{ a.jaar }} is vastgelegd.</p>
+  {% else %}
+  {% if a.stand == 'klopt' %}<p><span class="label groen">staat in de aangifte</span></p>
+  {% elif a.stand == 'anders' %}<p class="item urgent">De gegevens zijn gewijzigd nadat je ze meenam. Neem ze opnieuw mee.</p>{% endif %}
+  {% if a.compleet and a.stand != 'klopt' %}
+  <form method="post" action="/administratie/autos/{{ a.jaar }}/meenemen"><button class="knop vol" type="submit">Gegevens kloppen: zet in de aangifte van december</button></form>{% endif %}
+  {% endif %}
+  {% if a.kosten %}
+  <h3>Afgetrokken btw op autokosten in {{ a.jaar }}</h3>
+  {% if a.kosten_totaal < a.totaal %}<p class="item urgent">Je hebt dit jaar minder btw op autokosten afgetrokken dan je hier zou betalen. Meer dan je hebt afgetrokken hoeft niet: vul per auto de afgetrokken btw in.</p>{% endif %}
+  <table class="tabel">
+    <tr><th>Leverancier in Exact</th><th class="getal">Btw</th></tr>
+    {% for k in a.kosten %}<tr><td>{{ k.naam }}</td><td class="getal">{{ euro(k.btw) }}</td></tr>{% endfor %}
+    <tr><th>Totaal</th><th class="getal">{{ euro(a.kosten_totaal) }}</th></tr>
+  </table>
+  <p class="noot">Per auto geldt: je betaalt niet meer dan je voor die auto hebt afgetrokken.</p>
+  {% endif %}
+  <p class="noot">Buurmanitor boekt dit niet in Exact. ZAAM doet dat bij de jaarafsluiting.</p>
+</section>
+{% endif %}
+{% endblock %}

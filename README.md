@@ -200,6 +200,11 @@ die de Belastingdienst na het verzenden geeft, kan worden geüpload (op Administ
 maand en de bedragen eruit, controleert of ze optellen, meldt wat anders is dan verwacht en bewaart de pdf. Buurmanitor
 verstuurt zelf niets naar de Belastingdienst.
 
+Administratie > Privégebruik auto's (`app/exact/autos.py`, tabellen `adm_auto` en `adm_auto_jaar`) rekent de btw over privégebruik van
+de auto's van de zaak uit voor vak 1d in de aangifte over december: 2,7% of 1,5% van de cataloguswaarde naar dagen, of het werkelijke
+gebruik bij een kilometeradministratie, met de afgetrokken btw als maximum. Een auto toevoegen gaat op kenteken; de gegevens komen uit
+de open data van de RDW. Pas na een klik staan de bedragen in `adm_aangifte_extra`. ZAAM boekt ze in Exact bij de jaarafsluiting.
+
 ### Een factuur betalen
 
 Bij een inkoopfactuur die nog niet betaald is, staat de knop "Betalen met je bankapp" (`app/exact/betalen.py`). Het scherm toont een

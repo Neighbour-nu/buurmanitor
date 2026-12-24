@@ -63,6 +63,7 @@
   <form method="post" action="/administratie/aangifte/pdf" enctype="multipart/form-data" class="knoppenrij">
     <input type="file" name="bestand" accept=".pdf,application/pdf" aria-label="Pdf van de verzonden aangifte">
     <button class="knop" type="submit">Ingediende aangifte inlezen</button>
+    <a class="knop" href="/administratie/autos">Privégebruik auto's</a>
   </form>
   {% for m in vergelijking %}
   <details class="btwmaand"{% if not m.ingediend %} open{% endif %}>

@@ -4,7 +4,7 @@
 {% set deel = 'declaraties' if pad.startswith('/administratie/declaraties') or (s is defined and s and s.prive_betaald)
   else 'stukken' if pad.startswith('/administratie/stuk') else 'betalingen' if pad.startswith('/administratie/betaling')
   else 'debiteuren' if pad.startswith('/administratie/debiteuren') else 'stripe' if pad.startswith('/administratie/stripe')
-  else 'btw' if pad.startswith(('/administratie/aangifte', '/administratie/btw')) else 'toewijzing' if pad.startswith('/administratie/toewijzing') else 'overzicht' %}
+  else 'btw' if pad.startswith(('/administratie/aangifte', '/administratie/btw', '/administratie/autos')) else 'toewijzing' if pad.startswith('/administratie/toewijzing') else 'overzicht' %}
 <nav class="admmenu" aria-label="Administratie">
   {% for sleutel, adres, naam, titel, icoon in [
     ('overzicht', '/administratie', 'Overzicht', 'Koppelingen, btw per maand en bankregels', '<path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'),

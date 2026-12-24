@@ -1065,6 +1065,29 @@ MIGRATIES = [
         van_jaar int,
         van_maand int,
         moment timestamptz NOT NULL DEFAULT now())""",
+    # Auto's van de zaak, voor de btw over privégebruik in de laatste aangifte van het jaar (vak 1d). Per jaar staat in adm_auto_jaar
+    # hoe er gerekend wordt; extra regels met auto_id komen daaruit.
+    """CREATE TABLE IF NOT EXISTS adm_auto (
+        id serial PRIMARY KEY,
+        kenteken text NOT NULL UNIQUE,
+        naam text NOT NULL DEFAULT '',
+        bestuurder text NOT NULL DEFAULT '',
+        waarde numeric(14,2),
+        soort text NOT NULL DEFAULT 'lease',
+        btw_aanschaf numeric(14,2) NOT NULL DEFAULT 0,
+        van date,
+        tot date,
+        moment timestamptz NOT NULL DEFAULT now())""",
+    """CREATE TABLE IF NOT EXISTS adm_auto_jaar (
+        auto_id int NOT NULL REFERENCES adm_auto(id) ON DELETE CASCADE,
+        jaar int NOT NULL,
+        manier text NOT NULL DEFAULT 'forfait',
+        km_totaal int,
+        km_prive int,
+        btw_kosten numeric(14,2),
+        bijdrage numeric(14,2) NOT NULL DEFAULT 0,
+        PRIMARY KEY (auto_id, jaar))""",
+    "ALTER TABLE adm_aangifte_extra ADD COLUMN IF NOT EXISTS auto_id int REFERENCES adm_auto(id) ON DELETE CASCADE",
     # Zakelijke aankopen die Martijn privé betaalde (creditcard). Eén declaratie is één inkoopboeking op zijn eigen relatie, met
     # alle bonnen erbij; hij maakt dan één bedrag over. status: bezig, geboekt, controle of fout.
     """CREATE TABLE IF NOT EXISTS adm_declaratie (

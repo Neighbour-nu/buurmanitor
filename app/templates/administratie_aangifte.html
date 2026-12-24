@@ -17,7 +17,7 @@
       {% else %}Neem deze bedragen over bij Mijn Belastingdienst Zakelijk. Uiterlijk <b>{{ a.uiterlijk.strftime('%d-%m-%Y') }}</b> indienen.{% endif %}</p>
   </div>
 </section>
-<p><a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a></p>
+<p><a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a>{% if a.maand == 12 %} · <a href="/administratie/autos/{{ a.jaar }}">Privégebruik auto's {{ a.jaar }}</a>{% endif %}</p>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 
@@ -81,14 +81,14 @@
   <h3>Bovenop de boekingen van {{ a.naam }}</h3>
   <table class="tabel">
     <tr><th>Vak</th><th>Waarom</th><th class="getal">Omzet</th><th class="getal">Btw</th><th></th></tr>
-    {% for e in a.extras %}<tr><td>{{ e.rubriek }}</td><td>{{ e.omschrijving }}</td><td class="getal">{{ euro(e.omzet) }}</td><td class="getal">{{ euro(e.btw) }}</td>
+    {% for e in a.extras %}<tr><td>{{ e.rubriek }}</td><td>{{ e.omschrijving }}{% if e.auto_id %} <a href="/administratie/autos/{{ a.jaar }}#auto{{ e.auto_id }}">Aanpassen</a>{% endif %}</td><td class="getal">{{ euro(e.omzet) }}</td><td class="getal">{{ euro(e.btw) }}</td>
       <td>{% if not a.gedaan %}<form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/extra/{{ e.id }}/weg"><button class="knop klein" type="submit">Weghalen</button></form>{% endif %}</td></tr>{% endfor %}
   </table>
   {% endif %}
   {% if not a.gedaan %}
-  <details><summary>Zelf een bedrag toevoegen (bijvoorbeeld privégebruik auto)</summary>
+  <details><summary>Zelf een bedrag toevoegen</summary>
     <form method="post" action="/administratie/aangifte/{{ a.jaar }}/{{ a.maand }}/extra" class="knoppenrij">
-      <select name="rubriek" aria-label="Vak">{% for r in rubrieken %}<option value="{{ r }}"{% if r == '1d' %} selected{% endif %}>{{ r }} {{ namen[r] | truncate(45) }}</option>{% endfor %}</select>
+      <select name="rubriek" aria-label="Vak">{% for r in rubrieken %}<option value="{{ r }}">{{ r }} {{ namen[r] | truncate(45) }}</option>{% endfor %}</select>
       <input type="text" name="omzet" inputmode="decimal" placeholder="omzet" aria-label="Omzet" size="8">
       <input type="text" name="btw" inputmode="decimal" placeholder="btw" aria-label="Btw" size="8">
       <input type="text" name="omschrijving" placeholder="waar komt dit vandaan" aria-label="Omschrijving">
