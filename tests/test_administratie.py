@@ -367,3 +367,59 @@ def test_ingetrokken_toegang(klant, monkeypatch):
         assert "Koppelen met Exact" in api.koppeling(c)["fout"]
     r = klant.get("/administratie", headers=KOP)
     assert "Opnieuw koppelen" in r.text
+
+
+def test_bank_meekijken(klant, monkeypatch):
+    """Overdag elk uur kijken, en na 'Ophalen in Exact' elke minuut tot er iets nieuws is. Alleen lezen."""
+    from app.exact import bank  # pylint: disable=import-outside-toplevel
+    from app.kern import planner  # pylint: disable=import-outside-toplevel
+    nep = NepExact()
+    monkeypatch.setattr(api, "_open", nep)
+    monkeypatch.setattr(api, "_wacht_op_beurt", lambda: None)
+    wachten, rondes = [], []
+
+    def slaap(s):
+        wachten.append(s)
+        if len(wachten) == 3:  # na twee minuten heeft Exact een nieuwe betaling binnen
+            monkeypatch.setitem(globals(), "PAGINA2", PAGINA2 + [
+                _tl(16, 30, 8, 1, "24", "1100", 50, oms="Nieuwe betaling", nr=23), _tl(17, 31, 8, 2, "24", "2299", -50, oms="Nieuwe betaling", nr=23)])
+    monkeypatch.setattr(bank.time, "sleep", slaap)
+    echt = planner.draai
+    monkeypatch.setattr(planner, "draai", lambda *a, **k: rondes.append(echt(*a, **k)))
+    draden = []
+
+    class Draad:
+        def __init__(self, target, **_):
+            self.target = target
+
+        def start(self):
+            draden.append(self.target)
+    monkeypatch.setattr(bank.threading, "Thread", Draad)
+
+    r = klant.post("/administratie/bank-ophalen", headers=FORM, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == f"https://start.exactonline.nl/docs/MenuPortal.aspx?_Division_={D}"
+    klant.post("/administratie/bank-ophalen", headers=FORM, follow_redirects=False)
+    assert len(draden) == 1  # nog een klik start geen tweede
+    for pad in ("/administratie", "/administratie/betalingen"):
+        pagina = klant.get(pad, headers=KOP).text
+        assert "kijkt mee" in pagina and "Ophalen in Exact" in pagina and 'target="_blank"' in pagina
+    draden[0]()
+    assert wachten == [60] * 4 and [r.split(",")[0] for r in rondes] == ["0 nieuwe bankregels"] * 2 + ["1 nieuwe bankregels", "0 nieuwe bankregels"]
+    assert all(m == "GET" for m, p, _ in nep.verzoeken if p.startswith("/api/v1/"))
+    assert "kijkt mee" not in klant.get("/administratie", headers=KOP).text
+    with _c() as c:
+        monkeypatch.setattr(bank, "VAN", 0)
+        monkeypatch.setattr(bank, "TOT", 24)
+        assert "nieuwe bankregels" in bank.ronde(c)
+        monkeypatch.setattr(bank, "TOT", 0)
+        assert bank.ronde(c) == "'s nachts niet"
+
+        def stuk(*_a, **_k):
+            raise api.ExactFout("Exact is nu niet bereikbaar")
+        monkeypatch.setattr(bank.ophalen, "boekingen", stuk)
+        assert bank.kijk(c) == (0, "Exact: Exact is nu niet bereikbaar")
+        assert c.execute("SELECT fout FROM exact_koppeling").fetchone()["fout"] is None
+        k = c.execute("SELECT * FROM exact_koppeling").fetchone()
+        c.execute("DELETE FROM exact_koppeling")
+        assert "nog niet gekoppeld" in bank.kijk(c)[1] and k
+    assert "Koppel eerst" in urllib.parse.unquote_plus(klant.post("/administratie/bank-ophalen", headers=FORM, follow_redirects=False).headers["location"])

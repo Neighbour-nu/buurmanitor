@@ -1,0 +1,10 @@
+{# Nieuwe betalingen: Exact haalt ze bij de bank, Buurmanitor kijkt mee. Verwacht 'bankstand' (app/exact/bank.py: stand). #}
+{% if bankstand.gekoppeld %}
+<section class="kaart" id="bankophalen">
+  <h2>Nieuwe betalingen</h2>
+  <p class="noot">{% if bankstand.nieuwste %}Nieuwste betaling: {{ bankstand.nieuwste.strftime('%d-%m-%Y') }}. {% endif %}{% if bankstand.gekeken %}Laatst gekeken in Exact: {{ geleden(bankstand.gekeken) }}. {% endif %}Overdag kijkt Buurmanitor elk uur.</p>
+  {% if bankstand.tot %}<p><span class="label groen">kijkt mee</span> elke minuut, uiterlijk tot {{ bankstand.tot.strftime('%H:%M') }} uur. Ververs deze pagina om nieuwe betalingen te zien.</p>{% endif %}
+  <form method="post" action="/administratie/bank-ophalen" target="_blank"><button class="knop" type="submit">Ophalen in Exact</button></form>
+  <p class="noot">Exact opent in een nieuw tabblad. Klik daar bij je bankrekening op <b>Ophalen</b>. Dat laatste kan alleen jij: Exact laat het niet via de koppeling toe.</p>
+</section>
+{% endif %}

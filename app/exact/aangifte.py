@@ -294,7 +294,8 @@ def controles(c, jaar, maand, cijfers):
     def meld(tekst, link="", knop=""):
         uit.append({"tekst": tekst, "link": link, "knop": knop})
     taak = c.execute("SELECT laatst FROM taken WHERE naam = 'administratie'").fetchone()
-    laatst = taak["laatst"] if taak else None
+    k = c.execute("SELECT opgehaald FROM exact_koppeling WHERE id = 1").fetchone()  # ook overdag wordt er opgehaald (bank.py)
+    laatst = max((x for x in (taak and taak["laatst"], k and k["opgehaald"]) if x), default=None)
     geboekt = c.execute("SELECT max(geboekt) AS m FROM adm_stukken").fetchone()["m"]
     stripe_geboekt = c.execute("SELECT max(boek_moment) AS m FROM stripe_uitbetaling WHERE boek_status IN ('geboekt', 'controle')").fetchone()["m"]
     nieuwste = max((x for x in (geboekt, stripe_geboekt) if x), default=None)

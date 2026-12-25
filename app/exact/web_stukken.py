@@ -25,6 +25,7 @@ from . import (
     uitlezen,
     verwerken,
 )
+from . import bank as exact_bank
 from . import relatie as exact_relatie
 from . import voorstel as vs
 
@@ -328,8 +329,9 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
         drive_taak = c.execute("SELECT laatst, resultaat, fout FROM taken WHERE naam = 'administratie_drive'").fetchone()
         links = api.boeking_links(c, [(r.get("factuur") or {}).get("EntryNumber") or (r["stuk"] or {}).get("exact_boekstuk")
                                       for r in o["afletteren"]])
+        bankstand = exact_bank.stand(c)
     return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(
-        request, "administratie", o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout,
+        request, "administratie", bankstand=bankstand, o=o, start=start, bijgewerkt=bijgewerkt, status=stukken.STATUS, melding=melding, fout=fout,
         dubbel=dubbel, drive_inst=drive_inst, drive_tellers=drive_tellers, google=google, drive_taak=drive_taak, links=links, per=per,
         redenen=betalingen.REDENEN))
 

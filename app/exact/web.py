@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ..clara import kluis
 from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, betalingen, btw, ophalen, stukken
+from . import api, bank as exact_bank, betalingen, btw, ophalen, stukken
 
 router = APIRouter()
 MAX_EXCEL = 5 * 1024 * 1024
@@ -73,8 +73,9 @@ def administratie(request: Request, jaar: int = 0, alles: int = 0, melding: str 
         dagboeken = {s: g for s, g in btw.stam(c, "dagboek").items() if btw._int(g.get("Type")) in (12, 16)}  # pylint: disable=protected-access
         leveranciers = btw.leveranciers(c, jaar)
         codes = btw.codes_overzicht(c)
+        bankstand = exact_bank.stand(c)
     return templates.TemplateResponse(request, "administratie.html", ctx(
-        request, "administratie", k=k, taak=taak, t=tellers, jaar=jaar, alles=alles, start=start, maanden=maanden,
+        request, "administratie", bankstand=bankstand, k=k, taak=taak, t=tellers, jaar=jaar, alles=alles, start=start, maanden=maanden,
         vergelijking=vergelijking, bank=bank[:60], bank_aantal=len(bank),
         bank_ouder=len(bank_alle) - len(bank), dagboeken=dagboeken, leveranciers=leveranciers, codes=codes,
         ingesteld=api.ingesteld(), kluis_actief=kluis.actief(), mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(),
@@ -149,6 +150,18 @@ async def bijwerken(request: Request):
     controleer_herkomst(request)
     _op_achtergrond()
     return _terug(melding="Buurmanitor haalt nu op uit Exact en Mollie. Ververs de pagina over een minuut.")
+
+
+@router.post("/administratie/bank-ophalen")
+async def bank_ophalen(request: Request):
+    """Opent Exact, waar Martijn zelf op Ophalen klikt, en kijkt daarna elke minuut of de betalingen er zijn."""
+    controleer_herkomst(request)
+    with db.pool.connection() as c:
+        k = api.koppeling(c)
+    if not (k and k["divisie"]):
+        return _terug(fout="Koppel eerst met Exact.")
+    exact_bank.meekijken()
+    return RedirectResponse(exact_bank.exact_adres(k["divisie"]), status_code=303)
 
 
 @router.post("/administratie/petra")

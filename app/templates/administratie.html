@@ -54,6 +54,8 @@
     {% else %}<p class="noot">Nog niet opgehaald. Elke nacht om 04.45 uur, na het onderhoud van Exact.</p>{% endif %}
     <form method="post" action="/administratie/bijwerken"><button class="knop" type="submit">Nu bijwerken</button></form>
   </section>
+
+  {% include "_administratie_bank.html" %}
 </div>
 
 <section class="kaart" id="btw">

@@ -181,6 +181,10 @@ per maand na. Aangeleverde facturen boekt hij in Exact na akkoord (zie hieronder
 4. In de portal: Administratie > Koppelen met Exact, inloggen bij Exact. Daarna haalt Buurmanitor alles op;
    daarna elke nacht om 04.45 uur, of met de knop Nu bijwerken.
 
+Overdag (7 tot 22 uur) kijkt Buurmanitor elk uur of Exact nieuwe betalingen van de bank heeft (`app/exact/bank.py`, taak
+`administratie_bank`). De knop Ophalen bij een bankrekening in Exact zit niet in de API. De knop Ophalen in Exact in Buurmanitor opent
+daarom het beginscherm van Exact, waar Martijn zelf klikt; Buurmanitor kijkt dan hooguit een kwartier elke minuut mee.
+
 Tokens staan versleuteld in de database (kluis). Ophalen gaat via het sync-endpoint van Exact (alleen wat nieuw of
 gewijzigd is). Bankregels die nog op de tussenrekening van hun dagboek staan, zijn de regels die nog verwerkt moeten
 worden.

@@ -11,6 +11,8 @@
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 
+{% include "_administratie_bank.html" %}
+
 {% if dubbel %}
 <section class="kaart" id="dubbel">
   <h2>Mogelijk dubbel in de kosten ({{ dubbel | length }})</h2>
