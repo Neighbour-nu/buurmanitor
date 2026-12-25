@@ -1,6 +1,6 @@
 """De stroom van aangeleverde stukken: uitlezen, voorstel, vragen via Telegram en het scherm, en boeken na akkoord.
 
-- Elke twee minuten leest de planner nieuwe stukken uit (hooguit PER_RONDE per keer) en kijkt hij elk half uur in de
+- Elke twee minuten leest de planner nieuwe stukken uit tot er geen meer zijn, en kijkt hij elk half uur in de
   digitale postbus van Exact naar inkoopfacturen die nog niet geboekt zijn.
 - Heeft Buurmanitor een vraag, dan komt die in Telegram (met knoppen) en op het scherm. Staat het voorstel klaar,
   dan krijg je in Telegram het voorstel met 'Boeken' en 'Niet boeken'. Eén bericht per stuk, dat wordt bijgewerkt.
@@ -17,7 +17,8 @@ from ..kern import claude, config, db, planner, telegram
 from . import api, betalingen, boeken, ophalen, stukken, uitlezen
 from . import voorstel as vs
 
-PER_RONDE = 8
+PER_RONDE = 8  # daarna opnieuw kijken, zodat ook wat intussen binnenkwam meteen meegaat
+MAX_PER_KEER = 200
 PRIVE = re.compile(r"declar|priv[eé]|creditcard", re.I)  # bijschrift in Telegram: dit is privé betaald
 POSTBUS_ELKE = dt.timedelta(minutes=30)
 POSTBUS_DAGEN = 365
@@ -327,6 +328,8 @@ def melden(c, sid):
     if not bot.actief():
         return
     stuk = stukken.haal(c, sid)
+    if stuk["bundel"] and not stuk["telegram_bericht"]:  # een stapel krijgt één bericht samen
+        return
     if stuk["status"] == "nieuw" or (not stuk["telegram_bericht"] and stuk["status"] not in ("vraag", "klaar", "fout", "controle")):
         return
     try:
@@ -338,6 +341,22 @@ def melden(c, sid):
     except telegram.TelegramFout as e:
         if "not modified" not in str(e):
             stukken.log(c, sid, f"Telegram lukte niet: {e}")
+
+
+def bundels_melden(c):
+    """Is een stapel bonnen helemaal gelezen? Dan één bericht met de uitslag."""
+    for b in c.execute("""SELECT b.id, count(*) AS n, count(*) FILTER (WHERE s.status = 'klaar') AS klaar FROM adm_bundel b JOIN adm_stukken s ON s.bundel = b.id
+                          WHERE b.klaar AND b.gemeld IS NULL GROUP BY b.id HAVING count(*) FILTER (WHERE s.status = 'nieuw') = 0""").fetchall():
+        c.execute("UPDATE adm_bundel SET gemeld = now() WHERE id = %s", (b["id"],))
+        rest = b["n"] - b["klaar"]
+        bot = telegram.STANDAARD
+        if not bot.actief():
+            continue
+        try:
+            bot.stuur(f"💳 <b>{b['n']} bonnen gelezen</b>\n{b['klaar']} {'staat' if b['klaar'] == 1 else 'staan'} klaar voor je declaratie."
+                      + (f"\n❓ Bij {rest} heb ik je nog nodig." if rest else ""), [[("💳 Naar mijn declaratie", f"https://{config.PORTAL_HOST}/administratie/declaraties")]])
+        except telegram.TelegramFout as e:
+            stukken.log(c, None, f"Telegram lukte niet: {e}")
 
 
 def op_knop(data, _bericht):
@@ -466,10 +485,14 @@ def ronde(c):
         except api.ExactFout as e:
             uit.append(f"postbus: {e}")
     nieuw = [r["id"] for r in c.execute("SELECT id FROM adm_stukken WHERE status = 'nieuw' ORDER BY id LIMIT %s", (PER_RONDE,))]
-    if nieuw:
+    statussen = []
+    while nieuw and len(statussen) < MAX_PER_KEER:
         gg = vs.Gegevens(c)
-        statussen = [uitlezen_en_voorstellen(c, sid, gg) for sid in nieuw]
-        uit.append(f"{len(nieuw)} uitgelezen: " + ", ".join(f"{statussen.count(s)} {stukken.STATUS.get(s, s)}" for s in sorted(set(statussen))))
+        statussen += [uitlezen_en_voorstellen(c, sid, gg) for sid in nieuw]
+        nieuw = [r["id"] for r in c.execute("SELECT id FROM adm_stukken WHERE status = 'nieuw' ORDER BY id LIMIT %s", (PER_RONDE,))]
+    bundels_melden(c)
+    if statussen:
+        uit.append(f"{len(statussen)} uitgelezen: " + ", ".join(f"{statussen.count(s)} {stukken.STATUS.get(s, s)}" for s in sorted(set(statussen))))
     return "; ".join(uit) or "niets te doen"
 
 

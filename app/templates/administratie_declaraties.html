@@ -10,11 +10,19 @@
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 
+<style>
+  .stapel { display: block; border: 2px dashed var(--lijn); border-radius: 8px; padding: 16px; margin: 0 0 12px; cursor: pointer; }
+  .stapel.erop { border-color: currentColor; } .stapel input, .stapel span { display: block; margin-top: 10px; max-width: 100%; }
+  .bonvraag { border-top: 1px solid var(--lijn); padding: 14px 0; } .bonvraag p { margin: 4px 0 8px; } .bonvraag select { max-width: 260px; }
+</style>
 <div class="raster">
   <section class="kaart">
     <h2>Bonnen aanleveren</h2>
-    <form method="post" action="/administratie/declaraties" enctype="multipart/form-data">
-      <p><input type="file" name="bestanden" multiple accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,application/pdf,image/*" aria-label="Bonnen en facturen"></p>
+    <form method="post" action="/administratie/declaraties" enctype="multipart/form-data" id="bonnen">
+      <label class="stapel" id="stapel"><b>Sleep je bonnen hierheen</b> of kies ze zelf. Allemaal tegelijk mag, ook als zip.
+        <input type="file" name="bestanden" multiple accept=".pdf,.xml,.jpg,.jpeg,.png,.webp,.zip,application/pdf,image/*" aria-label="Bonnen en facturen">
+        <span class="noot" id="gekozen" aria-live="polite">Eén bestand per bon.</span></label>
+      <progress id="voortgang" max="1" value="0" hidden style="width:100%"></progress>
       <p><input type="text" name="notitie" placeholder="Opmerking (mag leeg), bijvoorbeeld: lunch met een spreker" aria-label="Opmerking" style="width:100%"></p>
       <button class="knop vol" type="submit">Uploaden</button>
     </form>
@@ -35,17 +43,43 @@
   </section>
 </div>
 
+{% if bezig %}<p class="item" id="bezig">Buurmanitor leest nog {{ bezig }} {{ 'bon' if bezig == 1 else 'bonnen' }}. Deze pagina ververst vanzelf.</p>{% endif %}
+
+{% if vragen %}
+<section class="kaart" id="vragen">
+  <h2>Hier heb ik je nodig ({{ vragen | length }})</h2>
+  {% for s in vragen %}
+  {% set g = s.gelezen or {} %}{% set q = (s.vragen or [none])[0] if s.status == 'vraag' else none %}
+  <div class="bonvraag">
+    <p><a href="/administratie/stuk/{{ s.id }}"><b>{{ (g.tegenpartij or {}).naam or s.naam }}</b></a> <span class="noot">{{ s.dag.strftime('%d-%m-%Y') }}{% if g.totaal %} · {{ euro(g.totaal) if g.valuta in ('', none, 'EUR') else g.valuta ~ ' ' ~ g.totaal }}{% endif %}{% if g.omschrijving %} · {{ g.omschrijving }}{% endif %}</span></p>
+    {% if q %}
+    <p>{{ q.vraag }}{% if s.vragen | length > 1 %} <span class="noot">(hierna nog {{ s.vragen | length - 1 }})</span>{% endif %}</p>
+    <form method="post" action="/administratie/declaraties/antwoord">
+      <input type="hidden" name="stuk" value="{{ s.id }}"><input type="hidden" name="vraag" value="{{ q.id }}">
+      {% if s.buren %}<p><label><input type="checkbox" name="ook" value="1"> Ook voor de {{ s.buren }} andere {{ 'bon' if s.buren == 1 else 'bonnen' }} van {{ g.tegenpartij.naam }} met deze vraag</label></p>{% endif %}
+      <div class="knoppenrij">
+        {% for o in q.opties or [] %}<button class="knop klein" type="submit" name="waarde" value="{{ o.waarde }}">{{ o.label }}</button>{% endfor %}
+        {% if q.id == 'eur' %}<input type="text" name="waarde" inputmode="decimal" size="8" placeholder="euro" aria-label="Afgeschreven in euro" required><button class="knop klein" type="submit">Opslaan</button>
+        {% elif not q.opties and q.id != 'rekening' %}<a class="knop klein" href="/administratie/stuk/{{ s.id }}">Bekijken en invullen</a>{% endif %}
+      </div>
+    </form>
+    {% if q.id == 'rekening' %}
+    <form method="post" action="/administratie/declaraties/antwoord" class="knoppenrij">
+      <input type="hidden" name="stuk" value="{{ s.id }}"><input type="hidden" name="vraag" value="rekening">
+      <select name="waarde" aria-label="Andere rekening" required><option value="">Andere rekening</option>{% for r in rekeningen %}<option value="{{ r.code }}">{{ r.code }} {{ r.naam }}</option>{% endfor %}</select>
+      {% if s.buren %}<label><input type="checkbox" name="ook" value="1"> ook de andere {{ s.buren }}</label>{% endif %}
+      <button class="knop klein" type="submit">Opslaan</button>
+    </form>{% endif %}
+    {% else %}<p>{{ s.fout or status.get(s.status, s.status) }} <a class="knop klein" href="/administratie/stuk/{{ s.id }}">Bekijken</a></p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
 {% for m in maanden %}
 <section class="kaart" id="m{{ m.jaar }}-{{ m.maand }}">
   <h2>{{ m.naam }}{% if m.loopt %} <span class="label">loopt nog</span>{% endif %}</h2>
-  {% if m.wacht %}
-  <h3>Hier moet je nog iets doen ({{ m.wacht | length }})</h3>
-  <table class="tabel">
-    {% for s in m.wacht %}<tr><td>{{ s.dag.strftime('%d-%m-%Y') }}</td><td><a href="/administratie/stuk/{{ s.id }}">{{ ((s.gelezen or {}).tegenpartij or {}).naam or s.naam }}</a></td>
-      <td class="noot">{% if s.vragen %}{{ s.vragen[0].vraag }}{% else %}{{ s.fout or status.get(s.status, s.status) }}{% endif %}</td>
-      <td>{% if s.status != 'nieuw' %}<a class="knop" href="/administratie/stuk/{{ s.id }}">Bekijken</a>{% endif %}</td></tr>{% endfor %}
-  </table>
-  {% endif %}
+  {% if m.wacht %}<p class="noot">{{ m.wacht | length }} {{ 'bon wacht' if m.wacht | length == 1 else 'bonnen wachten' }} nog op uitlezen of op je antwoord.</p>{% endif %}
   {% if m.klaar %}
   <h3>Staat klaar ({{ m.klaar | length }})</h3>
   <table class="tabel">
@@ -90,4 +124,52 @@
   </table>
 </section>
 {% endif %}
+<script>
+(function () {
+  var formulier = document.getElementById("bonnen"), veld = formulier.querySelector("input[type=file]"), vak = document.getElementById("stapel"),
+      tekst = document.getElementById("gekozen"), balk = document.getElementById("voortgang"), knop = formulier.querySelector("button"), bezig = false;
+  function toon() { var n = veld.files.length; tekst.textContent = n ? n + (n === 1 ? " bestand gekozen" : " bestanden gekozen") : "Eén bestand per bon."; }
+  veld.addEventListener("change", toon);
+  ["dragenter", "dragover"].forEach(function (s) { vak.addEventListener(s, function (e) { e.preventDefault(); vak.classList.add("erop"); }); });
+  ["dragleave", "drop"].forEach(function (s) { vak.addEventListener(s, function (e) { e.preventDefault(); vak.classList.remove("erop"); }); });
+  vak.addEventListener("drop", function (e) { if (!bezig && e.dataTransfer.files.length) { veld.files = e.dataTransfer.files; toon(); } });
+  formulier.addEventListener("submit", async function (e) {
+    var alle = Array.from(veld.files);
+    if (!alle.length || !window.fetch) return;
+    e.preventDefault();
+    if (bezig) return;
+    bezig = true; knop.disabled = true; balk.hidden = false; balk.max = alle.length;
+    // kleine porties: tot vijf bestanden of 20 MB per verzoek
+    var porties = [], nu = [], groot = 0;
+    alle.forEach(function (b) {
+      if (nu.length && (nu.length >= 5 || groot + b.size > 20e6)) { porties.push(nu); nu = []; groot = 0; }
+      nu.push(b); groot += b.size;
+    });
+    porties.push(nu);
+    var bundel = alle.length > {{ stapel }} ? Array.from(crypto.getRandomValues(new Uint8Array(12)), function (x) { return x.toString(16).padStart(2, "0"); }).join("") : "";
+    var nieuw = 0, al = 0, fouten = [], klaar = 0;
+    for (var i = 0; i < porties.length; i++) {
+      tekst.textContent = "Uploaden: " + klaar + " van " + alle.length;
+      var f = new FormData();
+      f.append("deel", "1"); f.append("bundel", bundel); f.append("notitie", formulier.notitie.value);
+      if (i === porties.length - 1) f.append("laatste", "1");
+      porties[i].forEach(function (b) { f.append("bestanden", b, b.name); });
+      try {
+        var r = await fetch(formulier.action, { method: "POST", body: f });
+        if (!r.ok) throw new Error();
+        var j = await r.json(); nieuw += j.nieuw; al += j.al; fouten = fouten.concat(j.fouten);
+      } catch (x) { fouten.push("Niet aangekomen: " + porties[i].map(function (b) { return b.name; }).join(", ") + ". Upload die opnieuw."); }
+      klaar += porties[i].length; balk.value = klaar;
+    }
+    var q = new URLSearchParams();
+    if (nieuw || al) q.set("melding", ((nieuw ? nieuw + (nieuw === 1 ? " bon" : " bonnen") + " ontvangen. " : "") + (al ? al + " had ik al." : "")).trim());
+    if (fouten.length) q.set("fout", fouten.slice(0, 8).join(" ") + (fouten.length > 8 ? " En nog " + (fouten.length - 8) + "." : ""));
+    location.href = "/administratie/declaraties?" + q;
+  });
+  if (document.getElementById("bezig")) setInterval(function () {
+    var a = document.activeElement, ingevuld = Array.from(document.querySelectorAll("#vragen input[type=checkbox]")).some(function (x) { return x.checked; });
+    if (!bezig && !veld.files.length && !formulier.notitie.value && !ingevuld && !(a && /INPUT|SELECT/.test(a.tagName))) location.replace("/administratie/declaraties" + location.hash);
+  }, 10000);
+})();
+</script>
 {% endblock %}

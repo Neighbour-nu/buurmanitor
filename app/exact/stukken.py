@@ -10,8 +10,10 @@ van Exact. Hetzelfde bestand komt er maar één keer in (op de inhoud). De statu
     elk moment: genegeerd (Martijn: niet boeken)
 """
 import hashlib
+import io
 import json
 import os
+import zipfile
 
 from ..kern import config
 
@@ -28,6 +30,7 @@ STATUS = {
 }
 OPEN = ("nieuw", "vraag", "klaar", "boeken", "fout", "controle")
 MAX_GROOTTE = 15 * 1024 * 1024
+ZIP_MAX, ZIP_TOTAAL = 200, 300 * 1024 * 1024
 BRONNEN = ("upload", "mail", "telegram", "postbus", "drive")
 SOORTEN = {".pdf": "application/pdf", ".xml": "application/xml", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
            ".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}
@@ -54,6 +57,19 @@ def bruikbaar(naam, mime=""):
     """Kan Buurmanitor dit uitlezen? pdf, e-factuur (xml) of een foto. Pure functie."""
     m = mime_van(naam, mime)
     return m in ("application/pdf", "application/xml") or m in ("image/jpeg", "image/png", "image/webp", "image/gif")
+
+
+def uitpakken(naam, data):
+    """De bruikbare bestanden in een zip: ([(naam, data)], aantal overgeslagen). StukFout als de zip niet te lezen is. Pure functie."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            items = [i for i in z.infolist() if not i.is_dir() and "__MACOSX" not in i.filename and not os.path.basename(i.filename).startswith(".")]
+            goed = [i for i in items if bruikbaar(i.filename) and i.file_size <= MAX_GROOTTE]
+            if len(goed) > ZIP_MAX or sum(i.file_size for i in goed) > ZIP_TOTAAL:
+                raise StukFout(f"{naam} is te groot om in één keer uit te pakken. Maak er kleinere zips van (hooguit {ZIP_MAX} bestanden).")
+            return [(os.path.basename(i.filename), z.read(i)) for i in goed], len(items) - len(goed)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, ValueError) as e:  # RuntimeError: met wachtwoord
+        raise StukFout(f"{naam} kan ik niet uitpakken. Is het een gewone zip zonder wachtwoord?") from e
 
 
 def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None):
@@ -92,7 +108,7 @@ def haal(c, sid, met_data=False):
 
 KOLOMMEN = ("id", "bron", "ref", "hash", "naam", "mime", "data", "notitie", "ontvangen", "status", "gelezen", "voorstel", "vragen",
             "waarschuwingen", "fout", "exact_document", "exact_entry", "exact_boekstuk", "telegram_bericht", "geboekt", "bijgewerkt", "prive_betaald",
-            "declaratie_id", "overgemaakt")
+            "declaratie_id", "overgemaakt", "bundel")
 
 
 def bewaar(c, sid, **velden):

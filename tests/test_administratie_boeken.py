@@ -1920,3 +1920,74 @@ def test_lonen(klant, exact, monkeypatch):
         with pytest.raises(stukken.StukFout, match="is een loonstrook"):
             stukken.toevoegen(c, "mail", "x.pdf", "application/pdf", _loonstrook((1, "P. JANSEN", "12/2026", "1,00")))
         c.execute("DELETE FROM adm_loon_persoon")
+
+
+def test_declaraties_in_bulk(klant, exact, monkeypatch):
+    """Een stapel bonnen, ook als zip: alles in één keer gelezen, één Telegram-bericht, en vragen per leverancier in één keer beantwoord."""
+    import io  # pylint: disable=import-outside-toplevel
+    import zipfile  # pylint: disable=import-outside-toplevel
+    from app.exact import declaratie, stukken, uitlezen as lees, verwerken  # pylint: disable=import-outside-toplevel
+    dag = dt.date.today().replace(day=1).isoformat()
+
+    def lezen(_c2, stuk, _schema=""):
+        soort, nr = bytes(stuk["data"]).decode().split("-")
+        g = _bon("Bol" if soort == "bol" else "Tool Inc", f"{10 + int(nr)}.00", 21 if soort == "bol" else 0, dag, **({} if soort == "bol" else {"valuta": "USD"}))
+        g = lees.normaliseer(g)
+        return g, lees.controleren(g)
+    monkeypatch.setattr(lees, "lezen", lezen)
+    monkeypatch.setattr(verwerken, "op_achtergrond", lambda: None)
+    berichten = []
+    monkeypatch.setattr(verwerken.telegram.STANDAARD, "actief", lambda: True)
+    monkeypatch.setattr(verwerken.telegram.STANDAARD, "stuur", lambda t, k=None: berichten.append(t) or {"message_id": 1})
+    monkeypatch.setattr(verwerken.telegram.STANDAARD, "bewerk", lambda *a, **k: None)
+
+    def maak_zip(*inhoud):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            for n, d in inhoud:
+                z.writestr(n, d)
+        return b.getvalue()
+
+    def upload(bestanden, **data):
+        return klant.post("/administratie/declaraties", headers=FORM, data=data, files=[("bestanden", x) for x in bestanden], follow_redirects=False)
+    zipje = maak_zip(*[(f"map/bol{i}.jpg", f"bol-{i}") for i in range(10, 18)], ("leesmij.txt", "x"), ("__MACOSX/._a.jpg", "x"))
+    r = upload([(f"b{i}.jpg", f"bol-{i}".encode(), "image/jpeg") for i in range(5)], deel="1", bundel="abcdef0123")
+    assert r.json() == {"nieuw": 5, "al": 0, "fouten": []}
+    with _c() as c:
+        verwerken.ronde(c)
+        assert not berichten  # de stapel is nog niet compleet
+    r = upload([("z.zip", zipje, "application/zip"), ("u.jpg", b"usd-1", "image/jpeg"), ("b0.jpg", b"bol-0", "image/jpeg"), ("k.zip", b"PKkapot", "application/zip")],
+               deel="1", bundel="abcdef0123", laatste="1").json()
+    assert (r["nieuw"], r["al"]) == (9, 1) and "1 bestand overgeslagen" in r["fouten"][0] and "niet uitpakken" in r["fouten"][1]
+    pagina = klant.get("/administratie/declaraties", headers=KOP).text
+    assert "leest nog 9 bonnen" in pagina and "Hier heb ik je nodig (5)" in pagina
+    with _c() as c:
+        assert "9 uitgelezen" in verwerken.ronde(c)  # meer dan één portie van PER_RONDE
+        assert len(berichten) == 1 and "14 bonnen gelezen" in berichten[0] and "Bij 14" in berichten[0]
+        verwerken.ronde(c)
+        assert len(berichten) == 1
+        ids = {bytes(x["data"]).decode(): x["id"] for x in c.execute("SELECT id, data FROM adm_stukken")}
+
+    def antwoord(stuk, vraag, waarde, **meer):
+        r = klant.post("/administratie/declaraties/antwoord", headers=FORM, data={"stuk": ids[stuk], "vraag": vraag, "waarde": waarde} | meer, follow_redirects=False)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    pagina = klant.get("/administratie/declaraties", headers=KOP).text
+    assert "Ook voor de 12 andere bonnen van Bol" in pagina and 'id="bezig"' not in pagina and "Afgeschreven in euro" in pagina
+    assert "Kies eerst" in antwoord("bol-0", "rekening", "bestaatniet") and "al beantwoord" in antwoord("bol-0", "soort", "x")
+    assert "Genoteerd.#vragen" in antwoord("bol-0", "rekening", "4600")
+    assert "voor 12 bonnen" in antwoord("bol-1", "rekening", "4500", ook="1")
+    assert "in euro" in antwoord("usd-1", "eur", "abc") and "Genoteerd" in antwoord("usd-1", "eur", "9,80")
+    with _c() as c:
+        assert _stuk(c, ids["bol-0"])["voorstel"]["rekening"] == "4600" and _stuk(c, ids["bol-17"])["voorstel"]["rekening"] == "4500"
+        m = declaratie.open_(c)[0]
+        assert len(m["klaar"]) == 13 and [s["id"] for s in m["wacht"]] == [ids["usd-1"]] and len(berichten) == 1
+    # zonder javascript: alles in één keer
+    waar = urllib.parse.unquote_plus(upload([("z.zip", maak_zip(*[(f"{i}.jpg", f"bol-{i}") for i in range(20, 25)]), "application/zip")]).headers["location"])
+    assert "5 bonnen ontvangen" in waar
+    with _c() as c:
+        verwerken.ronde(c)
+        assert len(berichten) == 2 and "5 bonnen gelezen" in berichten[1]
+    assert "Kies een of meer" in urllib.parse.unquote_plus(upload([("", b"", "")]).headers["location"])
+    monkeypatch.setattr(stukken, "ZIP_MAX", 2)
+    with pytest.raises(stukken.StukFout, match="te groot"):
+        stukken.uitpakken("z.zip", zipje)

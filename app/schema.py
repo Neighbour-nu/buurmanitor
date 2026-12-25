@@ -1127,6 +1127,13 @@ MIGRATIES = [
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS overgemaakt timestamptz",
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS prive_betaald boolean NOT NULL DEFAULT false",
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS declaratie_id int REFERENCES adm_declaratie(id) ON DELETE SET NULL",
+    # Een stapel bonnen in één keer geüpload: één bericht in Telegram voor de hele stapel in plaats van een per bon. klaar: alles is binnen.
+    """CREATE TABLE IF NOT EXISTS adm_bundel (
+        id text PRIMARY KEY,
+        klaar boolean NOT NULL DEFAULT false,
+        gemeld timestamptz,
+        moment timestamptz NOT NULL DEFAULT now())""",
+    "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS bundel text REFERENCES adm_bundel(id) ON DELETE SET NULL",
     # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.
     "ALTER TABLE adm_stukken DROP CONSTRAINT IF EXISTS adm_stukken_bron_check",
     # Facturen in Google Drive: wat Buurmanitor erin las, om ze aan betalingen zonder factuur te koppelen.

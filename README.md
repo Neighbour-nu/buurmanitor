@@ -226,6 +226,10 @@ Boven 100 euro vraagt hij of de factuur op naam van Neighbour Holding staat, wan
 of fooi vult Martijn in wat er in euro is afgeschreven. Is de btw-aangifte van een maand al ingediend, dan gaat de bon mee in de
 eerste maand die nog open is.
 
+Een stapel mag in één keer (slepen, kiezen of als zip, tot 200 bestanden). De browser stuurt hem in porties van vijf; bij meer dan drie bonnen
+hoort daar een bundel bij (tabel `adm_bundel`) en komt er één Telegram-bericht voor de hele stapel. Vragen beantwoord je in de lijst, zo nodig
+in één keer voor alle bonnen van dezelfde leverancier.
+
 ### Stukken aanleveren en boeken (fase 2 en 3)
 
 Facturen en bonnetjes komen binnen via Administratie > Stukken (upload), een foto of pdf naar de Telegram-bot van

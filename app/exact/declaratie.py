@@ -89,12 +89,51 @@ def open_(c, gg=None):
                 m["totaal"] += s["bedrag"]
                 m["btw"] += s["btw"]
                 continue
-            s["vragen"] = vragen
+            s["vragen"], s["status"] = vragen, "vraag" if vragen else s["status"]
         m["wacht"].append(s)
     for m in per.values():
         for k in ("klaar", "wacht"):
             m[k].sort(key=lambda s: (s["dag"], s["id"]))
     return [per[k] for k in sorted(per)]
+
+
+HERHAALBAAR = ("rekening", "op_naam", "buitenland", "bijzonder", "relatie")
+
+
+def _buur(s):
+    """Waarmee bonnen met dezelfde vraag van dezelfde leverancier bij elkaar horen, of None. Pure functie."""
+    vraag = (s["vragen"] or [None])[0]
+    naam = vs.naam_sleutel(((s["gelezen"] or {}).get("tegenpartij") or {}).get("naam") or "")
+    return (vraag["id"], naam) if s["status"] == "vraag" and vraag and vraag["id"] in HERHAALBAAR and naam else None
+
+
+def met_buren(stuks):
+    """Bij elke bon hoeveel andere bonnen dezelfde vraag van dezelfde leverancier hebben (s['buren']). Pure functie."""
+    sleutels = [_buur(s) for s in stuks]
+    return [s | {"buren": sleutels.count(k) - 1 if k else 0} for s, k in zip(stuks, sleutels)]
+
+
+def antwoord(c, sid, vraag_id, waarde, ook=False):
+    """Het antwoord op de eerste vraag bij een bon. Met 'ook' ook voor de bonnen met dezelfde vraag van dezelfde leverancier. Geeft het aantal."""
+    from . import verwerken  # pylint: disable=import-outside-toplevel
+    wacht = [s for m in open_(c) for s in m["wacht"] if s["status"] == "vraag"]
+    stuk = next((s for s in wacht if s["id"] == sid), None)
+    vraag = stuk and (stuk["vragen"] or [None])[0]
+    if not vraag or vraag["id"] != vraag_id:
+        raise DeclaratieFout("Deze vraag is al beantwoord.")
+    if vraag_id == "eur":
+        b = uitlezen.bedrag(waarde)
+        if b is None or b <= 0:
+            raise DeclaratieFout("Vul een bedrag in euro in.")
+        waarde = str(b)
+    elif waarde not in {str(o["waarde"]) for o in vraag.get("opties") or []} and not (vraag_id == "rekening" and waarde in vs.Gegevens(c).rekeningen):
+        raise DeclaratieFout("Kies eerst een antwoord.")
+    samen = [stuk] + [s for s in wacht if ook and s["id"] != sid and _buur(s) and _buur(s) == _buur(stuk)
+                      and (vraag_id == "rekening" or waarde in {str(o["waarde"]) for o in s["vragen"][0].get("opties") or []})]
+    for s in samen:
+        verwerken.antwoord(c, s["id"], vraag_id, waarde, "scherm")
+        verwerken.melden(c, s["id"])
+    return len(samen)
 
 
 def boekdatum(jaar, maand, vandaag):

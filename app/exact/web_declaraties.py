@@ -1,10 +1,12 @@
 """Het scherm Declaraties: bonnen aanleveren die privé betaald zijn, per maand boeken en zien wat er nog overgemaakt moet worden."""
 import asyncio
+import re
+import uuid
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
@@ -13,12 +15,13 @@ from . import voorstel as vs
 
 router = APIRouter()
 PAD = "/administratie/declaraties"
-MAX_BESTANDEN = 30
+MAX_BESTANDEN = 200
+STAPEL = 3  # bij meer bonnen tegelijk: één Telegram-bericht voor de hele stapel
 
 
-def _naar(pad=PAD, **melding):
+def _naar(pad=PAD, anker="", **melding):
     q = urlencode({k: v for k, v in melding.items() if v})
-    return RedirectResponse(pad + (f"?{q}" if q else ""), status_code=303)
+    return RedirectResponse(pad + (f"?{q}" if q else "") + (f"#{anker}" if anker else ""), status_code=303)
 
 
 @router.get(PAD, response_class=HTMLResponse)
@@ -30,37 +33,103 @@ def scherm(request: Request, melding: str = "", fout: str = ""):
         links = api.boeking_links(c, [d["boekstuk"] for d in eerdere if d["boekstuk"]], {d["boekstuk"]: d["entry"] for d in eerdere if d["boekstuk"] and d["entry"]})
         relaties = sorted(({"id": k, "naam": i.get("Name") or "", "code": str(i.get("Code") or "").strip()} for k, i in gg.relaties.items()
                            if "buurman" in (i.get("Name") or "").casefold()), key=lambda r: r["naam"])
+    wacht = [s for m in maanden for s in m["wacht"]]
+    vragen = declaratie.met_buren([s for s in wacht if s["status"] != "nieuw"])
+    rekeningen = [{"code": k, "naam": i.get("Description") or ""} for k, i in sorted(gg.rekeningen.items())
+                  if gg.is_resultaat(k) or i.get("BalanceType") == "B" and not i.get("IsBlocked")] if vragen else []
     return templates.TemplateResponse(request, "administratie_declaraties.html", ctx(
-        request, "administratie", rel=rel, relaties=relaties, maanden=maanden, eerdere=eerdere, links=links, status=stukken.STATUS,
+        request, "administratie", vragen=vragen, bezig=sum(s["status"] == "nieuw" for s in wacht), rekeningen=rekeningen, stapel=STAPEL, rel=rel, relaties=relaties, maanden=maanden, eerdere=eerdere, links=links, status=stukken.STATUS,
         standaard_naam=declaratie.STANDAARD_NAAM, melding=melding, fout=fout))
+
+
+async def _bestanden(f):
+    """De geüploade bestanden, met zips uitgepakt: ([(naam, mime, data)], fouten)."""
+    uit, fouten = [], []
+    for b in f.getlist("bestanden"):
+        if not getattr(b, "filename", ""):
+            continue
+        if len(uit) >= MAX_BESTANDEN:
+            fouten.append(f"{b.filename} is niet meegenomen: hooguit {MAX_BESTANDEN} bestanden per keer.")
+            continue
+        data = await b.read()
+        if not b.filename.lower().endswith(".zip"):
+            uit.append((b.filename, b.content_type or "", data))
+            continue
+        try:
+            inhoud, over = await asyncio.to_thread(stukken.uitpakken, b.filename, data)
+        except stukken.StukFout as e:
+            fouten.append(str(e))
+            continue
+        uit += [(n, "", d) for n, d in inhoud]
+        if over or not inhoud:
+            fouten.append(f"In {b.filename}: {over} {'bestand' if over == 1 else 'bestanden'} overgeslagen, want dat zijn geen bonnen (pdf, xml of foto) of ze zijn te groot.")
+    return uit, fouten
+
+
+def _bewaar(bestanden, notitie, bundel, laatste):
+    """De bonnen opslaan met het kenmerk privé betaald. Geeft (nieuw, al, fouten)."""
+    nieuw, al, fouten = 0, 0, []
+    with db.pool.connection() as c:
+        if bundel:
+            c.execute("INSERT INTO adm_bundel (id) VALUES (%s) ON CONFLICT DO NOTHING", (bundel,))
+        for naam, mime, data in bestanden:
+            try:
+                sid, is_nieuw = stukken.toevoegen(c, "upload", naam, mime, data, ref=f"upload:{naam}", notitie=notitie)
+            except stukken.StukFout as e:
+                fouten.append(str(e))
+                continue
+            if bundel and is_nieuw:
+                c.execute("UPDATE adm_stukken SET bundel = %s WHERE id = %s", (bundel, sid))
+            if not verwerken.zet_prive(c, sid, True, "scherm"):
+                fouten.append(f"{naam} is al geboekt, of hoort bij een betaling van de zakelijke rekening (stuk {sid}).")
+                continue
+            nieuw += is_nieuw
+            al += not is_nieuw
+        if bundel and laatste:
+            c.execute("UPDATE adm_bundel SET klaar = true WHERE id = %s", (bundel,))
+    return nieuw, al, fouten
 
 
 @router.post(PAD)
 async def uploaden(request: Request):
+    """Bonnen aanleveren. Het scherm stuurt een stapel in kleine porties (deel=1, met een bundelnummer); zonder javascript komt alles in één keer."""
     controleer_herkomst(request)
     f = await request.form()
-    bestanden = [b for b in f.getlist("bestanden") if getattr(b, "filename", "")][:MAX_BESTANDEN]
-    if not bestanden:
+    deel = f.get("deel") == "1"
+    bestanden, fouten = await _bestanden(f)
+    if not bestanden and not fouten and not deel:
         return _naar(fout="Kies een of meer bonnen.")
-    notitie, nieuw, al, fouten = str(f.get("notitie") or "")[:300], 0, 0, []
-    with db.pool.connection() as c:
-        for b in bestanden:
-            try:
-                sid, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", await b.read(), ref=f"upload:{b.filename}", notitie=notitie)
-            except stukken.StukFout as e:
-                fouten.append(str(e))
-                continue
-            if not verwerken.zet_prive(c, sid, True, "scherm"):
-                fouten.append(f"{b.filename} is al geboekt, of hoort bij een betaling van de zakelijke rekening (stuk {sid}).")
-                continue
-            nieuw += is_nieuw
-            al += not is_nieuw
-    if nieuw:
+    bundel = str(f.get("bundel") or "")
+    if not re.fullmatch(r"[a-z0-9]{8,40}", bundel):
+        bundel = uuid.uuid4().hex if len(bestanden) > STAPEL else ""
+    nieuw, al, meer = await asyncio.to_thread(_bewaar, bestanden, str(f.get("notitie") or "")[:300], bundel, not deel or f.get("laatste") == "1")
+    fouten += meer
+    if nieuw or f.get("laatste") == "1":
         verwerken.op_achtergrond()
-    melding = f"{nieuw} {'bon' if nieuw == 1 else 'bonnen'} ontvangen. Buurmanitor leest ze nu uit; ververs deze pagina over een minuut." if nieuw else ""
+    if deel:
+        return JSONResponse({"nieuw": nieuw, "al": al, "fouten": fouten})
+    melding = f"{nieuw} {'bon' if nieuw == 1 else 'bonnen'} ontvangen. Buurmanitor leest ze nu uit." if nieuw else ""
     if al:
         melding += f" {al} had ik al."
-    return _naar(melding=melding.strip(), fout=" ".join(fouten))
+    return _naar(melding=melding.strip(), fout=" ".join(fouten[:8]) + (f" En nog {len(fouten) - 8}." if len(fouten) > 8 else ""))
+
+
+@router.post(PAD + "/antwoord")
+async def antwoord(request: Request):
+    """Een vraag bij een bon beantwoorden vanuit de lijst, zo nodig ook voor de andere bonnen van dezelfde leverancier met dezelfde vraag."""
+    controleer_herkomst(request)
+    f = await request.form()
+
+    def doe():
+        with db.pool.connection() as c:
+            return declaratie.antwoord(c, int(str(f.get("stuk") or "0")), str(f.get("vraag") or ""), str(f.get("waarde") or ""), f.get("ook") == "1")
+    try:
+        n = await asyncio.to_thread(doe)
+    except ValueError:
+        raise HTTPException(400) from None
+    except declaratie.DeclaratieFout as e:
+        return _naar(fout=str(e))
+    return _naar(melding="Genoteerd." if n == 1 else f"Genoteerd voor {n} bonnen.", anker="vragen")
 
 
 @router.post(PAD + "/relatie")
