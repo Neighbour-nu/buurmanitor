@@ -1658,7 +1658,7 @@ def test_menu(klant, exact):
         sid, _ = stukken.toevoegen(c, "upload", "bon.pdf", "application/pdf", b"%PDF-1.4 menu")
         c.execute("UPDATE adm_stukken SET status = 'vraag' WHERE id = %s", (sid,))
     assert menu.tellers()["stukken"] == 1 and menu.tellers()["declaraties"] == 0
-    for pad, naam in [("", "Overzicht"), ("/stukken", "Stukken"), (f"/stuk/{sid}", "Stukken"), ("/betalingen", "Betalingen"), ("/declaraties", "Declaraties"),
+    for pad, naam in [("", "Overzicht"), ("/stukken", "Stukken"), (f"/stuk/{sid}", "Stukken"), ("/betalingen", "Betalingen"), ("/declaraties", "Declaraties"), ("/lonen", "Lonen"),
                       ("/debiteuren", "Verkoop"), ("/stripe", "Stripe"), ("/aangifte/2026/11", "Btw-aangifte"), ("/btw/2026/11", "Btw-aangifte"),
                       ("/toewijzing", "Regels")]:
         r = klant.get("/administratie" + pad, headers=KOP)
@@ -1819,3 +1819,104 @@ def test_autos_in_aangifte(klant, exact, monkeypatch):
         c.execute("DELETE FROM adm_aangifte")
         c.execute("DELETE FROM adm_aangifte_extra")
         c.execute("DELETE FROM adm_auto")
+
+
+def _loonstrook(*stroken, werkgever="NEIGHBOUR HOLDING B.V."):
+    """Nagemaakte strook van Loket.nl met verzonnen mensen: (nummer, naam, periode, bedrag)."""
+    from app.exact import stripe_boeken  # pylint: disable=import-outside-toplevel
+    return stripe_boeken.pdf([[(40, 800 - 16 * i, 10, False, t) for i, t in enumerate(
+        ["U I T T E B E T A L E N", "©2009 loket.nl", str(nr), "07-09-1975", "03-12-2026", periode, f"14035/75304/0000000/{nr:06d}/PERIODE", werkgever, "DORPSSTRAAT 1",
+         "1234 AB DORP", naam, "DORPSSTRAAT 1", "1234 AB DORP", "LOON/SALARIS", "9.999,99", "NETT", "OLOON", bedrag, f"€ {bedrag}"])] for nr, naam, periode, bedrag in stroken])
+
+
+def test_loonstrook_lezen():
+    from app.exact import lonen  # pylint: disable=import-outside-toplevel
+    data = _loonstrook((1, "DE HEER P.J. JANSEN", "12/2026", "2.500,10"), (2, "MEVROUW A.B. DE VRIES - VAN DIJK", "12/2026", "900,00"))
+    assert lonen.is_loonstrook(data) and not lonen.is_loonstrook(b"%PDF-1.4 kapot") and not lonen.is_loonstrook(b"\x89PNG")
+    assert not lonen.is_loonstrook(_aangifte_pdf(REGELS))
+    a, b = lonen.lees(data)
+    assert (a["nummer"], a["naam"], a["jaar"], a["maand"], a["netto"]) == (1, "P.J. Jansen", 2026, 12, Decimal("2500.10"))
+    assert b["naam"] == "A.B. de Vries - van Dijk" and [lonen.kort(x["naam"]) for x in (a, b)] == ["P. Jansen", "A. de Vries"]
+    for fout in (b"x", _loonstrook((1, "DE HEER P. JANSEN", "13/2026", "1,00")), _loonstrook((1, "P. JANSEN", "12/2026", "1,00")),
+                 _loonstrook((1, "DE HEER P. JANSEN", "12/2026", "geen"))):
+        with pytest.raises(lonen.LoonFout):
+            lonen.lees(fout)
+
+
+def test_lonen(klant, exact, monkeypatch):
+    """Van loonstrook naar QR-code, en zien aan de bank dat hij betaald is (de maand telt, niet alleen het bedrag)."""
+    from app.exact import betalen, lonen, menu, stukken, uitlezen as ul  # pylint: disable=import-outside-toplevel
+    codes = []
+    echt = betalen.epc
+    monkeypatch.setattr(betalen, "epc", lambda *a: codes.append(echt(*a)) or codes[-1])
+    monkeypatch.setattr(ul, "lezen", lambda *a, **k: pytest.fail("een loonstrook gaat niet naar Claude"))
+    with _c() as c:
+        c.execute("DELETE FROM adm_loon_persoon")
+        c.execute("DELETE FROM instellingen WHERE sleutel = %s", (lonen.GEREGELD,))
+        c.execute("DELETE FROM exact_regels")
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}')""")
+    n = 0
+
+    def bank(datum, oms, bedrag):
+        nonlocal n
+        n += 1
+        with _c() as c:
+            for regel, rek, b in ((1, "11004", bedrag), (2, "20000", -bedrag)):
+                c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, omschrijving, bedrag)
+                             VALUES (%s, %s, %s, %s, %s, '24', %s, %s, %s, %s, %s)""",
+                          (f"00000000-0000-0000-0088-{n * 10 + regel:012d}", f"00000000-0000-0000-0089-{n:012d}", datum, datum.year, datum.month, n, regel, rek, oms, b))
+
+    def post(pad, data=None, bestand=None):
+        r = klant.post("/administratie/" + pad, headers=FORM, data=data or {}, files=[("bestanden", ("strook.pdf", bestand, "application/pdf"))] if bestand else None, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        return urllib.parse.unquote_plus(r.headers["location"])
+    dec = _loonstrook((1, "DE HEER P. JANSEN", "12/2026", "2.500,10"), (2, "MEVROUW A. DE VRIES", "12/2026", "900,00"))
+    bank(dt.date(2026, 11, 27), "P Jansen Salaris P. Jansen november 2026", Decimal("-2500.10"))
+    assert "niet van Neighbour" in post("lonen", bestand=_loonstrook((1, "DE HEER P. JANSEN", "12/2026", "1,00"), werkgever="ANDER B.V."))
+    assert "2 loonstroken van december 2026 ingelezen" in post("lonen", bestand=dec) and "2 had ik al" in post("lonen", bestand=dec)
+    # ook via Stukken: herkend, niet als stuk bewaard
+    waar = post("stukken", bestand=_loonstrook((1, "DE HEER P. JANSEN", "10/2026", "2.500,10")))
+    assert "oktober 2026" in waar and "Lonen" in waar and "fout=" not in waar
+    with _c() as c:
+        assert c.execute("SELECT count(*) AS n FROM adm_stukken").fetchone()["n"] == 0
+        rijen = {(r["nummer"], r["maand"]): r for r in lonen.lijst(c)}
+        assert not any(r["klaar"] for r in rijen.values())  # de betaling van november telt niet voor december of oktober
+        een, twee, okt = (rijen[k]["id"] for k in ((1, 12), (2, 12), (1, 10)))
+    assert menu.tellers()["lonen"] == 3
+    post(f"lonen/{okt}/weg")
+    pagina = klant.get("/administratie/lonen", headers=KOP).text
+    assert "€ 3400,10" in pagina and "Vul eerst het rekeningnummer in" in pagina
+    assert "Vul eerst bij Lonen" in klant.get(f"/administratie/lonen/{een}/betalen", headers=KOP).text and not codes
+    assert "klopt niet" in post("lonen/persoon/1", {"iban": "NL91ABNA0417164301", "rekening_naam": "P Jansen", "kort": "P. Jansen"})
+    assert "Opgeslagen" in post("lonen/persoon/1", {"iban": "nl91 abna 0417 1643 00", "rekening_naam": "P Jansen", "kort": "P. Jansen"})
+    with _c() as c:
+        assert "ABNA" not in c.execute("SELECT iban FROM adm_loon_persoon WHERE nummer = 1").fetchone()["iban"]
+    r = klant.get(f"/administratie/lonen/{een}/betalen", headers=KOP)
+    assert "<svg" in r.text and r.headers["cache-control"] == "no-store" and f'action="/administratie/lonen/{een}/betalen"' in r.text and "Terug naar lonen" in r.text
+    assert codes[-1].split("\n")[5:] == ["P Jansen", "NL91ABNA0417164300", "EUR2500.10", "", "", "Salaris P. Jansen december 2026"]
+    # een voorschot
+    bank(dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=60), "P Jansen Voorschot salaris", Decimal("-500"))
+    assert "€ 500,00" in klant.get("/administratie/lonen", headers=KOP).text
+    assert "tot en met" in post(f"lonen/{een}/verreken", {"bedrag": "3000"}) and "geen bedrag" in post(f"lonen/{een}/verreken", {"bedrag": "x"})
+    post(f"lonen/{een}/verreken", {"bedrag": "200"})
+    klant.get(f"/administratie/lonen/{een}/betalen", headers=KOP)
+    assert "EUR2300.10" in codes[-1] and "€ 300,00" in klant.get("/administratie/lonen", headers=KOP).text
+    post("lonen/voorschot-geregeld")
+    assert "Is al geregeld" not in klant.get("/administratie/lonen", headers=KOP).text
+    post(f"lonen/{een}/verreken", {"bedrag": ""})
+    # gemeld, en daarna gezien in de bank
+    post(f"lonen/{een}/betalen", {"gedaan": "1"})
+    assert "al overgemaakt" in post(f"lonen/{een}/verreken", {"bedrag": "1"}) and "nog niet in de bank gezien" in klant.get("/administratie/lonen", headers=KOP).text
+    bank(dt.date(2026, 12, 28), "P Jansen Salaris P. Jansen december 2026", Decimal("-2500.10"))
+    bank(dt.date(2027, 1, 2), "P Jansen Salaris A. de Vries december 2026", Decimal("-900"))
+    pagina = klant.get("/administratie/lonen", headers=KOP).text
+    assert "betaald op 28-12-2026" in pagina and "betaald op 02-01-2027" in pagina and "Nog over te maken" not in pagina
+    assert "al betaald" in klant.get(f"/administratie/lonen/{een}/betalen", headers=KOP).text and menu.tellers()["lonen"] == 0
+    # een tweede, andere strook in dezelfde maand
+    post("lonen", bestand=_loonstrook((2, "MEVROUW A. DE VRIES", "12/2026", "950,00")))
+    assert "meer stroken" in klant.get("/administratie/lonen", headers=KOP).text and twee
+    assert klant.get("/administratie/lonen/999999/betalen", headers=KOP).status_code == 404
+    with _c() as c:
+        with pytest.raises(stukken.StukFout, match="is een loonstrook"):
+            stukken.toevoegen(c, "mail", "x.pdf", "application/pdf", _loonstrook((1, "P. JANSEN", "12/2026", "1,00")))
+        c.execute("DELETE FROM adm_loon_persoon")

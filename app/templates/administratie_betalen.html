@@ -7,8 +7,8 @@
   .betaal b { font-size: 18px; overflow-wrap: anywhere; }
 </style>
 <section class="kopregel"><div>
-  <h1>Betalen: {{ b.naam or s.naam }}</h1>
-  <p class="motto"><a href="/administratie/stuk/{{ s.id }}">Terug naar de factuur</a>{% if b.vervalt %} · betalen vóór <b>{{ b.vervalt.strftime('%d-%m-%Y') }}</b>{% if b.te_laat %} <span class="label rood">te laat</span>{% endif %}{% endif %}</p>
+  <h1>{{ titel or 'Betalen: ' ~ (b.naam or s.naam) }}</h1>
+  <p class="motto"><a href="{{ terug_adres or '/administratie/stuk/' ~ s.id }}">{{ terug_tekst or 'Terug naar de factuur' }}</a>{% if b.vervalt %} · betalen vóór <b>{{ b.vervalt.strftime('%d-%m-%Y') }}</b>{% if b.te_laat %} <span class="label rood">te laat</span>{% endif %}{% endif %}</p>
 </div></section>
 {% for x in b.stop + b.let_op %}<p class="item urgent">{{ x }}</p>{% endfor %}
 <div class="raster">
@@ -33,7 +33,7 @@
       {% endfor %}
     </dl>
     <p class="noot">Zit je op je telefoon? Kopieer de gegevens dan naar je bankapp.{% if b.kenmerk %} Heeft je bank een apart veld voor het betalingskenmerk, gebruik dat dan.{% endif %}</p>
-    <form method="post" action="/administratie/stuk/{{ s.id }}/betalen">
+    <form method="post" action="{{ meld_adres or '/administratie/stuk/' ~ s.id ~ '/betalen' }}">
       {% if s.overgemaakt %}<input type="hidden" name="gedaan" value="0"><button class="knop" type="submit">Toch niet overgemaakt</button>
       {% else %}<input type="hidden" name="gedaan" value="1"><button class="knop vol" type="submit">Ik heb dit overgemaakt</button>{% endif %}
     </form>

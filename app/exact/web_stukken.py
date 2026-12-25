@@ -67,12 +67,15 @@ async def uploaden(request: Request):
     if not bestanden:
         return _naar("/administratie/stukken", fout="Kies een of meer bestanden.")
     notitie = str(f.get("notitie") or "")[:300]
-    nieuw, al, fouten = 0, 0, []
+    nieuw, al, fouten, lonen = 0, 0, [], []
     with db.pool.connection() as c:
         for b in bestanden:
             data = await b.read()
             try:
                 _, is_nieuw = stukken.toevoegen(c, "upload", b.filename, b.content_type or "", data, ref=f"upload:{b.filename}", notitie=notitie)
+            except stukken.Loonstrook as e:
+                lonen.append(str(e))
+                continue
             except stukken.StukFout as e:
                 fouten.append(str(e))
                 continue
@@ -83,6 +86,7 @@ async def uploaden(request: Request):
     melding = f"{nieuw} {'stuk' if nieuw == 1 else 'stukken'} ontvangen; Buurmanitor leest ze nu uit." if nieuw else ""
     if al:
         melding += f" {al} had ik al."
+    melding = " ".join([melding, *lonen])
     return _naar("/administratie/stukken", melding=melding.strip(), fout=" ".join(fouten))
 
 

@@ -373,6 +373,9 @@ def naar_administratie(c, b, bijlagen):
         try:
             _, is_nieuw = stukken.toevoegen(c, "mail", x["naam"], x.get("soort") or "", x["data"], ref=f"mail:{b['id']}:{x['naam']}"[:300],
                                             notitie=f"Mail van {afzender(b)}: {b.get('onderwerp') or ''}"[:300])
+        except stukken.Loonstrook:  # staat nu bij Lonen
+            al += 1
+            continue
         except stukken.StukFout:
             continue
         nieuw += is_nieuw

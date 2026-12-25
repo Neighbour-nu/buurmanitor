@@ -37,6 +37,10 @@ class StukFout(Exception):
     pass
 
 
+class Loonstrook(StukFout):
+    """Geen stuk om te boeken, maar een loonstrook: die is meteen verwerkt en gaat niet naar Claude. De tekst is de melding."""
+
+
 def mime_van(naam, mime=""):
     """Het soort bestand op de naam, anders wat de afzender opgaf. Pure functie."""
     ext = os.path.splitext((naam or "").lower())[1]
@@ -63,6 +67,13 @@ def toevoegen(c, bron, naam, mime, data, ref="", notitie="", exact_document=None
     mime = mime_van(naam, mime)
     if not bruikbaar(naam, mime):
         raise StukFout(f"{naam}: alleen pdf, e-factuur (xml) of een foto kan ik uitlezen.")
+    if mime == "application/pdf":
+        from . import lonen  # pylint: disable=import-outside-toplevel  (lonen gebruikt deze module)
+        if lonen.is_loonstrook(data):
+            try:
+                raise Loonstrook(f"{lonen.verwerk(c, data, bron)} Overmaken doe je bij Administratie > Lonen.".strip())
+            except lonen.LoonFout as e:
+                raise StukFout(f"{naam} is een loonstrook. {e}") from e
     h = hashlib.sha256(data).hexdigest()
     r = c.execute("""INSERT INTO adm_stukken (bron, ref, hash, naam, mime, data, notitie, exact_document)
                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (hash) DO NOTHING RETURNING id""",

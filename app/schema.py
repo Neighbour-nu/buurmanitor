@@ -1088,6 +1088,25 @@ MIGRATIES = [
         bijdrage numeric(14,2) NOT NULL DEFAULT 0,
         PRIMARY KEY (auto_id, jaar))""",
     "ALTER TABLE adm_aangifte_extra ADD COLUMN IF NOT EXISTS auto_id int REFERENCES adm_auto(id) ON DELETE CASCADE",
+    # Nettolonen uit de loonstroken van Loket.nl. De pdf zelf wordt niet bewaard; het rekeningnummer staat versleuteld (kluis).
+    """CREATE TABLE IF NOT EXISTS adm_loon_persoon (
+        nummer int PRIMARY KEY,
+        naam text NOT NULL,
+        kort text NOT NULL,
+        rekening_naam text NOT NULL DEFAULT '',
+        iban text NOT NULL DEFAULT '',
+        moment timestamptz NOT NULL DEFAULT now())""",
+    """CREATE TABLE IF NOT EXISTS adm_loon (
+        id serial PRIMARY KEY,
+        nummer int NOT NULL REFERENCES adm_loon_persoon(nummer) ON DELETE CASCADE,
+        jaar int NOT NULL,
+        maand int NOT NULL,
+        soort text NOT NULL DEFAULT '',
+        netto numeric(14,2) NOT NULL,
+        verrekend numeric(14,2) NOT NULL DEFAULT 0,
+        overgemaakt timestamptz,
+        moment timestamptz NOT NULL DEFAULT now(),
+        UNIQUE (nummer, jaar, maand, soort, netto))""",
     # Zakelijke aankopen die Martijn privé betaalde (creditcard). Eén declaratie is één inkoopboeking op zijn eigen relatie, met
     # alle bonnen erbij; hij maakt dan één bedrag over. status: bezig, geboekt, controle of fout.
     """CREATE TABLE IF NOT EXISTS adm_declaratie (

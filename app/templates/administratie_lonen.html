@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block titel %}Lonen · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Lonen</h1>
+    <p class="motto">Download de loonstroken bij Loket.nl en upload ze hier. Je krijgt per medewerker een QR-code om het nettoloon over te maken.</p>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+{% if voorschot %}
+<div class="item urgent">
+  <p>Er is een voorschot op het salaris betaald dat hier nog niet is verrekend: {% for b in voorschot.regels %}{{ euro(b.bedrag | abs) }} op {{ b.datum.strftime('%d-%m-%Y') }}{{ ', ' if not loop.last }}{% endfor %}.
+    Nog open: <b>{{ euro(voorschot.open) }}</b>. Trek het hieronder van een loon af, of geef aan dat het al geregeld is.</p>
+  <form method="post" action="/administratie/lonen/voorschot-geregeld"><button class="knop klein" type="submit">Is al geregeld</button></form>
+</div>
+{% endif %}
+
+{% if te_doen %}
+<section class="kaart" id="betalen">
+  <h2>Nog over te maken: {{ euro(totaal) }}</h2>
+  <table class="tabel">
+    <tr><th>Maand</th><th>Medewerker</th><th class="getal">Bedrag</th><th></th></tr>
+    {% for r in te_doen %}
+    <tr><td>{{ r.maandnaam }}</td><td>{{ r.naam }}{% if r.meer %} <span class="label rood">meer stroken in deze maand</span>{% endif %}</td>
+      <td class="getal">{{ euro(r.bedrag) }}{% if r.verrekend %}<br><span class="noot">{{ euro(r.netto) }} min {{ euro(r.verrekend) }} voorschot</span>{% endif %}</td>
+      <td>{% if r.heeft_iban %}<a class="knop vol" href="/administratie/lonen/{{ r.id }}/betalen">Betalen met je bankapp</a>{% else %}<a href="#persoon{{ r.nummer }}">Vul eerst het rekeningnummer in</a>{% endif %}
+        <details><summary>Meer</summary>
+          <form method="post" action="/administratie/lonen/{{ r.id }}/verreken" class="knoppenrij">
+            <input type="text" name="bedrag" inputmode="decimal" size="8" value="{{ ('%.2f' | format(r.verrekend)).replace('.', ',') if r.verrekend else '' }}" placeholder="voorschot" aria-label="Voorschot om te verrekenen">
+            <button class="knop klein" type="submit">Voorschot verrekenen</button></form>
+          <form method="post" action="/administratie/lonen/{{ r.id }}/weg"><button class="knop klein" type="submit">Weghalen</button></form>
+        </details></td></tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+<div class="raster">
+  <section class="kaart" id="uploaden">
+    <h2>Loonstroken uploaden</h2>
+    <form method="post" action="/administratie/lonen" enctype="multipart/form-data">
+      <p><input type="file" name="bestanden" multiple accept=".pdf,application/pdf" aria-label="Loonstroken"></p>
+      <button class="knop vol" type="submit">Uploaden</button>
+    </form>
+    <p class="noot">Eén pdf met alle medewerkers mag ook. Buurmanitor leest hem zelf uit, zonder Claude, en bewaart alleen naam, maand en bedrag. De pdf blijft in Loket.nl.</p>
+  </section>
+  {% for p in personen %}
+  <section class="kaart" id="persoon{{ p.nummer }}">
+    <h2>{{ p.naam }}</h2>
+    {% if not p.iban %}<p class="item urgent">Vul het rekeningnummer in. Het staat niet op de loonstrook.</p>{% endif %}
+    <form method="post" action="/administratie/lonen/persoon/{{ p.nummer }}">
+      <p><label>Rekeningnummer (IBAN)<br><input type="text" name="iban" value="{{ p.iban }}" autocomplete="off" spellcheck="false" style="width:100%" required></label></p>
+      <p><label>Op naam van<br><input type="text" name="rekening_naam" value="{{ p.rekening_naam }}" maxlength="70" style="width:100%" required></label></p>
+      <p><label>Naam in de omschrijving<br><input type="text" name="kort" value="{{ p.kort }}" maxlength="60" style="width:100%" required></label></p>
+      <button class="knop" type="submit">Opslaan</button>
+    </form>
+  </section>
+  {% endfor %}
+</div>
+
+{% include "_administratie_bank.html" %}
+
+{% if klaar %}
+<section class="kaart">
+  <h2>Overgemaakt</h2>
+  <table class="tabel">
+    <tr><th>Maand</th><th>Medewerker</th><th class="getal">Bedrag</th><th></th></tr>
+    {% for r in klaar %}<tr><td>{{ r.maandnaam }}</td><td>{{ r.naam }}</td><td class="getal">{{ euro(r.bedrag) }}</td>
+      <td>{% if r.bank %}<span class="label groen">betaald op {{ r.bank.datum.strftime('%d-%m-%Y') }}</span>{% elif r.overgemaakt %}<span class="label">gemeld, nog niet in de bank gezien</span>
+        <a href="/administratie/lonen/{{ r.id }}/betalen">Bekijken</a>{% else %}<span class="label">niets uit te betalen</span>{% endif %}</td></tr>{% endfor %}
+  </table>
+</section>
+{% endif %}
+{% endblock %}

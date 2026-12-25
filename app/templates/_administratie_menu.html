@@ -3,7 +3,7 @@
 {% set n = adm_menu() %}
 {% set deel = 'declaraties' if pad.startswith('/administratie/declaraties') or (s is defined and s and s.prive_betaald)
   else 'stukken' if pad.startswith('/administratie/stuk') else 'betalingen' if pad.startswith('/administratie/betaling')
-  else 'debiteuren' if pad.startswith('/administratie/debiteuren') else 'stripe' if pad.startswith('/administratie/stripe')
+  else 'lonen' if pad.startswith('/administratie/lonen') else 'debiteuren' if pad.startswith('/administratie/debiteuren') else 'stripe' if pad.startswith('/administratie/stripe')
   else 'btw' if pad.startswith(('/administratie/aangifte', '/administratie/btw', '/administratie/autos')) else 'toewijzing' if pad.startswith('/administratie/toewijzing') else 'overzicht' %}
 <nav class="admmenu" aria-label="Administratie">
   {% for sleutel, adres, naam, titel, icoon in [
@@ -11,6 +11,7 @@
     ('stukken', '/administratie/stukken', 'Stukken', 'Facturen en bonnen aanleveren en boeken', '<path d="M6 3h8l5 5v13H6zM14 3v5h5M9 13h7M9 17h7"/>'),
     ('betalingen', '/administratie/betalingen', 'Betalingen', 'Betalingen zonder factuur', '<path d="M3 6h18v12H3zM3 10h18M7 15h4"/>'),
     ('declaraties', '/administratie/declaraties', 'Declaraties', 'Zakelijke aankopen die je privé betaalde', '<path d="M5 3h14v18l-2.3-1.6L14.300 21 12 19.400 9.700 21l-2.400-1.600L5 21zM9 8h6M9 12h6"/>'),
+    ('lonen', '/administratie/lonen', 'Lonen', 'Loonstroken inlezen en overmaken', '<path d="M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0"/>'),
     ('debiteuren', '/administratie/debiteuren', 'Verkoop', 'Openstaande verkoopfacturen', '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>'),
     ('stripe', '/administratie/stripe', 'Stripe', 'Uitbetalingen van de kaartverkoop', '<path d="M3 8h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4zM14 8v10"/>'),
     ('btw', '/administratie/aangifte', 'Btw-aangifte', 'Wat je invult bij de Belastingdienst', '<path d="M6 18 18 6M7.500 9.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM16.500 18.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>'),
