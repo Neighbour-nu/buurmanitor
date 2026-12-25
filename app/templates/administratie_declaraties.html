@@ -40,8 +40,25 @@
       <button class="knop" type="submit">Vastleggen</button>
     </form>
     {% if rel %}</details>{% endif %}
+    <h3 id="rekening">Uitbetalen aan</h3>
+    {% if rek %}<p>{{ rek.naam }}, {{ rek.iban }}</p><details><summary>Wijzigen</summary>{% endif %}
+    <form method="post" action="/administratie/declaraties/rekening">
+      <p><label>Je eigen rekeningnummer (IBAN)<br><input type="text" name="iban" value="{{ rek.iban if rek else '' }}" autocomplete="off" spellcheck="false" style="width:100%" required></label></p>
+      <p><label>Op naam van<br><input type="text" name="naam" value="{{ rek.naam if rek else 'M.J.H. Buurman' }}" maxlength="70" style="width:100%" required></label></p>
+      <button class="knop" type="submit">Opslaan</button>
+    </form>
+    {% if rek %}</details>{% endif %}
   </section>
 </div>
+
+{% if open_betalen %}
+<section class="kaart" id="overmaken">
+  <h2>Naar jezelf overmaken: {{ euro(te_betalen) }}</h2>
+  <p>{% for d in open_betalen %}{{ d.nummer }} ({{ euro(d.totaal) }}){{ ', ' if not loop.last }}{% endfor %}</p>
+  {% if rek %}<p><a class="knop vol" href="/administratie/declaraties/overmaken">{{ 'Alles in één keer overmaken' if open_betalen | length > 1 else 'Overmaken' }} met je bankapp</a></p>
+  {% else %}<p class="item urgent">Vul hieronder eerst je rekeningnummer in.</p>{% endif %}
+</section>
+{% endif %}
 
 {% if bezig %}<p class="item" id="bezig">Buurmanitor leest nog {{ bezig }} {{ 'bon' if bezig == 1 else 'bonnen' }}. Deze pagina ververst vanzelf.</p>{% endif %}
 
@@ -118,8 +135,10 @@
         {% if d.fout %}<p class="noot">⚠️ {{ d.fout }}</p>{% endif %}
         {% if d.vast %}<div class="knoppenrij"><form method="post" action="/administratie/declaraties/{{ d.id }}/opnieuw"><button class="knop vol" type="submit">Opnieuw proberen</button></form>
           <form method="post" action="/administratie/declaraties/{{ d.id }}/loslaten"><button class="knop" type="submit">Loslaten</button></form></div>{% endif %}</td>
-      <td>{% if d.betaald %}<span class="label groen">betaald</span> op {{ d.betaald.datum.strftime('%d-%m-%Y') }}
-        {% elif d.status in ('geboekt', 'controle') %}<span class="label rood">nog overmaken</span> {{ euro(d.totaal) }} van de zakelijke rekening naar jezelf, met als omschrijving <b>{{ d.nummer }}</b>{% endif %}</td></tr>
+      <td>{% if d.betaald %}<span class="label groen">betaald</span> op {{ d.betaald.datum.strftime('%d-%m-%Y') }}{% if d.samen > 1 %} <span class="noot">(in één bedrag van {{ euro(d.betaald.bedrag | abs) }})</span>{% endif %}
+          {% if d.nog_afletteren %}<br><span class="noot">Nog afletteren in Exact.{% if d.verkeerd_op %} Exact zette de betaling op {{ d.verkeerd_op }}; hij hoort op Crediteuren.{% endif %}</span>{% endif %}
+        {% elif d.overgemaakt %}<span class="label">gemeld, nog niet in de bank gezien</span> <a href="/administratie/declaraties/overmaken?ids={{ d.id }}">Bekijken</a>
+        {% elif d.status in ('geboekt', 'controle') %}<span class="label rood">nog overmaken</span> {{ euro(d.totaal) }} <a href="/administratie/declaraties/overmaken?ids={{ d.id }}">Alleen deze overmaken</a>{% endif %}</td></tr>
     {% endfor %}
   </table>
 </section>

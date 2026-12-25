@@ -331,7 +331,7 @@ def betalingen_lijst(request: Request, melding: str = "", fout: str = ""):
         drive_tellers = c.execute("SELECT count(*) AS n, count(stuk_id) AS gekoppeld FROM adm_drive").fetchone()
         google = c.execute("SELECT id, naam, account, drive FROM post_koppelingen WHERE soort = 'google' AND actief ORDER BY id").fetchall()
         drive_taak = c.execute("SELECT laatst, resultaat, fout FROM taken WHERE naam = 'administratie_drive'").fetchone()
-        links = api.boeking_links(c, [(r.get("factuur") or {}).get("EntryNumber") or (r["stuk"] or {}).get("exact_boekstuk")
+        links = api.boeking_links(c, [r["declaraties"][0]["boekstuk"] if r["hoe"] == "declaratie" else (r.get("factuur") or {}).get("EntryNumber") or (r["stuk"] or {}).get("exact_boekstuk")
                                       for r in o["afletteren"]])
         bankstand = exact_bank.stand(c)
     return templates.TemplateResponse(request, "administratie_betalingen.html", ctx(

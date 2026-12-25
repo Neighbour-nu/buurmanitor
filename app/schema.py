@@ -1127,6 +1127,8 @@ MIGRATIES = [
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS overgemaakt timestamptz",
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS prive_betaald boolean NOT NULL DEFAULT false",
     "ALTER TABLE adm_stukken ADD COLUMN IF NOT EXISTS declaratie_id int REFERENCES adm_declaratie(id) ON DELETE SET NULL",
+    # Martijn gaf aan dat hij deze declaratie naar zichzelf heeft overgemaakt
+    "ALTER TABLE adm_declaratie ADD COLUMN IF NOT EXISTS overgemaakt timestamptz",
     # Een stapel bonnen in één keer geüpload: één bericht in Telegram voor de hele stapel in plaats van een per bon. klaar: alles is binnen.
     """CREATE TABLE IF NOT EXISTS adm_bundel (
         id text PRIMARY KEY,

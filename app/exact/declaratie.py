@@ -17,12 +17,15 @@ import re
 import traceback
 from decimal import Decimal
 
+from ..clara import kluis
 from ..kern import config
-from . import api, betalingen, boeken, btw, ophalen, stripe_boeken, stukken, uitlezen
+from . import api, betalen, betalingen, boeken, btw, ophalen, stripe_boeken, stukken, uitlezen
 from . import voorstel as vs
 
 NUL = Decimal("0.00")
 INSTELLING = "adm_declarant"
+REKENING = "adm_declarant_rekening"  # naam en iban voor de uitbetaling, versleuteld
+MAX_SAMEN = 9  # zoveel nummers passen in de omschrijving van een overboeking
 STANDAARD_NAAM = "M.J.H. Buurman (declaraties)"
 HANGT = dt.timedelta(minutes=15)
 
@@ -317,19 +320,84 @@ def loslaten(c, did, door="scherm"):
     return "Losgelaten: de bonnen staan weer klaar."
 
 
+def uitbetaling(r, declaraties):
+    """Welke declaraties met deze bankregel zijn uitbetaald: hun nummers staan in de omschrijving en samen zijn ze precies het bedrag.
+    Eén bedrag voor meer declaraties mag dus ook. Pure functie."""
+    if not r["bedrag"] or r["bedrag"] >= 0:
+        return []
+    tekst = re.sub(r"\W", "", r["omschrijving"] or "").casefold()
+    kaal = {d["id"]: re.sub(r"\W", "", d["nummer"]).casefold() for d in declaraties}
+    # zonder leestekens, want die laat de bank soms weg; DECL-2026-12-2 (decl2026122) is door de cijfergrens niet ook DECL-2026-12
+    genoemd = [d for d in declaraties if re.search(re.escape(kaal[d["id"]]) + r"(?!\d)", tekst)]
+    return genoemd if genoemd and sum(d["totaal"] for d in genoemd) == -r["bedrag"] else []
+
+
+def rekening(c):
+    """{naam, iban} waarnaar Martijn zijn declaraties overmaakt, of None."""
+    r = c.execute("SELECT waarde FROM instellingen WHERE sleutel = %s", (REKENING,)).fetchone()
+    return json.loads(kluis.open_(r["waarde"])) if r else None
+
+
+def bewaar_rekening(c, naam, iban):
+    iban = re.sub(r"\s", "", iban or "").upper()
+    if not betalen.iban_goed(iban) or iban[:2] not in betalen.SEPA:
+        raise DeclaratieFout("Dit rekeningnummer klopt niet. Kijk het nog eens na.")
+    if not naam.strip():
+        raise DeclaratieFout("Vul ook de naam in.")
+    c.execute("INSERT INTO instellingen (sleutel, waarde) VALUES (%s, %s) ON CONFLICT (sleutel) DO UPDATE SET waarde = EXCLUDED.waarde",
+              (REKENING, kluis.sluit(json.dumps({"naam": naam.strip()[:70], "iban": iban}))))
+    stukken.log(c, None, "rekeningnummer voor de uitbetaling van declaraties vastgelegd", "scherm")
+
+
+def over_te_maken(rijen):
+    """Geboekt, niet in de bank gezien en niet gemeld als overgemaakt; de oudste eerst. Pure functie."""
+    return [d for d in reversed(rijen) if d["status"] in ("geboekt", "controle") and not d["betaald"] and not d["overgemaakt"]][:MAX_SAMEN]
+
+
+def betaalscherm(c, ids=()):
+    """Voor het betaalscherm (zelfde sjabloon als bij facturen): de gekozen declaraties, anders alles wat nog open staat, in één bedrag."""
+    rijen = eerdere(c)
+    gekozen = [d for d in reversed(rijen) if d["id"] in ids and d["status"] in ("geboekt", "controle")][:MAX_SAMEN] if ids else over_te_maken(rijen)
+    if not gekozen:
+        return None
+    rek, stop, let_op = rekening(c), [], []
+    if not rek:
+        stop.append("Vul eerst bij Declaraties je rekeningnummer in.")
+    for d in gekozen:
+        if d["betaald"]:
+            let_op.append(f"{d['nummer']} is al betaald op {d['betaald']['datum']:%d-%m-%Y}.")
+        elif d["overgemaakt"]:
+            let_op.append(f"Je gaf op {d['overgemaakt'].astimezone(config.TZ):%d-%m-%Y} aan dat je {d['nummer']} hebt overgemaakt.")
+    totaal, oms = sum(d["totaal"] for d in gekozen), " ".join(d["nummer"] for d in gekozen)
+    naam, iban = (rek["naam"], rek["iban"]) if rek else ("", "")
+    return {"ids": [d["id"] for d in gekozen], "gemeld": all(d["overgemaakt"] for d in gekozen), "naam": naam, "iban": iban,
+            "iban_leesbaar": betalen.iban_leesbaar(iban), "bedrag": totaal, "omschrijving": oms, "kenmerk": False, "stop": stop, "let_op": let_op,
+            "bekend": "", "vervalt": None, "te_laat": False, "qr": "" if stop else betalen.qr_svg(betalen.epc(naam, iban, totaal, oms))}
+
+
+def meld_overgemaakt(c, ids, gedaan):
+    for d in c.execute("""UPDATE adm_declaratie SET overgemaakt = CASE WHEN %s THEN now() END WHERE id = ANY(%s) AND status IN ('geboekt', 'controle')
+                          RETURNING nummer""", (gedaan, list(ids))).fetchall():
+        stukken.log(c, None, f"declaratie {d['nummer']}: {'overgemaakt gemeld' if gedaan else 'toch niet overgemaakt'}", "scherm")
+
+
 def eerdere(c):
     """De gemaakte declaraties, nieuwste eerst, met de uitbetaling als die in de bank staat."""
     rijen = [dict(r) for r in c.execute("""SELECT d.*, (SELECT count(*) FROM adm_stukken s WHERE s.declaratie_id = d.id) AS bonnen,
                                              d.moment < now() - %s AS oud FROM adm_declaratie d ORDER BY d.jaar DESC, d.maand DESC, d.id DESC""", (HANGT,))]
     if not rijen:
         return rijen
-    bank = [r for r in ophalen.bank_regels(c) if r["bedrag"] and r["bedrag"] < 0]
-    gebruikt = set()
     for d in rijen:
-        kaal = re.sub(r"\W", "", d["nummer"]).casefold()
-        d["betaald"] = next((r for r in bank if r["id"] not in gebruikt and -r["bedrag"] == d["totaal"]
-                             and re.search(kaal + r"(?!\d)", re.sub(r"[^\w]", "", r["omschrijving"] or "").casefold())), None)
-        if d["betaald"]:
-            gebruikt.add(d["betaald"]["id"])
+        d["betaald"] = None
+    for r in ophalen.bank_regels(c):
+        for d in uitbetaling(r, [d for d in rijen if not d["betaald"]]):
+            d["betaald"] = r
+    crediteuren = {k for k, i in btw.stam(c, "rekening").items() if str(i.get("Type")) == "22"}
+    namen = {k: i.get("Description") or "" for k, i in btw.stam(c, "rekening").items()}
+    posten = {str(r["nr"]) for r in c.execute("SELECT gegevens->>'EntryNumber' AS nr FROM exact_stam WHERE soort = 'open_inkoop'")}
+    for d in rijen:
+        d["samen"] = sum(1 for x in rijen if d["betaald"] and x["betaald"] and x["betaald"]["id"] == d["betaald"]["id"])
+        d["nog_afletteren"] = bool(d["betaald"] and str(d["boekstuk"]) in posten)
+        d["verkeerd_op"] = ", ".join(f"{k} {namen.get(k, '')}".strip() for k in (d["betaald"]["tegen"] if d["nog_afletteren"] else []) if k not in crediteuren)
         d["vast"] = d["status"] == "fout" or (d["status"] == "bezig" and d["oud"])
     return rijen

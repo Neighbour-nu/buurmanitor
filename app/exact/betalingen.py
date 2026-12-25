@@ -151,6 +151,8 @@ def overzicht(c, start):
         stukken[s["ref"].removeprefix("bank:")] = s
     inkoop, verkoop = _open_posten(c, "open_inkoop"), _open_posten(c, "open_verkoop")
     nee = {(r["ref"], r["hid"]) for r in c.execute("SELECT ref, hid FROM adm_debiteur_nee WHERE bron = 'bank'")}
+    from . import declaratie  # pylint: disable=import-outside-toplevel  (declaratie gebruikt deze module)
+    declaraties = c.execute("SELECT id, nummer, totaal, boekstuk FROM adm_declaratie WHERE status IN ('geboekt', 'controle')").fetchall()
     uit = {"ontbreekt": [], "afletteren": [], "geen": []}
     for r in regels:
         rid = str(r["id"])
@@ -171,6 +173,11 @@ def overzicht(c, start):
             continue
         if r["stuk"] and r["stuk"]["status"] in ("geboekt", "controle"):
             r["factuur"], r["hoe"] = None, "stuk"
+            uit["afletteren"].append(r)
+            continue
+        r["declaraties"] = declaratie.uitbetaling(r, declaraties)
+        if r["declaraties"]:
+            r["factuur"], r["hoe"] = None, "declaratie"
             uit["afletteren"].append(r)
             continue
         posten = inkoop if r["richting"] == "uit" else [p for p in verkoop if (rid, str(p.get("HID"))) not in nee]

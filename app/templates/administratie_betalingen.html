@@ -133,9 +133,10 @@
     <tr><td>{{ r.datum.strftime('%d-%m-%Y') }}</td><td><span class="label{% if r.richting == 'in' %} groen{% endif %}">{{ r.richting }}</span></td>
       <td class="getal">{{ euro(r.betaald) }}</td>
       <td>{{ r.relatie_naam or '' }}<br><span class="noot">{{ (r.omschrijving or '') | truncate(90) }}</span>{% if r.kruispost %}<br><span class="noot"><b>Staat in Exact op Kruisposten.</b> Zet hem daar eerst op Crediteuren bij de juiste relatie, dan kun je afletteren.</span>{% endif %}</td>
-      {% set nr = r.factuur.EntryNumber if r.hoe != 'stuk' else r.stuk.exact_boekstuk %}
+      {% set nr = r.declaraties[0].boekstuk if r.hoe == 'declaratie' else r.stuk.exact_boekstuk if r.hoe == 'stuk' else r.factuur.EntryNumber %}
       {% set bs %}{% if links.get(nr) %}<a href="{{ links[nr] }}" target="_blank" rel="noopener">{{ nr }}</a>{% else %}{{ nr }}{% endif %}{% endset %}
-      <td>{% if r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ bs }}
+      <td>{% if r.hoe == 'declaratie' %}<a href="/administratie/declaraties#eerdere">je {{ 'declaratie' if r.declaraties | length == 1 else 'declaraties' }}</a>: {% for d in r.declaraties %}{{ d.nummer }} (boekstuk {{ d.boekstuk }}){{ ', ' if not loop.last }}{% endfor %}
+        {% elif r.hoe == 'stuk' %}<a href="/administratie/stuk/{{ r.stuk.id }}">{{ r.stuk.naam or 'aangeleverde factuur' }}</a>, boekstuk {{ bs }}
         {% else %}{{ r.factuur.AccountName }} · factuur {{ r.factuur.InvoiceNumber or r.factuur.YourRef or '' }} · boekstuk {{ bs }}
           {% if r.hoe == 'gekozen' %}<span class="noot">(door jou gekoppeld{% if r.deel %}; bedrag wijkt af van de factuur ({{ euro(r.factuur.Amount | abs) }}): deelbetaling?{% endif %})</span>
           <form method="post" action="/administratie/betaling/{{ r.id }}/terug" style="display:inline"><button class="knop" type="submit">Ontkoppelen</button></form>{% endif %}

@@ -230,6 +230,9 @@ Een stapel mag in één keer (slepen, kiezen of als zip, tot 200 bestanden). De 
 hoort daar een bundel bij (tabel `adm_bundel`) en komt er één Telegram-bericht voor de hele stapel. Vragen beantwoord je in de lijst, zo nodig
 in één keer voor alle bonnen van dezelfde leverancier.
 
+Uitbetalen gaat met één QR-code voor alle geboekte declaraties die nog open staan, met de nummers in de omschrijving. Buurmanitor herkent de betaling
+aan die nummers en het totaal, ook als het er meer zijn (`declaratie.uitbetaling`), en laat zien of er in Exact nog afgeletterd moet worden.
+
 ### Stukken aanleveren en boeken (fase 2 en 3)
 
 Facturen en bonnetjes komen binnen via Administratie > Stukken (upload), een foto of pdf naar de Telegram-bot van

@@ -1936,6 +1936,8 @@ def test_declaraties_in_bulk(klant, exact, monkeypatch):
         return g, lees.controleren(g)
     monkeypatch.setattr(lees, "lezen", lezen)
     monkeypatch.setattr(verwerken, "op_achtergrond", lambda: None)
+    with _c() as c:
+        c.execute("DELETE FROM adm_bundel")
     berichten = []
     monkeypatch.setattr(verwerken.telegram.STANDAARD, "actief", lambda: True)
     monkeypatch.setattr(verwerken.telegram.STANDAARD, "stuur", lambda t, k=None: berichten.append(t) or {"message_id": 1})
@@ -1991,3 +1993,78 @@ def test_declaraties_in_bulk(klant, exact, monkeypatch):
     monkeypatch.setattr(stukken, "ZIP_MAX", 2)
     with pytest.raises(stukken.StukFout, match="te groot"):
         stukken.uitpakken("z.zip", zipje)
+
+
+def test_declaraties_in_een_bedrag(klant, exact, monkeypatch):
+    """Eén QR-code voor alle open declaraties, en dat ene bedrag weer herkennen in de bank."""
+    from app.exact import betalen, betalingen, declaratie  # pylint: disable=import-outside-toplevel
+    codes = []
+    echt = betalen.epc
+    monkeypatch.setattr(betalen, "epc", lambda *a: codes.append(echt(*a)) or codes[-1])
+
+    def d(i, nummer, totaal):
+        return {"id": i, "nummer": nummer, "totaal": Decimal(totaal)}
+
+    def r(oms, bedrag):
+        return {"omschrijving": oms, "bedrag": Decimal(bedrag)}
+    drie = [d(1, "DECL-2026-12", "100"), d(2, "DECL-2026-12-2", "50.50"), d(3, "DECL-2027-01", "7")]
+
+    def wie(*a):
+        return [x["id"] for x in declaratie.uitbetaling(r(*a), drie)]
+    assert wie("MJH Buurman DECL-2026-12 DECL-2026-12-2", "-150.50") == [1, 2] and wie("decl 2026 12 2", "-50.50") == [2]
+    assert wie("DECL-2026-12", "-100") == [1] and wie("DECL-2026-12", "-99") == [] and wie("DECL-2026-12", "100") == [] and wie("iets anders", "-100") == []
+    assert wie("DECL-2026-12DECL-2026-12-2DECL-2027-01", "-157.50") == [1, 2, 3]
+
+    pad = "/administratie/declaraties"
+
+    def post(p, **data):
+        antw = klant.post(pad + p, headers=FORM, data=data, follow_redirects=False)
+        assert antw.status_code == 303, antw.text
+        return urllib.parse.unquote_plus(antw.headers["location"])
+    assert "niets meer" in urllib.parse.unquote_plus(klant.get(pad + "/overmaken", headers=KOP, follow_redirects=False).headers["location"])
+    with _c() as c:
+        c.execute("DELETE FROM instellingen WHERE sleutel = %s", (declaratie.REKENING,))
+        c.execute("DELETE FROM adm_declaratie")
+        c.execute("DELETE FROM exact_regels")
+        ids = [c.execute("INSERT INTO adm_declaratie (nummer, jaar, maand, status, totaal, boekstuk) VALUES (%s, 2026, %s, 'geboekt', %s, %s) RETURNING id", x).fetchone()["id"]
+               for x in (("DECL-2026-11", 11, "100.00", 26600901), ("DECL-2026-12", 12, "50.50", 26600902))]
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('dagboek', '24', '{"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "11004"}'),
+                     ('open_inkoop', 'x1', '{"EntryNumber": 26600901, "JournalCode": "60", "Amount": -100, "AccountName": "M.J.H. Buurman (declaraties)"}'),
+                     ('open_inkoop', 'x2', '{"EntryNumber": 26600902, "JournalCode": "60", "Amount": -50.5, "AccountName": "M.J.H. Buurman (declaraties)"}')""")
+    assert "eerst je rekeningnummer" in klant.get(pad, headers=KOP).text and "Vul eerst" in klant.get(pad + "/overmaken", headers=KOP).text and not codes
+    assert "klopt niet" in post("/rekening", iban="NL00ABNA0417164300", naam="M.J.H. Buurman") and "opgeslagen" in post("/rekening", iban="NL91 ABNA 0417 1643 00", naam="M.J.H. Buurman")
+    with _c() as c:
+        assert "ABNA" not in c.execute("SELECT waarde FROM instellingen WHERE sleutel = %s", (declaratie.REKENING,)).fetchone()["waarde"]
+    pagina = klant.get(pad, headers=KOP).text
+    assert "€ 150,50" in pagina and "Alles in één keer overmaken" in pagina
+    pagina = klant.get(pad + "/overmaken", headers=KOP)
+    assert "<svg" in pagina.text and pagina.headers["cache-control"] == "no-store" and f'action="{pad}/overmaken?ids={ids[0]},{ids[1]}"' in pagina.text
+    assert codes[-1].split("\n")[5:] == ["M.J.H. Buurman", "NL91ABNA0417164300", "EUR150.50", "", "", "DECL-2026-11 DECL-2026-12"]
+    klant.get(f"{pad}/overmaken?ids={ids[1]}", headers=KOP)
+    assert "EUR50.50" in codes[-1]
+    post(f"/overmaken?ids={ids[0]},{ids[1]}", gedaan="1")
+    pagina = klant.get(pad, headers=KOP).text
+    assert "gemeld, nog niet in de bank gezien" in pagina and 'id="overmaken"' not in pagina
+    # Exact zet de betaling op de rekening-courant: dat moet je zien
+    with _c() as c:
+        for regel, rek, b in ((1, "11004", "-150.50"), (2, "17200", "150.50")):
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, omschrijving, bedrag) VALUES
+                         (%s, '00000000-0000-0000-0099-000000000001', current_date, 2026, 12, '24', 1, %s, %s, 'MJH Buurman DECL-2026-11 DECL-2026-12', %s)""",
+                      (f"00000000-0000-0000-0098-{regel:012d}", regel, rek, b))
+    pagina = klant.get(pad, headers=KOP).text
+    assert "in één bedrag van € 150,50" in pagina and "17200" in pagina and "Nog afletteren in Exact" in pagina
+    # op crediteuren: bij Betalingen onder 'alleen nog afletteren', niet als ontbrekende factuur
+    with _c() as c:
+        c.execute("UPDATE exact_regels SET rekening = '1600' WHERE rekening = '17200'")
+        c.execute("""INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_inkoop', 'x3',
+                     '{"EntryNumber": 1, "JournalCode": "24", "Amount": 150.5, "Description": "MJH Buurman DECL-2026-11 DECL-2026-12"}')""")
+        o = betalingen.overzicht(c, dt.date(2020, 1, 1))
+        assert not o["ontbreekt"] and [len(x["declaraties"]) for x in o["afletteren"]] == [2]
+    assert "je declaraties</a>: DECL-2026-1" in klant.get("/administratie/betalingen", headers=KOP).text
+    pagina = klant.get(pad, headers=KOP).text
+    assert "Nog afletteren in Exact" in pagina and "17200" not in pagina
+    with _c() as c:
+        c.execute("DELETE FROM exact_stam WHERE soort = 'open_inkoop'")
+    assert "Nog afletteren" not in klant.get(pad, headers=KOP).text
+    with _c() as c:
+        c.execute("DELETE FROM adm_declaratie")

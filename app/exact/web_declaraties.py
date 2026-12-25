@@ -8,9 +8,10 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
+from ..clara import kluis
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, declaratie, stukken, uitlezen, verwerken
+from . import api, betalen, declaratie, stukken, uitlezen, verwerken
 from . import voorstel as vs
 
 router = APIRouter()
@@ -33,12 +34,17 @@ def scherm(request: Request, melding: str = "", fout: str = ""):
         links = api.boeking_links(c, [d["boekstuk"] for d in eerdere if d["boekstuk"]], {d["boekstuk"]: d["entry"] for d in eerdere if d["boekstuk"] and d["entry"]})
         relaties = sorted(({"id": k, "naam": i.get("Name") or "", "code": str(i.get("Code") or "").strip()} for k, i in gg.relaties.items()
                            if "buurman" in (i.get("Name") or "").casefold()), key=lambda r: r["naam"])
+        try:
+            rek = declaratie.rekening(c)
+        except kluis.KluisFout as e:
+            rek, fout = None, fout or str(e)
+    open_betalen = declaratie.over_te_maken(eerdere)
     wacht = [s for m in maanden for s in m["wacht"]]
     vragen = declaratie.met_buren([s for s in wacht if s["status"] != "nieuw"])
     rekeningen = [{"code": k, "naam": i.get("Description") or ""} for k, i in sorted(gg.rekeningen.items())
                   if gg.is_resultaat(k) or i.get("BalanceType") == "B" and not i.get("IsBlocked")] if vragen else []
     return templates.TemplateResponse(request, "administratie_declaraties.html", ctx(
-        request, "administratie", vragen=vragen, bezig=sum(s["status"] == "nieuw" for s in wacht), rekeningen=rekeningen, stapel=STAPEL, rel=rel, relaties=relaties, maanden=maanden, eerdere=eerdere, links=links, status=stukken.STATUS,
+        request, "administratie", rek=rek and rek | {"iban": betalen.iban_leesbaar(rek["iban"])}, open_betalen=open_betalen, te_betalen=sum(d["totaal"] for d in open_betalen), vragen=vragen, bezig=sum(s["status"] == "nieuw" for s in wacht), rekeningen=rekeningen, stapel=STAPEL, rel=rel, relaties=relaties, maanden=maanden, eerdere=eerdere, links=links, status=stukken.STATUS,
         standaard_naam=declaratie.STANDAARD_NAAM, melding=melding, fout=fout))
 
 
@@ -155,9 +161,43 @@ async def _doe(request, functie, *args):
             return functie(c, *args)
     try:
         uit = await asyncio.to_thread(doe)
-    except (declaratie.DeclaratieFout, api.ExactFout) as e:
+    except (declaratie.DeclaratieFout, api.ExactFout, kluis.KluisFout) as e:
         return _naar(fout=str(e))
     return _naar(fout=uit) if uit.startswith("Niet geboekt") else _naar(melding=uit)
+
+
+@router.post(PAD + "/rekening")
+async def rekening(request: Request):
+    f = await request.form()
+    return await _doe(request, lambda c: declaratie.bewaar_rekening(c, str(f.get("naam") or ""), str(f.get("iban") or "")) or "Rekeningnummer opgeslagen.")
+
+
+def _ids(tekst):
+    return [int(x) for x in str(tekst or "").split(",") if x.isdecimal() and len(x) < 10]
+
+
+@router.get(PAD + "/overmaken", response_class=HTMLResponse)
+def overmaken(request: Request, ids: str = ""):
+    """Eén QR-code voor alle declaraties die nog uitbetaald moeten worden (of alleen de gekozen)."""
+    with db.pool.connection() as c:
+        try:
+            b = declaratie.betaalscherm(c, _ids(ids))
+        except kluis.KluisFout as e:
+            return _naar(fout=str(e))
+    if not b:
+        return _naar(melding="Er is niets meer over te maken.")
+    lijst = ",".join(map(str, b["ids"]))
+    r = templates.TemplateResponse(request, "administratie_betalen.html", ctx(
+        request, "administratie", s={"id": 0, "naam": "", "overgemaakt": b["gemeld"]}, b=b, titel=f"Declaratie overmaken: {b['omschrijving'].replace(' ', ' en ')}",
+        terug_adres=PAD, terug_tekst="Terug naar declaraties", meld_adres=f"{PAD}/overmaken?ids={lijst}"))
+    r.headers["Cache-Control"] = "no-store"
+    return r
+
+
+@router.post(PAD + "/overmaken")
+async def overgemaakt(request: Request, ids: str = ""):
+    gedaan = (await request.form()).get("gedaan") == "1"
+    return await _doe(request, lambda c: declaratie.meld_overgemaakt(c, _ids(ids), gedaan) or "Genoteerd.")
 
 
 @router.post(PAD + "/{jaar}/{maand}/boeken")
