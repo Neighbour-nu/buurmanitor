@@ -1,5 +1,6 @@
 """Het scherm Factureren: verkoopfacturen opstellen (ook uit een offerte), het voorbeeld bekijken en akkoord geven."""
 import asyncio
+import datetime as dt
 from collections import Counter
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -7,7 +8,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ..kern import db, planner
+from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
 from . import btw, uitlezen, verkoop
 from . import voorstel as vs
@@ -160,7 +161,7 @@ def factuur(request: Request, vid: int, melding: str = "", fout: str = ""):
         lijkt = [dict(gg.relaties[i], id=i, laatst=laatst.get(str(gg.relaties[i].get("Code") or "").strip())) for i in v["lijkt"]]
     v["heeft_pdf"] = bool(v.pop("pdf", None))
     return templates.TemplateResponse(request, "administratie_factuur.html", ctx(
-        request, "administratie", v=v, o=o, lijkt=lijkt, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, sjablonen=verkoop.SJABLONEN, omschrijving_max=verkoop.OMSCHRIJVING_MAX, adres=adres,
+        request, "administratie", vandaag=dt.datetime.now(config.TZ).date(), vooruit=dt.timedelta(days=verkoop.VOORUIT), v=v, o=o, lijkt=lijkt, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, sjablonen=verkoop.SJABLONEN, omschrijving_max=verkoop.OMSCHRIJVING_MAX, adres=adres,
         vast=v["status"] in ("gemaakt", "bezig", "controle") or v["exact_id"] or v["voor_ids"] is not None, melding=melding, fout=fout))
 
 
@@ -203,13 +204,14 @@ async def akkoord(request: Request, vid: int):
         verwacht = Decimal(str(f.get("verwacht"))) if f.get("verwacht") else None
     except InvalidOperation:
         raise HTTPException(400) from None
+    datum = uitlezen.datum(str(f.get("factuurdatum") or ""))
 
     def doe():
         with db.pool.connection() as c:
             v = _of_404(c, vid)
             if verwacht is None and not v["exact_id"] and v["voor_ids"] is None:
                 raise verkoop.VerkoopFout("Bekijk eerst het voorbeeld.")
-            return verkoop.maken(c, vid, verwacht)
+            return verkoop.maken(c, vid, verwacht, factuurdatum=datum)
     try:
         return _naar(f"/{vid}", melding=await asyncio.to_thread(doe))
     except verkoop.VerkoopFout as e:

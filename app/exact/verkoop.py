@@ -31,6 +31,7 @@ NUL, CENT = Decimal(0), Decimal("0.01")
 OPEN, VERWERKT = 20, 50  # status van een verkoopfactuur in Exact
 MARGE = Decimal("0.05")  # afronding per regel of per factuur
 HANGT = dt.timedelta(minutes=10)
+VOORUIT = 366  # dagen: zo ver mag de factuurdatum in de toekomst liggen
 ZOEKEN = 60  # dagen: zo lang zoekt Buurmanitor bij Verzonden naar de factuurmail
 FACTUURVELDEN = "InvoiceID,InvoiceNumber,InvoiceDate,DueDate,OrderedBy,OrderedByName,YourRef,Description,Remarks,Status,Type,Journal,AmountFC,Currency"
 REGELVELDEN = "ID,InvoiceID,Item,ItemCode,Description,Quantity,UnitPrice,VATCode,VATPercentage,AmountFC,LineNumber"
@@ -228,7 +229,7 @@ def voorbeeld(c, v, gg=None, art=None):
     if v["r"]["totaal"] <= 0 and not mist:
         mist.append("een bedrag boven nul")
     if v["datum"] and v["datum"] > _vandaag():
-        v["let_op"].append(f"Gepland voor {v['datum']:%d-%m-%Y}. Maak je hem nu, dan krijgt hij de datum van vandaag.")
+        v["let_op"].append(f"Gepland voor {v['datum']:%d-%m-%Y}. Maak je hem nu, dan kun je die datum alvast op de factuur zetten.")
     v["mist"] = mist
     return v
 
@@ -242,7 +243,7 @@ def lijst(c):
     gg, art = vs.Gegevens(c), artikelen(c)
     uit = {"te_doen": [], "later": [], "wacht": [], "gemaakt": []}
     for r in c.execute("""SELECT id, offerte_id, relatie, klant, regels, titel, wanneer, datum, referentie, opmerking, mail_aan, mail_tekst, sjabloon, status, totaal, exact_id,
-                          nummer, document, concept, mail_van, fout, gemaakt, moment, verzonden, verzonden_hoe, verzonden_van, verzonden_aan, mail_link, pdf IS NOT NULL AS heeft_pdf FROM adm_verkoop ORDER BY datum NULLS LAST, id""").fetchall():
+                          nummer, document, concept, mail_van, fout, gemaakt, moment, factuurdatum, verzonden, verzonden_hoe, verzonden_van, verzonden_aan, mail_link, pdf IS NOT NULL AS heeft_pdf FROM adm_verkoop ORDER BY datum NULLS LAST, id""").fetchall():
         v = voorbeeld(c, r, gg, art)
         if v["status"] == "gemaakt":
             uit["gemaakt"].append(v)
@@ -325,7 +326,7 @@ def _open_van(c, relatie):
 
 def body(gg, v):
     """Wat er naar Exact gaat voor een open factuur."""
-    kop = {"Journal": gg.dagboek("verkoop"), "OrderedBy": v["relatie"], "InvoiceTo": v["relatie"], "Type": 8020, "InvoiceDate": f"{_vandaag()}T00:00:00",
+    kop = {"Journal": gg.dagboek("verkoop"), "OrderedBy": v["relatie"], "InvoiceTo": v["relatie"], "Type": 8020, "InvoiceDate": f"{v['factuurdatum'] or _vandaag()}T00:00:00",
            "YourRef": v["referentie"][:60], "Description": v["titel"],
            "SalesInvoiceLines": [{"Item": r["item"], "Description": r["naam"][:100], "Quantity": float(r["aantal_"]), "UnitPrice": float(r["prijs_"]), "VATCode": r["code"]}
                                  for r in v["r"]["regels"]]}
@@ -338,7 +339,7 @@ def _zet(c, vid, **kw):
     c.execute("UPDATE adm_verkoop SET " + ", ".join(f"{k} = %s" for k in kw) + ", moment = now() WHERE id = %s", (*kw.values(), vid))
 
 
-def maken(c, vid, verwacht=None, door="scherm"):
+def maken(c, vid, verwacht=None, door="scherm", factuurdatum=None):
     """Akkoord op het voorbeeld (verwacht: het totaal dat Martijn zag), of verder waar het bleef steken. Geeft de uitslag als tekst."""
     v = haal(c, vid)
     if not v:
@@ -350,11 +351,15 @@ def maken(c, vid, verwacht=None, door="scherm"):
             raise VerkoopFout(f"Er mist nog: {'; '.join(vb['mist'])}.")
         if verwacht is not None and verwacht != vb["r"]["totaal"]:
             raise VerkoopFout("Het totaal is intussen veranderd. Kijk het voorbeeld nog eens na en geef opnieuw akkoord.")
+        factuurdatum = factuurdatum or _vandaag()
+        if not 0 <= (factuurdatum - _vandaag()).days <= VOORUIT:
+            raise VerkoopFout("Kies als factuurdatum vandaag of een latere dag, hooguit een jaar vooruit.")
     if not c.execute("""UPDATE adm_verkoop SET status = 'bezig', fout = '', moment = now() WHERE id = %s
                         AND (status IN ('voorstel', 'fout', 'controle') OR (status = 'bezig' AND moment < now() - %s)) RETURNING id""", (vid, HANGT)).fetchone():
         raise VerkoopFout("Deze factuur is al gemaakt of wordt nu gemaakt.")
     if not begonnen:
-        stukken.log(c, None, f"akkoord op verkoopfactuur {vid} voor {vb['klantnaam']}: € {vb['r']['totaal']}", door)
+        _zet(c, vid, factuurdatum=factuurdatum)
+        stukken.log(c, None, f"akkoord op verkoopfactuur {vid} voor {vb['klantnaam']}: € {vb['r']['totaal']}, factuurdatum {factuurdatum}", door)
     try:
         nummer = _stappen(c, vid, door)
     except (api.ExactFout, boeken.BoekFout, VerkoopFout) as e:
@@ -381,12 +386,16 @@ def _stappen(c, vid, door):
         if abs(bedrag - v["totaal"]) > MARGE:
             raise VerkoopFout(f"Exact rekent € {bedrag:.2f} en het voorbeeld was € {v['totaal']:.2f}. De factuur staat open in Exact, zonder nummer en niet geboekt. "
                               "Pas hem daar aan of verwijder hem, en klik dan op Verder.")
+        staat = api.datum(f.get("InvoiceDate"))
+        if staat and v["factuurdatum"] and abs((staat.date() - v["factuurdatum"]).days) > 1:  # een dag speling: Exact geeft tijden in UTC
+            raise VerkoopFout(f"Exact zette de factuur op {staat:%d-%m-%Y} in plaats van {v['factuurdatum']:%d-%m-%Y}. Hij staat open, zonder nummer en niet geboekt. "
+                              "Pas de datum daar aan of verwijder de factuur, en klik dan op Verder.")
         _, naam, layout = sjabloon(c, v)
         if not layout:
             raise VerkoopFout(f"Het sjabloon '{naam}' is niet gevonden in Exact. De factuur staat nog open, zonder nummer en niet geboekt.")
         try:
             p = api.schrijf(c, f"/{api.divisie(c)}/salesinvoice/PrintedSalesInvoices", {
-                "InvoiceID": str(v["exact_id"]), "InvoiceDate": f"{_vandaag()}T00:00:00", "DocumentLayout": layout, "SendEmailToCustomer": False, "SendInvoiceToCustomerPostbox": False})
+                "InvoiceID": str(v["exact_id"]), "InvoiceDate": f"{v['factuurdatum'] or _vandaag()}T00:00:00", "DocumentLayout": layout, "SendEmailToCustomer": False, "SendInvoiceToCustomerPostbox": False})
             if p.get("Document"):
                 _zet(c, vid, document=p["Document"])
         except api.Onzeker:

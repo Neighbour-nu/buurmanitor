@@ -1187,6 +1187,8 @@ MIGRATIES = [
         moment timestamptz NOT NULL DEFAULT now())""",
     # Het factuursjabloon in Exact: 'standaard', 'zerohero', of leeg: Buurmanitor bepaalt het aan de hand van de inhoud
     "ALTER TABLE adm_verkoop ADD COLUMN IF NOT EXISTS sjabloon text NOT NULL DEFAULT ''",
+    # De datum op de factuur, gekozen bij het akkoord ('datum' is wanneer Martijn wil factureren)
+    "ALTER TABLE adm_verkoop ADD COLUMN IF NOT EXISTS factuurdatum date",
     # Wanneer de factuurmail echt verstuurd is. verzonden_hoe: 'mailbox' (gevonden bij Verzonden) of 'hand' (Martijn gaf het door)
     """ALTER TABLE adm_verkoop ADD COLUMN IF NOT EXISTS verzonden timestamptz,
         ADD COLUMN IF NOT EXISTS verzonden_hoe text NOT NULL DEFAULT '',

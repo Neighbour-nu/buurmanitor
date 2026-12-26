@@ -102,7 +102,7 @@
   <p class="noot">Buurmanitor kijkt elke 10 minuten zelf bij Verzonden in je postbussen. Je hoeft niets aan te geven.</p>
   <div style="overflow-x:auto"><table class="tabel"><tr><th>Factuur</th><th>Klant</th><th class="getal">Bedrag</th><th>Mail</th><th></th></tr>
     {% for v in l.gemaakt %}
-    <tr><td><a href="/administratie/facturen/{{ v.id }}">{{ v.nummer }}</a><br><span class="noot">{{ v.gemaakt.strftime('%d-%m-%Y') }}</span></td><td>{{ v.klantnaam }}{% if v.titel %}<br><span class="noot">{{ v.titel }}</span>{% endif %}</td>
+    <tr><td><a href="/administratie/facturen/{{ v.id }}">{{ v.nummer }}</a><br><span class="noot">{{ (v.factuurdatum or v.gemaakt).strftime('%d-%m-%Y') }}</span></td><td>{{ v.klantnaam }}{% if v.titel %}<br><span class="noot">{{ v.titel }}</span>{% endif %}</td>
       <td class="getal">{{ euro(v.totaal) }}</td>
       <td>{% if v.verzonden %}<span class="label groen">verstuurd</span> {{ v.verzonden.strftime('%d-%m-%Y') }}{% if v.verzonden_hoe == 'mailbox' %} {{ v.verzonden.strftime('%H:%M') }}{% endif %}
         {% if v.mail_link %}<br><a href="{{ v.mail_link }}" target="_blank" rel="noopener">Bekijk de mail</a>{% elif v.verzonden_hoe == 'hand' %}<br><span class="noot">door jou doorgegeven</span>{% endif %}

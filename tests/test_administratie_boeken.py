@@ -2602,3 +2602,29 @@ def test_klant_staat_dubbel_in_exact(klant, verkopen, monkeypatch):
     klant.post(pad, headers=FORM, data=INVOER | {"relatie": "", "klant_naam": "UpperTest BV", "klant_adres": "Straat 1", "klant_postcode": "1234 AB", "klant_plaats": "Stad"})
     t = klant.get(pad, headers=KOP).text
     assert "staat vaker in Exact" not in t and "nog niet als klant in Exact" in t and "Akkoord: maak" in t
+
+
+def test_factuurdatum_later(klant, verkopen):
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    vandaag = verkoop._vandaag()  # pylint: disable=protected-access
+    later = vandaag + dt.timedelta(days=5)
+    pad, _ = _opgesteld(klant)
+    klant.post(pad, headers=FORM, data=INVOER | {"datum": later.isoformat()})
+    t = klant.get(pad, headers=KOP).text
+    assert f'min="{vandaag}"' in t and f'value="{later}"></label>' in t  # de geplande datum staat al ingevuld
+    for fout in (vandaag - dt.timedelta(days=1), vandaag + dt.timedelta(days=800)):
+        assert "vandaag of een latere dag" in _akkoord(klant, pad, verwacht="756.25", factuurdatum=fout.isoformat())
+    assert not verkopen.nep.posts and "is gemaakt" in _akkoord(klant, pad, verwacht="756.25", factuurdatum=later.isoformat())
+    assert [b["InvoiceDate"] for p, b in verkopen.nep.posts if "salesinvoice" in p] == [f"{later}T00:00:00"] * 2
+    assert f"Factuurdatum: {later:%d-%m-%Y}" in klant.get(pad, headers=KOP).text
+    # Exact nam een andere datum: stoppen voor hij definitief is
+    pad, vid = _opgesteld(klant)
+    verkopen.scheef = 10
+    _akkoord(klant, pad, verwacht="756.25", factuurdatum=later.isoformat())
+    f = list(verkopen.facturen.values())[-1]
+    f.update(AmountFC=756.25, InvoiceDate="/Date(1767225600000)/")
+    assert "in plaats van" in _akkoord(klant, pad) and len(_posts(verkopen, "PrintedSalesInvoices")) == 1
+    f["InvoiceDate"] = f"/Date({int(dt.datetime.combine(later, dt.time(), dt.timezone.utc).timestamp() * 1000)})/"
+    assert "is gemaakt" in _akkoord(klant, pad) and _posts(verkopen, "PrintedSalesInvoices")[1]["InvoiceDate"] == f"{later}T00:00:00"
+    with _c() as c:
+        assert verkoop.haal(c, vid)["factuurdatum"] == later

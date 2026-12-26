@@ -36,6 +36,7 @@
   <p><b>{{ v.klantnaam or 'Nog geen klant' }}</b><br>
     {% if v.nieuwe_klant %}{{ v.klant.adres or '' }} {{ v.klant.postcode or '' }} {{ v.klant.plaats or '' }}{% else %}{{ adres.AddressLine1 or '' }} {{ adres.Postcode or '' }} {{ adres.City or '' }}{% endif %}</p>
   <p class="noot">Sjabloon: {{ v.sjabloon_naam }}</p>
+  {% if v.factuurdatum and vast %}<p>Factuurdatum: {{ v.factuurdatum.strftime('%d-%m-%Y') }}</p>{% endif %}
   {% if v.titel %}<p>Omschrijving: {{ v.titel }}</p>{% endif %}
   {% if v.referentie %}<p>Uw referentie: {{ v.referentie }}</p>{% endif %}
   <div style="overflow-x:auto"><table class="tabel"><tr><th>Omschrijving</th><th class="getal">Aantal</th><th class="getal">Prijs</th><th>Btw</th><th class="getal">Bedrag</th></tr>
@@ -73,8 +74,10 @@
     {% else %}
       <form method="post" action="/administratie/facturen/{{ v.id }}/akkoord" class="eenmaal" id="akkoord">
         <input type="hidden" name="verwacht" value="{{ v.r.totaal }}">
+        <p><label>Factuurdatum <input type="date" name="factuurdatum" required min="{{ vandaag }}" max="{{ vandaag + vooruit }}" value="{{ v.datum if v.datum and v.datum > vandaag else vandaag }}"></label>
+          <span class="noot">Vandaag of later. De betaaltermijn en de btw-maand tellen vanaf deze datum.</span></p>
         <button class="knop vol" type="submit">Akkoord: maak de factuur van {{ euro(v.r.totaal) }}</button>
-        <p class="noot">Exact geeft de factuur een nummer en boekt hem, met de datum van vandaag. Daarna herstel je hem alleen nog met een creditfactuur. {% if v.mail_aan %}De mail aan {{ v.mail_aan }} komt als concept klaar te staan bij {{ v.mail_van }}; versturen doe je zelf.{% else %}Vul hieronder een e-mailadres in als je een conceptmail wilt.{% endif %}</p>
+        <p class="noot">Exact geeft de factuur meteen een nummer en boekt hem op de gekozen datum. Daarna herstel je hem alleen nog met een creditfactuur. {% if v.mail_aan %}De mail aan {{ v.mail_aan }} komt als concept klaar te staan bij {{ v.mail_van }}; versturen doe je zelf.{% else %}Vul hieronder een e-mailadres in als je een conceptmail wilt.{% endif %}</p>
       </form>
     {% endif %}
   {% endif %}
