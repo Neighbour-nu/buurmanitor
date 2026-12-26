@@ -602,6 +602,25 @@ def gmail_concept(toegang, ruw):
     return _gmail(toegang, "/drafts", body={"message": {"raw": base64.urlsafe_b64encode(ruw).decode()}}).get("id", "")
 
 
+def gmail_afzenders(toegang):
+    """De adressen waar dit Gmail-account vanaf mag mailen (het hoofdadres en bevestigde aliassen). Alleen lezen."""
+    return [s["sendAsEmail"].lower() for s in _gmail(toegang, "/settings/sendAs").get("sendAs", [])
+            if s.get("sendAsEmail") and (s.get("isPrimary") or s.get("verificationStatus", "accepted") == "accepted")]
+
+
+def ms_adres(toegang):
+    """Het mailadres van deze Outlook-postbus (dat kan afwijken van de inlognaam)."""
+    return (_graph(toegang, "/me?$select=mail").get("mail") or "").lower()
+
+
+def ms_concept(toegang, aan, onderwerp, tekst, naam, pdf):
+    """Een mail met een pdf als concept klaarzetten in Outlook; versturen doet Martijn zelf. Geeft het id van het concept."""
+    return _graph(toegang, "/me/messages", body={
+        "subject": onderwerp, "body": {"contentType": "Text", "content": tekst}, "toRecipients": [{"emailAddress": {"address": a}} for a in aan],
+        "attachments": [{"@odata.type": "#microsoft.graph.fileAttachment", "name": naam, "contentType": "application/pdf",
+                         "contentBytes": base64.b64encode(pdf).decode()}]}).get("id", "")
+
+
 def ms_stuur(toegang, aan, onderwerp, tekst):
     _graph(toegang, "/me/sendMail", body={"message": {"subject": onderwerp, "body": {"contentType": "Text", "content": tekst},
                                                       "toRecipients": [{"emailAddress": {"address": aan}}]}, "saveToSentItems": True}, methode="POST")

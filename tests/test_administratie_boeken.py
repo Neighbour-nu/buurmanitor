@@ -2133,8 +2133,15 @@ def verkopen(exact, monkeypatch):
     monkeypatch.setattr(api, "_open", nep)
     monkeypatch.setattr(verkoop, "PDF_WACHT", 0)
     monkeypatch.setattr(verkoop, "op_achtergrond", lambda: None)
-    monkeypatch.setattr(sync, "koppelingen", lambda c, alleen_actief=False: [{"id": 1, "soort": "google", "account": "ik@voorbeeld.nl"}])
+    monkeypatch.setattr(sync, "koppelingen", lambda c, alleen_actief=False: [
+        {"id": 1, "soort": "google", "account": "ik@voorbeeld.nl", "domein": "prive"}, {"id": 2, "soort": "microsoft", "account": "login@werk.nl", "domein": "fbim"},
+        {"id": 3, "soort": "microsoft", "account": "raad@gemeente.nl", "domein": "politiek"}])
     monkeypatch.setattr(sync, "toegang", lambda c, k: "t")
+    monkeypatch.setattr(bronnen, "_gmail", lambda t, pad, **k: {"sendAs": [{"sendAsEmail": "ik@voorbeeld.nl", "isPrimary": True}, {"sendAsEmail": "Ik@club.nl", "verificationStatus": "accepted"},
+                                                                          {"sendAsEmail": "oud@club.nl", "verificationStatus": "pending"}]})
+    nep.outlook = []
+    monkeypatch.setattr(bronnen, "_graph", lambda t, pad, **k: nep.outlook.append(k["body"]) or {"id": "o-1"} if "body" in k else {"mail": "Ik@werk.nl"})
+    verkoop._AFZENDERS.clear()  # pylint: disable=protected-access
     monkeypatch.setattr(bronnen, "gmail_concept", lambda t, ruw: nep.mails.append(ruw) or "concept-1")
     with _c() as c:
         c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('relatie', %s, %s)", (KLANT_ID, json.dumps(
@@ -2148,7 +2155,7 @@ def _posts(nep, eind):
 
 
 INVOER = {"relatie": KLANT_ID, "artikel": "CONSULT", "omschrijving": "Consultancy", "aantal": "5", "prijs": "125", "btw": "2", "titel": "Sessie", "datum": "2026-12-26",
-          "referentie": "V-001", "opmerking": "Sessie van 30 november", "mail_aan": "admin@klant.nl", "mail_tekst": "Beste Jan"}
+          "referentie": "V-001", "opmerking": "Sessie van 30 november", "mail_van": "ik@club.nl", "mail_aan": "admin@klant.nl", "mail_tekst": "Beste Jan"}
 
 
 def _opgesteld(klant):
@@ -2179,7 +2186,7 @@ def test_factuur_van_voorbeeld_tot_concept(klant, verkopen):
     assert _posts(verkopen, "PrintedSalesInvoices")[0]["SendEmailToCustomer"] is False
     import email  # pylint: disable=import-outside-toplevel
     m = email.message_from_bytes(verkopen.mails[0])
-    assert m["To"] == "admin@klant.nl" and m["Subject"] == "Factuur 26700101: Sessie" and [d.get_filename() for d in m.walk() if d.get_filename()] == ["Factuur 26700101.pdf"]
+    assert m["From"] == "ik@club.nl" and m["To"] == "admin@klant.nl" and m["Subject"] == "Factuur 26700101: Sessie" and [d.get_filename() for d in m.walk() if d.get_filename()] == ["Factuur 26700101.pdf"]
     assert klant.get(pad + "/pdf", headers=KOP).content.startswith(b"%PDF")
     # nog een keer akkoord, wijzigen of weghalen kan niet meer
     assert "al gemaakt" in _akkoord(klant, pad, verwacht="756.25") and len(_posts(verkopen, "/SalesInvoices")) == 1
@@ -2246,6 +2253,8 @@ def test_offerte_wordt_facturen(klant, verkopen, monkeypatch):
         return urllib.parse.unquote_plus(r.headers["location"])
     assert "1 offerte ontvangen" in upload(b"%PDF-1.4 een") and "had ik al" in upload(b"%PDF-1.4 een")
     with _c() as c:
+        assert "vanaf welk adres je de mail stuurt" in verkoop.lijst(c)["te_doen"][0]["mist"]  # het adres raadt hij niet
+        c.execute("UPDATE adm_verkoop SET mail_van = 'ik@werk.nl'")
         l = verkoop.lijst(c)
         assert [len(l[k]) for k in ("te_doen", "later", "wacht")] == [1, 1, 1] and verkoop.open_aantal(c) == 1
         v = l["te_doen"][0]
@@ -2266,6 +2275,8 @@ def test_offerte_wordt_facturen(klant, verkopen, monkeypatch):
         o = verkoop.offertes(c)[0]
         assert "geen handtekening" in o["waarschuwingen"][0] and "samen € 1000.00" in o["waarschuwingen"][1]
         v = verkoop.voorbeeld(c, verkoop.haal(c, o["facturen"][0]["id"]))
+        c.execute("UPDATE adm_verkoop SET mail_aan = ''")
+        v = verkoop.voorbeeld(c, verkoop.haal(c, v["id"]))
         assert v["nieuwe_klant"] and "nog niet als klant" in v["let_op"][0] and not v["mist"]
     assert "is gemaakt" in _akkoord(klant, f"/administratie/facturen/{v['id']}", verwacht="363.00")
     assert _posts(verkopen, "crm/Accounts")[0]["Name"] == "Nieuw BV" and len(_posts(verkopen, "crm/Accounts")) == 1
@@ -2289,9 +2300,39 @@ def test_opdracht_in_woorden(klant, verkopen, monkeypatch):
         assert verkoop.lees_nieuwe(c) == 1
         v = verkoop.lijst(c)["te_doen"][0]
         assert [r["btw"] for r in v["regels"]] == ["4", "2"] and [r["prijs"] for r in v["regels"]] == ["", "125"]  # de laatste prijs, of leeg
-        assert v["mist"] == ["de prijs bij 'Boek'"]
+        assert v["mist"] == ["de prijs bij 'Boek'", "vanaf welk adres je de mail stuurt"]
         assert not c.execute("SELECT waarschuwingen FROM adm_offerte").fetchone()["waarschuwingen"]
         # btw inclusief: het bedrag blijft gelijk
         r = verkoop.bereken(vs.Gegevens(c), verkoop.artikelen(c), [{"artikel": "BOEK", "aantal": "3", "prijs": "12,10"}])
         assert r["totaal"] == Decimal("36.30") and r["btw"] == [(21, Decimal("6.30"))] and r["excl"] == Decimal("30.00")
     assert verkoop.getal("1.250,00") == 1250 and verkoop.getal("7,5") == Decimal("7.5") and verkoop.getal("1.250") == 1250
+
+
+def test_afzender_per_factuur(klant, verkopen, monkeypatch):
+    from app.bram import sync  # pylint: disable=import-outside-toplevel
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    with _c() as c:
+        assert [a for a, _ in verkoop.afzenders(c)] == ["ik@voorbeeld.nl", "ik@club.nl", "ik@werk.nl"]  # aliassen wel, onbevestigd en de gemeente niet
+    pad, vid = _opgesteld(klant)
+    assert "niet gekoppeld" in urllib.parse.unquote_plus(klant.post(pad, headers=FORM, data=INVOER | {"mail_van": "raad@gemeente.nl"}, follow_redirects=False).headers["location"])
+    klant.post(pad, headers=FORM, data=INVOER | {"mail_van": ""})
+    assert "Nog invullen: vanaf welk adres" in klant.get(pad, headers=KOP).text
+    klant.post(pad, headers=FORM, data=INVOER | {"mail_van": "ik@werk.nl", "mail_aan": "a@klant.nl, b@klant.nl"})
+    assert "Concepten van ik@werk.nl" in _akkoord(klant, pad, verwacht="756.25") and not verkopen.mails
+    m = verkopen.outlook[0]
+    assert m["subject"] == "Factuur 26700101: Sessie" and [x["emailAddress"]["address"] for x in m["toRecipients"]] == ["a@klant.nl", "b@klant.nl"]
+    assert m["attachments"][0]["name"] == "Factuur 26700101.pdf" and __import__("base64").b64decode(m["attachments"][0]["contentBytes"]).startswith(b"%PDF")
+    # de volgende factuur voor deze klant stelt hetzelfde adres voor
+    with _c() as c:
+        assert verkoop.haal(c, verkoop.nieuw(c, KLANT_ID))["mail_van"] == "ik@werk.nl"
+    # achteraf toch vanaf een ander adres: een nieuw concept, geen nieuwe factuur
+    data = {"opnieuw": "1", "mail_van": "ik@voorbeeld.nl", "mail_aan": "a@klant.nl"}
+    r = klant.post(pad + "/afronden", headers=FORM, data=data, follow_redirects=False)
+    assert "Concepten van ik@voorbeeld.nl" in urllib.parse.unquote_plus(r.headers["location"]) and len(verkopen.mails) == 1 == len(_posts(verkopen, "/SalesInvoices"))
+    # een adres dat niet meer gekoppeld is: de factuur is er, maar geen concept vanaf een ander adres
+    pad, _ = _opgesteld(klant)
+    monkeypatch.setattr(sync, "koppelingen", lambda c, alleen_actief=False: [])
+    assert "klaarzetten lukte niet" in _akkoord(klant, pad, verwacht="756.25") and len(verkopen.mails) == 1
+    assert "niet (meer) gekoppeld" in klant.get(pad, headers=KOP).text
+    with _c() as c:
+        assert verkoop.haal(c, vid)["status"] == "gemaakt"

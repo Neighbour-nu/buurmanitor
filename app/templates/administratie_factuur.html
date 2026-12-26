@@ -32,12 +32,20 @@
     {% for t, b in v.r.btw %}<tr><td colspan="4">Btw {{ t }}%</td><td class="getal">{{ euro(b) }}</td></tr>{% endfor %}
     <tr><td colspan="4"><b>Te betalen door de klant</b></td><td class="getal"><b>{{ euro(v.r.totaal) }}</b></td></tr></table></div>
   {% if v.status == 'gemaakt' %}
-    <p>{% if v.concept %}De mail aan {{ v.mail_aan }} staat klaar bij Concepten in Gmail. Kijk hem na en verstuur hem.{% else %}Er staat nog geen mail klaar.{% endif %}</p>
+    <p>{% if v.concept %}De mail aan {{ v.mail_aan }} staat klaar bij Concepten{% if v.mail_van %} van {{ v.mail_van }}{% endif %}. Kijk hem na en verstuur hem.{% else %}Er staat nog geen mail klaar.{% endif %}</p>
     <div class="knoppenrij">
       {% if v.heeft_pdf %}<a class="knop" href="/administratie/facturen/{{ v.id }}/pdf" target="_blank" rel="noopener">Pdf bekijken</a>{% endif %}
       {% if v.fout %}<form method="post" action="/administratie/facturen/{{ v.id }}/afronden"><button class="knop vol" type="submit">Opnieuw proberen</button></form>{% endif %}
       <form method="post" action="/administratie/facturen/nieuw"><input type="hidden" name="kopie" value="{{ v.id }}"><button class="knop" type="submit">Nieuwe factuur op basis hiervan</button></form>
     </div>
+    <details{% if not v.concept %} open{% endif %}><summary>{% if v.concept %}Toch vanaf een ander adres mailen{% else %}Mail klaarzetten{% endif %}</summary>
+      <form method="post" action="/administratie/facturen/{{ v.id }}/afronden">
+        <input type="hidden" name="opnieuw" value="1">
+        <div class="velden"><label>Mail vanaf<select name="mail_van" required><option value="">Kies een adres</option>{% for a in afzenders %}<option{{ ' selected' if a == v.mail_van }}>{{ a }}</option>{% endfor %}{% if v.mail_van and v.mail_van not in afzenders %}<option selected>{{ v.mail_van }}</option>{% endif %}</select></label>
+          <label>Mail aan<input type="text" name="mail_aan" value="{{ v.mail_aan }}" maxlength="300" inputmode="email" required></label></div>
+        <button class="knop" type="submit">Conceptmail klaarzetten</button>
+        {% if v.concept %}<p class="noot">Het concept dat er al staat, blijft staan. Gooi dat zelf weg, zodat je de factuur niet twee keer stuurt.</p>{% endif %}
+      </form></details>
   {% else %}
     {% for l in v.let_op %}<p class="item">{{ l }}</p>{% endfor %}
     {% if vast %}
@@ -49,7 +57,7 @@
       <form method="post" action="/administratie/facturen/{{ v.id }}/akkoord" class="eenmaal" id="akkoord">
         <input type="hidden" name="verwacht" value="{{ v.r.totaal }}">
         <button class="knop vol" type="submit">Akkoord: maak de factuur van {{ euro(v.r.totaal) }}</button>
-        <p class="noot">Exact geeft de factuur een nummer en boekt hem, met de datum van vandaag. Daarna herstel je hem alleen nog met een creditfactuur. {% if v.mail_aan %}De mail aan {{ v.mail_aan }} komt als concept in Gmail te staan; versturen doe je zelf.{% else %}Vul hieronder een e-mailadres in als je een conceptmail wilt.{% endif %}</p>
+        <p class="noot">Exact geeft de factuur een nummer en boekt hem, met de datum van vandaag. Daarna herstel je hem alleen nog met een creditfactuur. {% if v.mail_aan %}De mail aan {{ v.mail_aan }} komt als concept klaar te staan bij {{ v.mail_van }}; versturen doe je zelf.{% else %}Vul hieronder een e-mailadres in als je een conceptmail wilt.{% endif %}</p>
       </form>
     {% endif %}
   {% endif %}
@@ -77,8 +85,8 @@
     <label>Of op dit moment<input type="text" name="wanneer" value="{{ v.wanneer }}" maxlength="80" placeholder="bij oplevering"></label>
     <label>Waarover (onderwerp van de mail)<input type="text" name="titel" value="{{ v.titel }}" maxlength="80"></label>
     <label class="breed">Opmerking op de factuur<input type="text" name="opmerking" value="{{ v.opmerking }}" maxlength="1000"></label>
+    <label class="breed">Mail vanaf<select name="mail_van"><option value="">Kies een adres</option>{% for a in afzenders %}<option{{ ' selected' if a == v.mail_van }}>{{ a }}</option>{% endfor %}{% if v.mail_van and v.mail_van not in afzenders %}<option selected>{{ v.mail_van }}</option>{% endif %}</select></label>
     <label class="breed">Mail aan<input type="text" name="mail_aan" value="{{ v.mail_aan }}" maxlength="300" inputmode="email"></label>
-    {% if gmails | length > 1 %}<label>Mail vanaf<select name="mail_van">{% for g in gmails %}<option{{ ' selected' if g == v.mail_van }}>{{ g }}</option>{% endfor %}</select></label>{% endif %}
     <label class="breed">Tekst van de mail<textarea name="mail_tekst" rows="10">{{ v.mail_tekst }}</textarea></label>
   </div>
   <button class="knop vol" type="submit">Opslaan en voorbeeld bijwerken</button>

@@ -4,7 +4,7 @@ Hoe een factuur ontstaat, na akkoord van Martijn op een voorbeeld:
  1. de factuur wordt OPEN in Exact gezet (salesinvoice/SalesInvoices): nog geen nummer en niets geboekt;
  2. Buurmanitor leest het totaal terug en vergelijkt het met het voorbeeld. Klopt het niet, dan stopt hij;
  3. pas dan maakt hij hem definitief (salesinvoice/PrintedSalesInvoices, zonder dat Exact iets mailt): Exact geeft het nummer en boekt;
- 4. de pdf van Exact wordt opgehaald en staat als bijlage in een conceptmail in Gmail. Versturen doet Martijn zelf.
+ 4. de pdf van Exact wordt opgehaald en staat als bijlage in een conceptmail in de postbus (Gmail of Outlook) die Martijn per factuur kiest. Versturen doet Martijn zelf.
 Elke stap wordt vastgelegd, zodat 'verder' nooit iets dubbel doet. Valt de verbinding weg tijdens stap 1, dan kijkt Buurmanitor welke open
 facturen van deze klant er zijn bijgekomen in plaats van opnieuw te versturen. Een definitieve factuur is alleen met een creditfactuur te herstellen.
 
@@ -35,6 +35,7 @@ FACTUURVELDEN = "InvoiceID,InvoiceNumber,InvoiceDate,DueDate,OrderedBy,OrderedBy
 REGELVELDEN = "ID,InvoiceID,Item,ItemCode,Description,Quantity,UnitPrice,VATCode,VATPercentage,AmountFC,LineNumber"
 MAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 PDF_POGINGEN, PDF_WACHT = 6, 2
+_AFZENDERS = {}  # koppeling -> (adressen, geldig tot)
 VOORAF = re.compile(r"^\s*(?:factuur|factureer|facturen)\b[\s:,-]*(.+)$", re.I | re.S)
 OFFERTE = re.compile(r"offerte|opdrachtbevestiging", re.I)
 
@@ -114,8 +115,9 @@ def _opmerkingveld(c):
 def laatste_van(c, relatie):
     """Wat Martijn bij deze klant de vorige keer gebruikte: {regels, mail_aan}."""
     f = next((x for x in _eerdere(c) if str(x["gegevens"].get("OrderedBy") or "").lower() == relatie.lower()), None) if relatie else None
-    m = c.execute("SELECT mail_aan, mail_van FROM adm_verkoop WHERE relatie = %s AND mail_aan <> '' AND status = 'gemaakt' ORDER BY id DESC LIMIT 1", (relatie,)).fetchone() if relatie else None
-    return {"regels": f["regels"] if f else [], "mail_aan": m["mail_aan"] if m else "", "mail_van": m["mail_van"] if m else ""}
+    m = c.execute("SELECT mail_aan FROM adm_verkoop WHERE relatie = %s AND mail_aan <> '' AND status = 'gemaakt' ORDER BY id DESC LIMIT 1", (relatie,)).fetchone() if relatie else None
+    van = c.execute("SELECT mail_van FROM adm_verkoop WHERE relatie = %s AND mail_van <> '' ORDER BY moment DESC LIMIT 1", (relatie,)).fetchone() if relatie else None
+    return {"regels": f["regels"] if f else [], "mail_aan": m["mail_aan"] if m else "", "mail_van": van["mail_van"] if van else ""}
 
 
 # ---------------------------------------------------------------- rekenen
@@ -170,6 +172,8 @@ def voorbeeld(c, v, gg=None, art=None):
     mist = list(v["r"]["mist"])
     if not v["klantnaam"]:
         mist.insert(0, "de klant")
+    if v["mail_aan"] and not v["mail_van"]:
+        mist.append("vanaf welk adres je de mail stuurt")
     v["let_op"] = []
     if v["nieuwe_klant"] and v["klantnaam"]:
         ontbreekt = [n for k, n in (("adres", "adres"), ("postcode", "postcode"), ("plaats", "plaats")) if not v["klant"].get(k)]
@@ -247,14 +251,16 @@ def bewaar(c, vid, g):
     for r in g["regels"]:
         getal(r["aantal"])
         getal(r["prijs"], "bedrag")
-    if g["mail_aan"] and not all(MAIL.match(x.strip()) for x in g["mail_aan"].split(",")):
-        raise VerkoopFout("Het e-mailadres klopt niet. Meer adressen scheid je met een komma.")
+    _mail_goed(g["mail_aan"])
     n = c.execute("""UPDATE adm_verkoop SET relatie = %(relatie)s, klant = %(klant)s, regels = %(regels)s, titel = %(titel)s, datum = %(datum)s, wanneer = %(wanneer)s,
                      referentie = %(referentie)s, opmerking = %(opmerking)s, mail_van = %(mail_van)s, mail_aan = %(mail_aan)s, mail_tekst = %(mail_tekst)s, fout = '', herinnerd = NULL,
                      status = 'voorstel', moment = now() WHERE id = %(id)s AND status IN ('voorstel', 'fout') AND exact_id IS NULL AND voor_ids IS NULL""",
                   g | {"klant": json.dumps(g["klant"]), "regels": json.dumps(g["regels"]), "id": vid}).rowcount
     if not n:
         raise VerkoopFout("Deze factuur is al naar Exact gestuurd en kan hier niet meer gewijzigd worden.")
+    if g["mail_van"]:  # de andere facturen uit dezelfde offerte krijgen hetzelfde adres, als daar nog niets gekozen is
+        c.execute("""UPDATE adm_verkoop SET mail_van = %s WHERE mail_van = '' AND status = 'voorstel'
+                     AND offerte_id = (SELECT offerte_id FROM adm_verkoop WHERE id = %s)""", (g["mail_van"], vid))
 
 
 def weg(c, vid):
@@ -413,20 +419,66 @@ def afronden(c, vid):
         _zet(c, vid, fout="")
         return "Er is geen e-mailadres ingevuld, dus er staat geen conceptmail klaar. De pdf kun je hier downloaden."
     try:
-        k = next(iter(sorted(gmails(c), key=lambda k: k["account"] != v["mail_van"])), None)
-        if not k:
-            raise bronnen.BronFout("er is geen Gmail gekoppeld")
-        mail = mime(k["account"], v, pdf)
-        _zet(c, vid, concept=bronnen.gmail_concept(post.toegang(c, k), mail) or "ja", fout="")
+        _zet(c, vid, concept=concept(c, v, pdf) or "ja", fout="")
     except Exception as e:  # noqa: BLE001  (de factuur is klaar; alleen het concept mislukt)
         traceback.print_exc()
         _zet(c, vid, fout=f"De conceptmail klaarzetten lukte niet: {str(e)[:200]}")
         return "De conceptmail klaarzetten lukte niet. De pdf kun je hier downloaden."
-    return "De conceptmail met de pdf staat klaar in Gmail."
+    return f"De conceptmail met de pdf staat klaar bij Concepten van {v['mail_van']}."
 
 
-def gmails(c):
-    return [k for k in post.koppelingen(c, True) if k["soort"] == "google"]
+def afzenders(c):
+    """[(adres, koppeling)]: de adressen waar Martijn een factuur vanaf kan mailen. Bij Gmail ook de aliassen van het account; niet de
+    postbus van de gemeente. Lukt opvragen niet, dan alleen het adres van de koppeling, en een volgende keer opnieuw."""
+    uit = []
+    for k in post.koppelingen(c, True):
+        if k["domein"] == "politiek":
+            continue
+        adressen, tot = _AFZENDERS.get(k["id"], ([], 0))
+        if tot < time.monotonic():
+            try:
+                token = post.toegang(c, k)
+                adressen = bronnen.gmail_afzenders(token) if k["soort"] == "google" else [bronnen.ms_adres(token)]
+                _AFZENDERS[k["id"]] = (adressen, time.monotonic() + 3600)
+            except Exception:  # noqa: BLE001  (het scherm moet gewoon werken)
+                traceback.print_exc()
+        uit += [(a, k) for a in filter(None, adressen)] or [(k["account"].lower(), k)]
+    return list({a: (a, k) for a, k in reversed(uit)}.values())[::-1]
+
+
+def concept(c, v, pdf):
+    """De conceptmail in de postbus van het gekozen adres. Nooit stilletjes vanaf een ander adres."""
+    k = dict(afzenders(c)).get(v["mail_van"].lower())
+    if not v["mail_van"]:
+        raise bronnen.BronFout("kies eerst vanaf welk adres je mailt")
+    if not k:
+        raise bronnen.BronFout(f"{v['mail_van']} is niet (meer) gekoppeld bij Post")
+    token = post.toegang(c, k)
+    if k["soort"] == "google":
+        return bronnen.gmail_concept(token, mime(v["mail_van"], v, pdf))
+    return bronnen.ms_concept(token, [a.strip() for a in v["mail_aan"].split(",") if a.strip()], onderwerp(v), v["mail_tekst"] or mailtekst(""),
+                              f"Factuur {v['nummer']}.pdf", pdf)
+
+
+def andere_mail(c, vid, van, aan):
+    """Voor een gemaakte factuur een (nieuwe) conceptmail klaarzetten, vanaf of naar een ander adres."""
+    if van not in dict(afzenders(c)):
+        raise VerkoopFout("Kies vanaf welk adres je mailt.")
+    _mail_goed(aan)
+    if not aan:
+        raise VerkoopFout("Vul in naar wie de mail gaat.")
+    if not c.execute("UPDATE adm_verkoop SET mail_van = %s, mail_aan = %s, concept = '' WHERE id = %s AND status = 'gemaakt'", (van, aan, vid)).rowcount:
+        raise VerkoopFout("Deze factuur is nog niet definitief.")
+    return afronden(c, vid)
+
+
+def _mail_goed(aan):
+    if aan and not all(MAIL.match(x.strip()) for x in aan.split(",")):
+        raise VerkoopFout("Het e-mailadres klopt niet. Meer adressen scheid je met een komma.")
+
+
+def onderwerp(v):
+    return " ".join(f"Factuur {v['nummer']}{': ' + v['titel'] if v['titel'] else ''}".split())[:150]
 
 
 def _pdf(c, v):
@@ -450,7 +502,7 @@ def mime(account, v, pdf):
     """De conceptmail als bytes. Pure functie."""
     m = EmailMessage()
     m["From"], m["To"] = account, v["mail_aan"]
-    m["Subject"] = " ".join(f"Factuur {v['nummer']}{': ' + v['titel'] if v['titel'] else ''}".split())[:150]
+    m["Subject"] = onderwerp(v)
     m.set_content(v["mail_tekst"] or mailtekst(""))
     m.add_attachment(pdf, maintype="application", subtype="pdf", filename=f"Factuur {v['nummer']}.pdf")
     return m.as_bytes()
@@ -597,6 +649,7 @@ def lees(c, oid):
         return None
     gg = vs.Gegevens(c)
     relatie = zoek_klant(gg, g["klant"])
+    van = laatste_van(c, relatie)["mail_van"]
     mail = g["klant"]["email"] or laatste_van(c, relatie)["mail_aan"] or ((gg.relaties.get(relatie) or {}).get("Email") or "").strip()
     with c.transaction():
         c.execute("UPDATE adm_offerte SET status = 'gelezen', fout = '', gelezen = %s, waarschuwingen = %s WHERE id = %s",
@@ -611,10 +664,10 @@ def lees(c, oid):
                 regels.append({"artikel": a["code"] if a else "", "omschrijving": r["omschrijving"] or (a or {}).get("naam", ""),
                                "aantal": _toon(r["aantal"]), "prijs": _toon(prijs), "btw": code})
             datum = uitlezen.datum(f["datum"])
-            c.execute("""INSERT INTO adm_verkoop (offerte_id, relatie, klant, regels, titel, wanneer, datum, referentie, opmerking, mail_aan, mail_tekst)
-                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
+            c.execute("""INSERT INTO adm_verkoop (offerte_id, relatie, klant, regels, titel, wanneer, datum, referentie, opmerking, mail_aan, mail_van, mail_tekst)
+                         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)""",
                       (oid, relatie, json.dumps(g["klant"]), json.dumps(regels), f["titel"] or g["omschrijving"], f["moment"], datum or (None if f["moment"] else _vandaag()),
-                       g["nummer"], f["opmerking"], mail, mailtekst(g["klant"]["contactpersoon"], f["titel"] or g["omschrijving"])))
+                       g["nummer"], f["opmerking"], mail, van, mailtekst(g["klant"]["contactpersoon"], f["titel"] or g["omschrijving"])))
     stukken.log(c, None, f"offerte {oid} gelezen: {len(g['facturen'])} facturen voorgesteld", "claude")
     return g
 

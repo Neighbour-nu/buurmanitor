@@ -137,13 +137,13 @@ def factuur(request: Request, vid: int, melding: str = "", fout: str = ""):
         art = verkoop.artikelen(c)
         v = verkoop.voorbeeld(c, _of_404(c, vid), gg, art)
         o = c.execute("SELECT id, naam, waarschuwingen, data IS NOT NULL AS bestand FROM adm_offerte WHERE id = %s", (v["offerte_id"],)).fetchone() if v["offerte_id"] else None
-        gmails = [k["account"] for k in verkoop.gmails(c)]
+        afzenders = [a for a, _ in verkoop.afzenders(c)]
         codes = [(k, i.get("Description") or k) for k, i in sorted(gg.codes.items()) if not i.get("IsBlocked") and gg.code_type(k) != "V"]
         klanten, overig = _klanten(gg)
         adres = gg.relaties.get(v["relatie"]) or {}
     v["heeft_pdf"] = bool(v.pop("pdf", None))
     return templates.TemplateResponse(request, "administratie_factuur.html", ctx(
-        request, "administratie", v=v, o=o, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, gmails=gmails, adres=adres,
+        request, "administratie", v=v, o=o, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, adres=adres,
         vast=v["status"] in ("gemaakt", "bezig", "controle") or v["exact_id"] or v["voor_ids"] is not None, melding=melding, fout=fout))
 
 
@@ -163,11 +163,14 @@ async def opslaan(request: Request, vid: int):
         relatie = t("relatie")
         if relatie and relatie not in btw.stam(c, "relatie"):
             return _naar(f"/{vid}", fout="Die klant ken ik niet.")
+        van = t("mail_van")
+        if van and van != v["mail_van"] and van not in dict(verkoop.afzenders(c)):
+            return _naar(f"/{vid}", fout="Dat afzendadres is niet gekoppeld bij Post.")
         klant = v["klant"] if relatie else {k: t(f"klant_{k}", 100) for k in KLANTVELDEN}
         try:
             verkoop.bewaar(c, vid, {
                 "relatie": relatie, "klant": klant, "regels": regels, "titel": t("titel", 80), "wanneer": "" if datum else t("wanneer", 80), "datum": datum,
-                "referentie": t("referentie", 60), "opmerking": t("opmerking", 1000), "mail_van": t("mail_van"), "mail_aan": t("mail_aan", 300), "mail_tekst": t("mail_tekst", 5000).replace("\r\n", "\n")})
+                "referentie": t("referentie", 60), "opmerking": t("opmerking", 1000), "mail_van": van, "mail_aan": t("mail_aan", 300), "mail_tekst": t("mail_tekst", 5000).replace("\r\n", "\n")})
         except verkoop.VerkoopFout as e:
             return _naar(f"/{vid}", fout=str(e))
     return _naar(f"/{vid}", melding="Opgeslagen. Kijk het voorbeeld na.")
@@ -197,11 +200,13 @@ async def akkoord(request: Request, vid: int):
 @router.post("/{vid}/afronden")
 async def afronden(request: Request, vid: int):
     controleer_herkomst(request)
+    f = await request.form()
+    van, aan = str(f.get("mail_van") or "").strip()[:200], str(f.get("mail_aan") or "").strip()[:300]
 
     def doe():
         with db.pool.connection() as c:
             _of_404(c, vid)
-            return verkoop.afronden(c, vid)
+            return verkoop.andere_mail(c, vid, van, aan) if f.get("opnieuw") else verkoop.afronden(c, vid)
     try:
         return _naar(f"/{vid}", melding=await asyncio.to_thread(doe))
     except verkoop.VerkoopFout as e:
