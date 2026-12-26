@@ -2088,7 +2088,8 @@ class NepVerkoop:
         filt = (urllib.parse.parse_qs(url.query).get("$filter") or [""])[0]
 
         def geef(rijen):
-            return 200, {}, json.dumps({"d": {"results": rijen}}).encode()
+            # met $top geeft Exact een kale lijst terug, zonder 'results'
+            return 200, {}, json.dumps({"d": rijen if "top=" in url.query else {"results": rijen}}).encode()
         if pad == "logistics/Items":
             return geef([{"ID": "11110000-0000-0000-0000-000000000001", "Code": "CONSULT", "Description": "Consultancy per uur", "SalesVatCode": "2  "},
                          {"ID": "11110000-0000-0000-0000-000000000002", "Code": "BOEK", "Description": "Boek", "SalesVatCode": "4"}])

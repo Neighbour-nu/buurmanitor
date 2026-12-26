@@ -290,13 +290,16 @@ def tekst_filter(waarde):
 
 
 def alles(c, pad, params=None, maximum=200):
-    """Alle records, door de pagina's heen (OData: d.results en d.__next)."""
+    """Alle records, door de pagina's heen (OData: d.results en d.__next, of een kale lijst)."""
     uit, url, pagina = [], _url(pad, params), 0
     while url and pagina < maximum:
         d = lees(c, url)
         if isinstance(d, dict) and "results" in d:
             uit.extend(d["results"])
             url = d.get("__next")
+        elif isinstance(d, list):  # met $top geeft Exact een kale lijst, zonder 'results'
+            uit.extend(d)
+            url = None
         else:
             uit.append(d)
             url = None
