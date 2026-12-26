@@ -2366,3 +2366,45 @@ def test_sjabloon_en_omschrijving(klant, verkopen):
     klant.post("/administratie/facturen/verversen", headers=FORM)
     assert "niet gevonden in Exact" in klant.get(pad, headers=KOP).text and "Er mist nog" in _akkoord(klant, pad, verwacht="756.25")
     assert len(_posts(verkopen, "/SalesInvoices")) == 1
+
+
+def test_dashboard(klant, exact):
+    from app.exact import dashboard  # pylint: disable=import-outside-toplevel
+    assert dashboard.bedrag(Decimal("-1234567.891")) == "-€\u00a01.234.567,89" and dashboard.bedrag(0) == "€\u00a00,00" and dashboard.bedrag(Decimal("-0.2"), False) == "€\u00a00"
+    vandaag, nr = dt.date(2026, 12, 26), iter(range(1, 99))
+
+    def regel(c, datum, rek, bedrag, naam="", dagboek="24"):
+        n = next(nr)
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, relatie_naam, bedrag)
+                     VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s)""", (f"00000000-0000-0000-0009-{n:012d}", f"00000000-0000-0000-0008-{n:012d}", datum, min(datum.year, 2030), datum.month,
+                                                                          dagboek, n, rek, naam, bedrag))
+
+    def post(soort, hid, naam, bedrag, verval, dagboek):
+        return ("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES (%s, %s, %s)", (soort, str(hid), json.dumps(
+            {"HID": hid, "AccountName": naam, "Amount": bedrag, "DueDate": f"/Date({int(dt.datetime.combine(verval, dt.time(), dt.timezone.utc).timestamp() * 1000)})/",
+             "InvoiceDate": None, "InvoiceNumber": hid, "YourRef": "x", "JournalCode": dagboek, "EntryNumber": hid})))
+    with _c() as c:
+        for code, soort in (("24", 12), ("25", 12)):
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('dagboek', %s, %s)", (code, json.dumps({"Code": code, "Description": f"Bank {code}", "Type": soort, "GLAccountCode": f"110{code}"})))
+        regel(c, dt.date(2025, 1, 1), "11024", 1000)
+        regel(c, dt.date(2026, 12, 3), "11024", -250)
+        regel(c, dt.date(5012, 6, 21), "11024", 9999)  # typefout in Exact
+        regel(c, dt.date(2020, 1, 1), "11025", 5)  # opgeheven rekening
+        regel(c, dt.date(2025, 3, 1), "8000", -400, "Klant A", "70")
+        regel(c, dt.date(2025, 12, 30), "8000", -100, "Klant A", "70")  # vorig jaar, na deze dag
+        regel(c, dt.date(2026, 3, 1), "8000", -800, "Klant A", "70")
+        regel(c, dt.date(2026, 12, 1), "80040", -200, "Klant B", "70")
+        for q in (post("open_verkoop", 501, "Klant A", 121, dt.date(2026, 12, 1), "70"), post("open_verkoop", 502, "Klant B", 242, dt.date(2027, 1, 10), "70"),
+                  post("open_inkoop", 601, "Lev", -50, dt.date(2026, 12, 20), "60"), post("open_inkoop", 602, "Lev", 10, dt.date(2026, 12, 20), "60")):
+            c.execute(*q)
+        d = dashboard.scherm(c, vandaag)
+        assert [(b["naam"], b["saldo"], b["verschil"]) for b in d["bank"]] == [("Bank 24", 750, -250)]
+        o = d["omzet"]
+        assert (o["totaal"], o["toen"], o["vorig_jaar"], o["groei"], o["deze_maand"]) == (1000, 400, 500, 150, 200) and o["maanden"][2]["nu_hoog"] == 100 and o["klanten"][0]["naam"] == "Klant A"
+        u = d["uitstaand"]
+        assert u["totaal"] == 363 and u["aantal"] == 2 and [(f["klant"], f["dagen"]) for f in u["te_laat"]] == [("Klant A", 25)] and u["som_te_laat"] == 121
+        assert d["te_betalen"] == {"totaal": 40, "aantal": 1, "te_laat": 1, "som_te_laat": 50}
+        assert d["btw"]["uiterlijk"] > dt.date(2026, 1, 1) and [r["datum"] for r in dashboard.rare_datums(c, vandaag)] == [dt.date(5012, 6, 21)]
+        assert dashboard._zelfde_dag(dt.date(2028, 2, 29)) == dt.date(2027, 2, 28)  # pylint: disable=protected-access
+    assert klant.get("/administratie", headers=KOP).status_code == 200
+    assert "21-06-5012" in klant.get("/administratie/instellingen", headers=KOP).text

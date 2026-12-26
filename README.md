@@ -271,6 +271,9 @@ Is er een factuur geboekt bij een betaling die al direct op kosten stond, dan st
 Dat geldt ook als er nog een inkoopfactuur openstaat met hetzelfde bedrag en dezelfde naam, van op of voor de betaaldatum.
 Met "Is niet dubbel" verdwijnt de melding voor die combinatie van betaling en factuur (tabel `adm_niet_dubbel`).
 
+Het overzicht van Administratie is een dashboard (`app/exact/dashboard.py`): banksaldo, omzet, te ontvangen (met wat over tijd is), te betalen en btw,
+alles uit de al opgehaalde boekingen. Koppelingen, ophalen, leveranciers en btw-codes staan bij Administratie > Instellingen.
+
 Factureren (Administratie > Factureren, `app/exact/verkoop.py`): verkoopfacturen opstellen op het scherm, uit een opdracht in gewone woorden (ook via
 Telegram met `Factuur:` ervoor) of uit een offerte (upload, of Telegram met "offerte" in het bijschrift). Claude leest de offerte; elke termijn wordt een
 factuur met een datum of moment. Niets gaat naar Exact zonder akkoord op het voorbeeld. Dan: open factuur (salesinvoice/SalesInvoices), totaal

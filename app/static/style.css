@@ -934,3 +934,27 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
 .admmenu .aantal { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--rood); color: var(--wit); font: 600 12px/20px Barlow, Arial, sans-serif; text-align: center; }
 .admmenu a.actief .aantal { background: var(--wit); color: var(--blauwdonker); }
 @media (prefers-reduced-motion: reduce) { .admmenu a { transition: none; } }
+
+/* Administratie: het dashboard */
+.alleenlezer { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.admmenu a { position: relative; }
+.cijfers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 16px; margin: 16px 0; }
+.cijfers .kaart { margin: 0; }
+.cijfer p { margin: 6px 0; }
+.cijfer .groot { font-family: var(--kop); font-weight: 600; font-size: 34px; line-height: 1.1; color: var(--inkt); }
+.overtijd { border-left: 4px solid var(--rood); }
+.overtijd h2 { color: var(--rooddonker); }
+.legenda { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.legenda i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; }
+.legenda i.nu, .staven i.nu { background: var(--blauw); }
+.legenda i.toen, .staven i.toen { background: #B4C1D1; }
+.staven { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; margin: 12px 0; }
+.staven .maand { position: relative; text-align: center; font-size: 13px; color: var(--zacht); outline-offset: 1px; }
+.staven .paar { height: 180px; display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-bottom: 1px solid var(--lijn); margin-bottom: 4px; }
+.staven .paar i { width: 34%; max-width: 14px; border-radius: 4px 4px 0 0; }
+.staven .maand:hover .paar, .staven .maand:focus .paar { background: var(--ijs); }
+.staven .tip { display: none; position: absolute; z-index: 5; bottom: 100%; left: 50%; transform: translateX(-50%); padding: 6px 10px; background: var(--wit); color: var(--inkt); border: 1px solid var(--lijn);
+  border-radius: 6px; box-shadow: 0 4px 14px rgba(20, 66, 126, .16); text-align: left; white-space: nowrap; pointer-events: none; }
+.staven .tip.links { left: auto; right: 0; transform: none; } .staven .tip.rechts { left: 0; transform: none; }
+.staven .maand:hover .tip, .staven .maand:focus .tip { display: block; }
+.tedoen { margin: 6px 0; padding-left: 18px; }

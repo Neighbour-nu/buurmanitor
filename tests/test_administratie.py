@@ -251,8 +251,9 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
     gestart = []
     monkeypatch.setattr(exact_web, "_op_achtergrond", lambda: gestart.append(1))
 
-    r = klant.get("/administratie", headers=KOP)
+    r = klant.get("/administratie/instellingen", headers=KOP)
     assert r.status_code == 200 and "Koppelen met Exact" in r.text
+    assert "Exact is nog niet gekoppeld" in klant.get("/administratie", headers=KOP).text
     r = klant.post("/exact/koppelen", headers=FORM, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"].startswith("https://start.exactonline.nl/api/oauth2/auth?")
     staat = urllib.parse.parse_qs(urllib.parse.urlsplit(r.headers["location"]).query)["state"][0]
@@ -305,12 +306,16 @@ def test_koppelen_en_ophalen(klant, monkeypatch):
         assert v[0]["maand"] == 3 and v[0]["klopt"], v
     r = klant.get("/administratie?jaar=2026&alles=1", headers=KOP)
     assert r.status_code == 200
-    for tekst in ("gekoppeld", "Neighbour Holding B.V.", "Btw-aangiften 2026", "TransIP", "KPN B.V.", "BTW hoog verkoop", "token ingesteld"):
+    for tekst in ("Btw-aangiften 2026", "TransIP"):
         assert tekst in r.text, tekst
+    i = klant.get("/administratie/instellingen", headers=KOP).text
+    for tekst in ("gekoppeld", "Neighbour Holding B.V.", "KPN B.V.", "BTW hoog verkoop", "token ingesteld", "Koppeling verwijderen", "Nu bijwerken"):
+        assert tekst in i, tekst
+    assert "Btw-codes en rubrieken" not in r.text and "Koppeling verwijderen" not in r.text
     assert "Petra’s Excel" not in r.text and "Verschil" not in r.text
     # maart is al ingediend: dicht. Een maand die nog ingediend moet worden, staat open
     assert '<details class="btwmaand">' in r.text and '<details class="btwmaand" open>' not in r.text
-    monkeypatch.setattr(betalingen, "periode", lambda c, vandaag=None: {"laatst": (2026, 2)})
+    monkeypatch.setattr(betalingen, "periode", lambda c, vandaag=None: {"laatst": (2026, 2), "volgende": (2026, 3)})
     r = klant.get("/administratie?jaar=2026&alles=1", headers=KOP)
     assert '<details class="btwmaand" open>' in r.text and "nog indienen" in r.text and "Alle regels bekijken" in r.text
     # standaard alleen de laatste drie maanden: de boekingen van maart 2026 staan er dan niet (vandaag is het later)
@@ -365,8 +370,8 @@ def test_ingetrokken_toegang(klant, monkeypatch):
         with pytest.raises(api.OpnieuwKoppelen):
             api.toegang(c)
         assert "Koppelen met Exact" in api.koppeling(c)["fout"]
-    r = klant.get("/administratie", headers=KOP)
-    assert "Opnieuw koppelen" in r.text
+    assert "Opnieuw koppelen" in klant.get("/administratie/instellingen", headers=KOP).text
+    assert "lopen achter" in klant.get("/administratie", headers=KOP).text
 
 
 def test_bank_meekijken(klant, monkeypatch):
@@ -400,13 +405,13 @@ def test_bank_meekijken(klant, monkeypatch):
     assert r.status_code == 303 and r.headers["location"] == f"https://start.exactonline.nl/docs/MenuPortal.aspx?_Division_={D}"
     klant.post("/administratie/bank-ophalen", headers=FORM, follow_redirects=False)
     assert len(draden) == 1  # nog een klik start geen tweede
-    for pad in ("/administratie", "/administratie/betalingen"):
+    for pad in ("/administratie/instellingen", "/administratie/betalingen"):
         pagina = klant.get(pad, headers=KOP).text
         assert "kijkt mee" in pagina and "Ophalen in Exact" in pagina and 'target="_blank"' in pagina
     draden[0]()
     assert wachten == [60] * 4 and [r.split(",")[0] for r in rondes] == ["0 nieuwe bankregels"] * 2 + ["1 nieuwe bankregels", "0 nieuwe bankregels"]
     assert all(m == "GET" for m, p, _ in nep.verzoeken if p.startswith("/api/v1/"))
-    assert "kijkt mee" not in klant.get("/administratie", headers=KOP).text
+    assert "kijkt mee" not in klant.get("/administratie/instellingen", headers=KOP).text
     with _c() as c:
         monkeypatch.setattr(bank, "VAN", 0)
         monkeypatch.setattr(bank, "TOT", 24)
