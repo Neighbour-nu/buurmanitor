@@ -167,6 +167,7 @@
         <button class="archiefknop" type="submit" title="Naar het archief" aria-label="{{ t.titel }} naar het archief">📦</button>
         <button class="archiefknop wegknop" type="submit" formaction="/taken/{{ t.id }}/weg" title="Taak verwijderen" aria-label="{{ t.titel }} verwijderen"
           onclick="return confirm({{ ('Taak \'' ~ t.titel ~ '\' verwijderen? Dit kun je niet ongedaan maken.') | tojson }})">🗑</button></form>
+      {% if t.adm_info %}<div class="noot admreden">🧾 Door Administratie: {{ t.adm_info }}</div>{% endif %}
     </article>
     {% else %}<p class="noot leeg">Leeg</p>{% endfor %}
     </div>
@@ -189,6 +190,9 @@
       {% if t.betaallink %}<div><a class="knop klein vol betaalknop" href="{{ t.betaallink }}" target="_blank" rel="noopener noreferrer"
         title="Opent de betaalpagina van de afzender">💳 Betalen</a></div>{% endif %}
       {% if t.project %}<div class="noot">📁 <a href="/crm/project/{{ t.project_id }}">{{ t.project }}</a></div>{% elif t.kans_id %}<div class="noot">💼 <a href="/crm/kans/{{ t.kans_id }}">kans</a></div>{% endif %}
+      {% if t.adm_hint %}<form method="post" action="/taken/{{ t.id }}/administratie" class="admvraag"><span>🧾 Lijkt al gedaan: {{ t.adm_hint }}</span>
+        <span class="knoppenrij"><button class="knop klein vol" name="ja" value="1" type="submit">Afronden</button><button class="knop klein" type="submit">Klopt niet</button></span></form>{% endif %}
+      {% if t.adm_stuk %}<div class="noot">🧾 <a href="/administratie/stuk/{{ t.adm_stuk }}">Factuur in Administratie</a></div>{% endif %}
       {% if t.agenda_fout %}<div class="noot urgent">Agenda: {{ t.agenda_fout }}</div>{% endif %}
       <form method="post" action="/taken/{{ t.id }}/status" class="taakverplaats">
         <select name="status" onchange="this.form.submit()" aria-label="Verplaats {{ t.titel }}">

@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from ..clara import kluis
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import api, betalen, declaratie, stukken, uitlezen, verwerken
+from . import api, betalen, declaratie, stukken, taken, uitlezen, verwerken
 from . import voorstel as vs
 
 router = APIRouter()
@@ -228,6 +228,7 @@ async def prive(request: Request, sid: int):
             raise HTTPException(404)
         if not verwerken.zet_prive(c, sid, aan, "scherm"):
             return _naar(f"/administratie/stuk/{sid}", fout="Dat kan niet: dit stuk is al geboekt, of hoort bij een betaling van de zakelijke rekening.")
+    taken.op_achtergrond()
     return _naar(f"/administratie/stuk/{sid}", melding="Dit stuk gaat mee in je declaratie." if aan else "Dit is weer een gewone factuur.")
 
 

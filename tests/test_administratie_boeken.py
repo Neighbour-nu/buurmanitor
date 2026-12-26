@@ -2477,3 +2477,95 @@ def test_factuurmail_verstuurd(klant, verkopen, monkeypatch):
     klant.post(pad + "/verstuurd", headers=FORM, data={"niet": "1"})
     assert "Op een andere manier verstuurd" in klant.get(pad, headers=KOP).text
     assert "toekomst" in urllib.parse.unquote_plus(klant.post(pad + "/verstuurd", headers=FORM, data={"datum": "2099-01-01"}, follow_redirects=False).headers["location"])
+
+
+def test_taken_en_administratie(klant, exact, monkeypatch):
+    from app.exact import taken as koppel, uitlezen  # pylint: disable=import-outside-toplevel
+    from app.taken import web as taken_web  # pylint: disable=import-outside-toplevel
+    agenda = []
+    monkeypatch.setattr(taken_web, "agenda_op_achtergrond", lambda ids, weg=None: agenda.extend(ids))
+    monkeypatch.setattr(koppel, "op_achtergrond", lambda: None)
+    nr = iter(range(1, 99))
+    basis = {"startdatum": None, "starttijd": None, "aangemaakt": dt.datetime(2026, 12, 1, 12, tzinfo=dt.timezone.utc), "betaallink": "", "reeks_id": None, "bericht_id": None}
+    assert koppel.lees_taak(basis | {"titel": "Betalen: Klonabel € 1.234,50", "beschrijving": ""})["bedrag"] == Decimal("1234.50")
+    assert koppel.lees_taak(basis | {"titel": "Boodschappen", "beschrijving": ""}) is None and koppel.lees_taak(basis | {"titel": "Factuur sturen", "beschrijving": ""})["zwak"]
+    assert koppel._namen("Betalen: Klonabel B.V. via Stripe") == {"klonabel"}  # pylint: disable=protected-access
+
+    with _c() as c:
+        c.execute("DELETE FROM takenbord")
+        c.execute("DELETE FROM post_berichten WHERE extern_id LIKE 'adm-%%'")
+        kid = c.execute("INSERT INTO post_koppelingen (soort, naam, account) VALUES ('google', 'Test', 'adm@voorbeeld.nl') RETURNING id").fetchone()["id"]
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('dagboek', '24', %s)", (json.dumps({"Code": "24", "Description": "SNS", "Type": 12, "GLAccountCode": "2299"}),))
+
+        def mail(naam, adres, onderwerp="Uw factuur"):
+            return c.execute("""INSERT INTO post_berichten (koppeling_id, extern_id, van_naam, van_adres, onderwerp, ontvangen) VALUES (%s, %s, %s, %s, %s, '2026-12-01 10:00+01')
+                                RETURNING id""", (kid, f"adm-{next(nr)}", naam, adres, onderwerp)).fetchone()["id"]
+
+        def taak(titel, bericht=None, oms=""):
+            return c.execute("INSERT INTO takenbord (titel, bericht_id, beschrijving, status, aangemaakt) VALUES (%s, %s, %s, 'gepland', '2026-12-01 11:00+01') RETURNING id",
+                             (titel, bericht, oms)).fetchone()["id"]
+
+        def betaald(naam, bedrag, datum=dt.date(2026, 12, 5), oms=""):
+            n = next(nr)
+            eid = f"00000000-0000-0000-0007-{n:012d}"
+            for regel, (rek, b) in enumerate([("2299", -bedrag), ("1600", bedrag)], 1):
+                c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, relatie_naam, omschrijving, bedrag)
+                             VALUES (%s, %s, %s, 2026, 12, '24', %s, %s, %s, %s, %s, %s)""", (f"00000000-0000-0000-0006-{n * 10 + regel:012d}", eid, datum, 900 + n, regel, rek, naam, oms or naam, b))
+
+        def stuk(naam, nummer, totaal, ref="", **extra):
+            g = uitlezen.normaliseer({"soort": "inkoop", "tegenpartij": {"naam": naam}, "factuurnummer": nummer, "factuurdatum": "2026-12-01", "totaal": totaal, "valuta": "EUR"} | extra)
+            return c.execute("INSERT INTO adm_stukken (bron, hash, ref, naam, status, gelezen) VALUES ('mail', %s, %s, 'f.pdf', 'klaar', %s) RETURNING id",
+                             (f"taak-{next(nr)}", ref, json.dumps(g, default=str))).fetchone()["id"]
+
+        def stand(tid):
+            return c.execute("SELECT * FROM takenbord WHERE id = %s", (tid,)).fetchone()
+        # Klonabel: geen stuk, wel een mail; bedrag en naam staan in de bank
+        m1 = mail("Klonabel", "billing@klonabel.net")
+        t1 = taak("Betalen: Klonabel € 49,95", m1, "Uit de mail\nBedrag: € 49,95\nGeen betaallink gevonden: x")
+        t2 = taak("Betalen: Klonabel € 49,95", mail("Klonabel", "billing@klonabel.net"))  # de volgende maand: een betaling telt maar een keer
+        betaald("Klonabel B.V.", Decimal("49.95"))
+        # met een stuk uit dezelfde mail, dat nog niet betaald is
+        m3 = mail("Hostpartij", "x@hostpartij.nl")
+        s3 = stuk("Hostpartij BV", "H-2026-77", "121.00", f"mail:{m3}:f.pdf")
+        t3 = taak("Betalen: Hostpartij € 121,00", m3)
+        # zelf gemaakt, zonder mail: alleen een vraag
+        t4 = taak("Drukkerij Jansen betalen € 80,00")
+        betaald("Drukkerij Jansen", Decimal("80"))
+        # ander onderwerp, of een betaling van voor de mail
+        t5, t6 = taak("Bellen met Klonabel"), taak("Betalen: Oudbedrijf € 10,00", mail("Oudbedrijf", "a@oudbedrijf.nl"))
+        betaald("Oudbedrijf", Decimal("10"), dt.date(2026, 11, 1))
+        # btw-aangifte en Exact: het factuurnummer van KPN (geboekt, niet meer open)
+        c.execute("INSERT INTO adm_btw_ingediend (jaar, maand) VALUES (2026, 11)")
+        t7, t8 = taak("Btw-aangifte november indienen"), taak("Btw-aangifte december indienen")
+        t9 = taak("Betalen: KPN factuur F2026-1001", mail("KPN", "f@kpn.com"))
+        c.execute("INSERT INTO exact_sync (bron, stand) VALUES ('open_inkoop', 0) ON CONFLICT (bron) DO UPDATE SET bijgewerkt = now()")
+        c.execute("UPDATE exact_regels SET bijgewerkt = now() - interval '1 hour'")
+        assert koppel.bijwerken(c) == (3, 1)
+        assert stand(t1)["status"] == "afgerond" and "05-12-2026" in stand(t1)["adm_info"] and "€\u00a049,95" in stand(t1)["adm_info"]
+        assert [stand(x)["status"] for x in (t2, t3, t4, t5, t6, t8)] == ["gepland"] * 6 and stand(t3)["adm_stuk"] == s3 and "Drukkerij Jansen" in stand(t4)["adm_hint"]
+        assert stand(t7)["status"] == "afgerond" and stand(t9)["status"] == "afgerond" and "26600002" in stand(t9)["adm_info"] and set(agenda) == {t1, t7, t9}
+    pagina = klant.get("/taken", headers=KOP).text
+    assert "Lijkt al gedaan" in pagina and f"/administratie/stuk/{s3}" in pagina and "Door Administratie: op 05-12-2026" in pagina
+    # overgemaakt melden rondt af; toch niet: de taak komt terug
+    klant.post(f"/administratie/stuk/{s3}/betalen", headers=FORM, data={"gedaan": "1"})
+    with _c() as c:
+        assert koppel.bijwerken(c)[0] == 1 and "overgemaakt" in stand_van(c, t3)["adm_info"]
+    klant.post(f"/administratie/stuk/{s3}/betalen", headers=FORM, data={"gedaan": "0"})
+    # nee is nee, en een taak die Martijn weer openzet blijft open
+    klant.post(f"/taken/{t4}/administratie", headers=FORM, data={})
+    klant.post(f"/taken/{t7}/status", headers=FORM, data={"status": "actief"})
+    with _c() as c:
+        assert koppel.bijwerken(c) == (0, 0)
+        assert stand_van(c, t3)["status"] == "nieuw" or stand_van(c, t3)["status"] == "gepland"
+        assert stand_van(c, t4)["status"] == "gepland" and stand_van(c, t7)["status"] == "actief"
+        c.execute("UPDATE takenbord SET adm_nee = '[]' WHERE id = %s", (t4,))
+        koppel.bijwerken(c)
+    klant.post(f"/taken/{t4}/administratie", headers=FORM, data={"ja": "1"})
+    with _c() as c:
+        assert stand_van(c, t4)["status"] == "afgerond"
+        c.execute("DELETE FROM takenbord")
+        c.execute("DELETE FROM post_koppelingen WHERE id = %s", (kid,))
+
+
+def stand_van(c, tid):
+    return c.execute("SELECT * FROM takenbord WHERE id = %s", (tid,)).fetchone()

@@ -4,7 +4,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ..kern import db
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import betalen, stukken
+from . import betalen, stukken, taken
 
 router = APIRouter(prefix="/administratie/stuk/{sid}/betalen")
 
@@ -29,4 +29,7 @@ async def gemeld(request: Request, sid: int):
         if not stukken.haal(c, sid):
             raise HTTPException(404)
         betalen.meld(c, sid, gedaan)
+        if not gedaan:
+            taken.heropen(c, sid)
+    taken.op_achtergrond()
     return RedirectResponse(f"/administratie/stuk/{sid}", status_code=303)

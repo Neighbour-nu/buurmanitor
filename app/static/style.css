@@ -958,3 +958,8 @@ form.les { align-items: center; border-bottom: 1px solid var(--lijn); padding-bo
 .staven .tip.links { left: auto; right: 0; transform: none; } .staven .tip.rechts { left: 0; transform: none; }
 .staven .maand:hover .tip, .staven .maand:focus .tip { display: block; }
 .tedoen { margin: 6px 0; padding-left: 18px; }
+.admvraag { margin: 6px 0; padding: 6px 8px; background: var(--ijs); border-radius: 6px; font-size: 14px; }
+.admvraag .knoppenrij { margin-top: 6px; }
+.taak.klaar:has(.admreden) { flex-wrap: wrap; }
+.taak.klaar:has(.admreden) .taaktitel { flex: 1 1 0; min-width: 0; }
+.admreden { flex: 0 0 100%; }

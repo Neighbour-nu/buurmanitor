@@ -549,6 +549,20 @@ async def taak_bovenaan(request: Request, tid: int):
     return _terug(f"/taken#kolom-{t['status']}", melding=f"'{t['titel']}' staat nu bovenaan bij {STATUS_NAMEN[t['status']]}.")
 
 
+@router.post("/taken/{tid:int}/administratie")
+async def taak_administratie(request: Request, tid: int):
+    """Het antwoord op de vraag van Buurmanitor of deze taak al gedaan is (gezien in Administratie)."""
+    controleer_herkomst(request)
+    f = await request.form()
+
+    def doe():
+        from ..exact import taken as exact_taken  # pylint: disable=import-outside-toplevel
+        with db.pool.connection() as c:
+            return exact_taken.antwoord(c, tid, f.get("ja") == "1")
+    uit = await asyncio.to_thread(doe)
+    return _terug("/taken", **({"melding": uit} if uit else {"fout": "Deze vraag is al beantwoord."}))
+
+
 @router.post("/taken/{tid:int}/weg")
 async def taak_weg(request: Request, tid: int):
     controleer_herkomst(request)

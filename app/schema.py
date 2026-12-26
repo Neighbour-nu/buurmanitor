@@ -782,6 +782,14 @@ MIGRATIES = [
     # een gemiste keer blijft als één taak te laat staan. Zulke taken komen niet in de agenda (zonder_agenda).
     "ALTER TABLE takenreeksen ADD COLUMN IF NOT EXISTS doorlopend boolean NOT NULL DEFAULT false",
     "ALTER TABLE takenbord ADD COLUMN IF NOT EXISTS zonder_agenda boolean NOT NULL DEFAULT false",
+    # Koppeling met Administratie (app/exact/taken.py). adm_klaar: waardoor Buurmanitor de taak afrondde (daarna laat hij hem met rust);
+    # adm_info: de uitleg daarbij; adm_hint: een vraag aan Martijn; adm_nee: bewijs dat hij afwees; adm_stuk: de factuur in Administratie
+    """ALTER TABLE takenbord ADD COLUMN IF NOT EXISTS adm_klaar text NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS adm_info text NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS adm_hint text NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS adm_hint_sleutel text NOT NULL DEFAULT '',
+        ADD COLUMN IF NOT EXISTS adm_nee jsonb NOT NULL DEFAULT '[]',
+        ADD COLUMN IF NOT EXISTS adm_stuk int""",
     # Bijlagen die Martijn zelf bij een taak opslaat (zie taken/bijlagen.py); ze gaan met de taak mee als die verdwijnt.
     """CREATE TABLE IF NOT EXISTS taak_bestanden (
         id serial PRIMARY KEY,
