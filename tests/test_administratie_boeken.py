@@ -226,7 +226,7 @@ def exact(klant, monkeypatch):
         for t in ("adm_verkoop", "adm_offerte", "exact_facturen", "adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "adm_declaratie", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
-        c.execute("DELETE FROM instellingen WHERE sleutel IN ('adm_postbus_laatst', 'adm_declarant', 'adm_verkoop_fout')")
+        c.execute("DELETE FROM instellingen WHERE sleutel IN ('adm_postbus_laatst', 'adm_declarant', 'adm_verkoop_fout', 'adm_matchsets')")
         api.bewaar(c, {"toegang": "toegang-1", "refresh": "ververs-1", "tot": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=9)},
                    D, "Neighbour Holding B.V.", "Martijn Buurman")
         for soort, rijen in STAM.items():
@@ -2628,3 +2628,40 @@ def test_factuurdatum_later(klant, verkopen):
     assert "is gemaakt" in _akkoord(klant, pad) and _posts(verkopen, "PrintedSalesInvoices")[1]["InvoiceDate"] == f"{later}T00:00:00"
     with _c() as c:
         assert verkoop.haal(c, vid)["factuurdatum"] == later
+
+
+def test_proef_afletteren_leest_alleen(klant, exact, monkeypatch):
+    import io  # pylint: disable=import-outside-toplevel
+    from app.exact import afletteren  # pylint: disable=import-outside-toplevel
+    goed = b"""<?xml version="1.0" encoding="utf-8"?><eExact><MatchSets><MatchSet><GLAccount code="1600" /><Account code="100" /><MatchLines>
+      <MatchLine finyear="2026" finperiod="10" journal="60" entry="26600001" amountdc="-121.00" /><MatchLine finyear="2026" finperiod="10" journal="24" entry="77" amountdc="121.00" />
+      </MatchLines></MatchSet></MatchSets><Topics><Topic code="MatchSets" count="1" /></Topics></eExact>"""
+    antwoord, gezien = {"x": goed}, []
+
+    def open_(verzoek, timeout):
+        if "/docs/XML" not in verzoek.full_url:
+            return exact(verzoek, timeout)
+        gezien.append(verzoek)
+        if isinstance(antwoord["x"], int):
+            raise urllib.error.HTTPError(verzoek.full_url, antwoord["x"], "nee", {}, io.BytesIO(b""))
+        return 200, {}, antwoord["x"]
+    monkeypatch.setattr(api, "_open", open_)
+
+    def doe():
+        klant.post("/administratie/proef-afletteren", headers=FORM)
+        return klant.get("/administratie/instellingen", headers=KOP).text
+    assert "Proef doen" in klant.get("/administratie/instellingen", headers=KOP).text
+    t = doe()
+    assert "Lezen lukt" in t and "1 afgeletterde sets van KPN B.V." in t and "1 daarvan komen precies op nul uit, en 1 van de 2 boekingen" in t and "26600001" in t
+    v = gezien[0]
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(v.full_url).query)
+    assert v.get_method() == "GET" and v.data is None and "XMLDownload.aspx" in v.full_url and q == {"Topic": ["MatchSets"], "_Division_": [str(D)], "Params_AccountCode": ["100"]}
+    assert "Authorization" in v.unredirected_hdrs and "Authorization" not in v.headers  # het token gaat niet mee naar een inlogpagina elders
+    for wat, tekst in ((b"<!DOCTYPE html><html>login</html>", "Geen toegang"), (401, "Geen toegang"), (500, "niet gelukt"), (b"rommel", "niet gelukt"), (b"<eExact></eExact>", "er kwam niets terug"),
+                       (b'<eExact><Messages><Message type="0"><Description>Geen rechten: MatchSets</Description></Message></Messages></eExact>', "Exact meldt: Geen rechten")):
+        antwoord["x"] = wat
+        assert tekst in doe(), wat
+    assert all(x.get_method() == "GET" for x in gezien) and not exact.posts
+    assert klant.post("/administratie/proef-afletteren", headers=KOP).status_code == 403
+    with _c() as c:
+        assert afletteren.kandidaten(c) == [("100", "KPN B.V.")] and not c.execute("SELECT fout FROM exact_koppeling").fetchone()["fout"]

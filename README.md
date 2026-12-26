@@ -274,6 +274,8 @@ Met "Is niet dubbel" verdwijnt de melding voor die combinatie van betaling en fa
 Het overzicht van Administratie is een dashboard (`app/exact/dashboard.py`): banksaldo, omzet, te ontvangen (met wat over tijd is), te betalen en btw,
 alles uit de al opgehaalde boekingen. Koppelingen, ophalen, leveranciers en btw-codes staan bij Administratie > Instellingen.
 
+Afletteren via de koppeling (`app/exact/afletteren.py`): voorlopig een proef bij Instellingen die alleen leest (XML-koppeling, onderwerp MatchSets).
+
 Taken en Administratie (`app/exact/taken.py`): elke 10 minuten en na een klik op "overgemaakt" rondt Buurmanitor taken af waarvan de factuur aantoonbaar
 betaald is (of de btw-aangifte ingediend, of het loon overgemaakt). Bij twijfel staat er een vraag op de taak.
 
