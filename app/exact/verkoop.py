@@ -213,7 +213,10 @@ def voorbeeld(c, v, gg=None, art=None):
     if not v["sjabloon_id"]:
         mist.append(f"het sjabloon '{v['sjabloon_naam']}' (niet gevonden in Exact; haal bij Factureren de gegevens uit Exact opnieuw op)")
     v["let_op"] = []
-    if v["nieuwe_klant"] and v["klantnaam"]:
+    v["lijkt"] = [] if rel or not v["klantnaam"] or v["klant"].get("nieuw") or v["status"] == "gemaakt" else lijkende_klanten(gg, v["klant"])
+    if v["lijkt"]:
+        mist.insert(0, "welke klant in Exact dit is")
+    elif v["nieuwe_klant"] and v["klantnaam"]:
         ontbreekt = [n for k, n in (("adres", "adres"), ("postcode", "postcode"), ("plaats", "plaats")) if not v["klant"].get(k)]
         if ontbreekt:
             mist.append(f"{', '.join(ontbreekt)} van de nieuwe klant")
@@ -673,16 +676,55 @@ def controleren(g):
     return uit
 
 
-def zoek_klant(gg, k):
-    """De relatie in Exact bij deze klant: op btw-nummer, KvK of precies dezelfde naam. '' als het niet zeker is. Pure functie."""
-    for sleutel, veld, f in (("btw_nummer", "VATNumber", vs.btw_sleutel), ("kvk", "ChamberOfCommerce", lambda t: re.sub(r"\D", "", t or "")), ("naam", "Name", vs.naam_sleutel)):
+KLANTSLEUTELS = (("btw_nummer", "VATNumber", vs.btw_sleutel), ("kvk", "ChamberOfCommerce", lambda t: re.sub(r"\D", "", t or "")),
+                 ("naam", "Name", lambda t: vs.naam_sleutel(t).replace(" ", "")))  # 'UpperSpire' en 'Upper Spire B.V.' zijn dezelfde
+
+
+def lijkende_klanten(gg, k):
+    """De relaties in Exact die deze klant kunnen zijn: zelfde btw-nummer, KvK-nummer of naam, of een naam die ermee begint. Pure functie."""
+    naam = KLANTSLEUTELS[2][2](k.get("naam") or "")
+    uit = []
+    for i, r in gg.relaties.items():
+        zelfde = any(f(k.get(s) or "") and f(k.get(s) or "") == f(r.get(v) or "") for s, v, f in KLANTSLEUTELS)
+        ander = KLANTSLEUTELS[2][2](r.get("Name") or "")
+        if zelfde or (min(len(naam), len(ander)) >= 6 and (ander.startswith(naam) or naam.startswith(ander))):
+            uit.append(i)
+    return sorted(uit, key=lambda i: (not gg.relaties[i].get("IsSales"), str(gg.relaties[i].get("Code") or "").zfill(12)))
+
+
+def laatst_gefactureerd(c):
+    """{relatiecode: datum} van de laatste boeking in een verkoopdagboek."""
+    boeken_ = [k for k, i in btw.stam(c, "dagboek").items() if btw._int(i.get("Type")) == 20]  # pylint: disable=protected-access
+    return {r["relatie_code"]: r["dag"] for r in c.execute(
+        "SELECT relatie_code, max(datum) AS dag FROM exact_regels WHERE dagboek = ANY(%s) AND relatie_code <> '' GROUP BY relatie_code", (boeken_,))}
+
+
+def zoek_klant(gg, k, laatst=None):
+    """De relatie in Exact bij deze klant: op btw-nummer, KvK of dezelfde naam. Staat hij er vaker in, dan die ene waaraan al gefactureerd is.
+    '' als het niet zeker is. Pure functie."""
+    for sleutel, veld, f in KLANTSLEUTELS:
         doel = f(k.get(sleutel) or "")
         raak = [i for i, r in gg.relaties.items() if doel and f(r.get(veld) or "") == doel]
         if len(raak) > 1:
             raak = [i for i in raak if gg.relaties[i].get("IsSales")] or raak
+        if len(raak) > 1 and laatst:
+            raak = [i for i in raak if str(gg.relaties[i].get("Code") or "").strip() in laatst] or raak
         if len(raak) == 1:
             return raak[0]
     return ""
+
+
+def kies_klant(c, vid, relatie):
+    """Martijn zegt welke klant in Exact het is, of met '' dat het echt een nieuwe is. Geldt ook voor de andere facturen uit dezelfde offerte."""
+    v = haal(c, vid)
+    if relatie and relatie not in btw.stam(c, "relatie"):
+        raise VerkoopFout("Die klant ken ik niet.")
+    mail = ((btw.stam(c, "relatie").get(relatie) or {}).get("Email") or "").strip()
+    n = c.execute("""UPDATE adm_verkoop SET relatie = %s, klant = klant || %s::jsonb, mail_aan = CASE WHEN mail_aan = '' THEN %s ELSE mail_aan END, moment = now()
+                     WHERE relatie = '' AND exact_id IS NULL AND voor_ids IS NULL AND status IN ('voorstel', 'fout') AND (id = %s OR (offerte_id = %s AND klant->>'naam' = %s))""",
+                  (relatie, json.dumps({"nieuw": not relatie}), mail, vid, v["offerte_id"], v["klant"].get("naam") or "")).rowcount
+    if not n:
+        raise VerkoopFout("Dit kan niet meer: de factuur heeft al een klant of staat al in Exact.")
 
 
 def _btw_code(gg, art, r):
@@ -737,7 +779,7 @@ def lees(c, oid):
         c.execute("UPDATE adm_offerte SET status = 'fout', fout = 'Het lezen lukte niet.' WHERE id = %s", (oid,))
         return None
     gg = vs.Gegevens(c)
-    relatie = zoek_klant(gg, g["klant"])
+    relatie = zoek_klant(gg, g["klant"], laatst_gefactureerd(c))
     van = laatste_van(c, relatie)["mail_van"]
     mail = g["klant"]["email"] or laatste_van(c, relatie)["mail_aan"] or ((gg.relaties.get(relatie) or {}).get("Email") or "").strip()
     with c.transaction():

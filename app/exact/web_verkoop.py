@@ -1,5 +1,6 @@
 """Het scherm Factureren: verkoopfacturen opstellen (ook uit een offerte), het voorbeeld bekijken en akkoord geven."""
 import asyncio
+from collections import Counter
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
@@ -22,7 +23,11 @@ def _naar(pad="", **melding):
 
 def _klanten(gg):
     """[(id, naam)] van de klanten, en van de overige relaties."""
-    rijen = sorted(((k, i.get("Name") or "") for k, i in gg.relaties.items() if i.get("Name")), key=lambda r: r[1].casefold())
+    tel = Counter(i.get("Name") for i in gg.relaties.values())
+
+    def naam(i):  # staat een naam er vaker in, dan met nummer en plaats erbij
+        return i["Name"] + (f" (nr. {str(i.get('Code') or '').strip()}{', ' + i['City'] if i.get('City') else ''})" if tel[i["Name"]] > 1 else "")
+    rijen = sorted(((k, naam(i)) for k, i in gg.relaties.items() if i.get("Name")), key=lambda r: r[1].casefold())
     return [r for r in rijen if gg.relaties[r[0]].get("IsSales")], [r for r in rijen if not gg.relaties[r[0]].get("IsSales")]
 
 
@@ -151,9 +156,11 @@ def factuur(request: Request, vid: int, melding: str = "", fout: str = ""):
         codes = [(k, i.get("Description") or k) for k, i in sorted(gg.codes.items()) if not i.get("IsBlocked") and gg.code_type(k) != "V"]
         klanten, overig = _klanten(gg)
         adres = gg.relaties.get(v["relatie"]) or {}
+        laatst = verkoop.laatst_gefactureerd(c) if v["lijkt"] else {}
+        lijkt = [dict(gg.relaties[i], id=i, laatst=laatst.get(str(gg.relaties[i].get("Code") or "").strip())) for i in v["lijkt"]]
     v["heeft_pdf"] = bool(v.pop("pdf", None))
     return templates.TemplateResponse(request, "administratie_factuur.html", ctx(
-        request, "administratie", v=v, o=o, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, sjablonen=verkoop.SJABLONEN, omschrijving_max=verkoop.OMSCHRIJVING_MAX, adres=adres,
+        request, "administratie", v=v, o=o, lijkt=lijkt, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, sjablonen=verkoop.SJABLONEN, omschrijving_max=verkoop.OMSCHRIJVING_MAX, adres=adres,
         vast=v["status"] in ("gemaakt", "bezig", "controle") or v["exact_id"] or v["voor_ids"] is not None, melding=melding, fout=fout))
 
 
@@ -177,6 +184,8 @@ async def opslaan(request: Request, vid: int):
         if van and van != v["mail_van"] and van not in dict(verkoop.afzenders(c)):
             return _naar(f"/{vid}", fout="Dat afzendadres is niet gekoppeld bij Post.")
         klant = v["klant"] if relatie else {k: t(f"klant_{k}", 100) for k in KLANTVELDEN}
+        if not relatie and v["klant"].get("nieuw") and klant["naam"] == v["klant"].get("naam"):
+            klant["nieuw"] = True  # hij zei al dat dit echt een nieuwe klant is
         try:
             verkoop.bewaar(c, vid, {
                 "relatie": relatie, "klant": klant, "regels": regels, "titel": t("titel", 80), "wanneer": "" if datum else t("wanneer", 80), "datum": datum,
@@ -221,6 +230,19 @@ async def afronden(request: Request, vid: int):
         return _naar(f"/{vid}", melding=await asyncio.to_thread(doe))
     except verkoop.VerkoopFout as e:
         return _naar(f"/{vid}", fout=str(e))
+
+
+@router.post("/{vid}/klant")
+async def klant_kiezen(request: Request, vid: int):
+    controleer_herkomst(request)
+    f = await request.form()
+    with db.pool.connection() as c:
+        _of_404(c, vid)
+        try:
+            verkoop.kies_klant(c, vid, "" if f.get("nieuw") else str(f.get("relatie") or "-"))
+        except verkoop.VerkoopFout as e:
+            return _naar(f"/{vid}", fout=str(e))
+    return _naar(f"/{vid}", melding="De klant is gekozen. Kijk het voorbeeld na.")
 
 
 @router.post("/{vid}/verstuurd")

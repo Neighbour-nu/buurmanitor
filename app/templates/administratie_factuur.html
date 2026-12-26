@@ -20,6 +20,17 @@
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% elif v.fout %}<p class="item urgent">{{ v.fout }}</p>{% endif %}
 {% if o and v.status != 'gemaakt' %}{% for w in o.waarschuwingen %}<p class="item">Let op: {{ w }}</p>{% endfor %}{% endif %}
 
+{% if lijkt %}
+<section class="kaart overtijd">
+  <h2>{{ 'Deze klant staat al in Exact?' if lijkt | length == 1 else 'Deze klant staat vaker in Exact. Welke is het?' }}</h2>
+  <div style="overflow-x:auto"><table class="tabel"><tr><th>Nr.</th><th>Naam</th><th>Adres</th><th>Laatst gefactureerd</th><th></th></tr>
+    {% for r in lijkt %}<tr><td>{{ r.Code }}</td><td>{{ r.Name }}{% if r.VATNumber or r.ChamberOfCommerce %}<br><span class="noot">{{ r.VATNumber or 'KvK ' ~ r.ChamberOfCommerce }}</span>{% endif %}</td>
+      <td>{{ r.AddressLine1 or '' }}<br>{{ r.Postcode or '' }} {{ r.City or '' }}</td><td>{{ r.laatst.strftime('%d-%m-%Y') if r.laatst else 'nooit' }}</td>
+      <td><form method="post" action="/administratie/facturen/{{ v.id }}/klant"><input type="hidden" name="relatie" value="{{ r.id }}"><button class="knop klein vol" type="submit">Deze</button></form></td></tr>{% endfor %}
+  </table></div>
+  <form method="post" action="/administratie/facturen/{{ v.id }}/klant"><input type="hidden" name="nieuw" value="1"><button class="knop klein" type="submit">Geen van deze: het is een nieuwe klant</button></form>
+</section>
+{% endif %}
 <section class="kaart" id="voorbeeld">
   <h2>{% if v.status == 'gemaakt' %}Zo staat hij in Exact{% else %}Voorbeeld{% endif %}</h2>
   <p><b>{{ v.klantnaam or 'Nog geen klant' }}</b><br>

@@ -2569,3 +2569,36 @@ def test_taken_en_administratie(klant, exact, monkeypatch):
 
 def stand_van(c, tid):
     return c.execute("SELECT * FROM takenbord WHERE id = %s", (tid,)).fetchone()
+
+
+def test_klant_staat_dubbel_in_exact(klant, verkopen, monkeypatch):
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(verkoop.claude, "gesprek", lambda *a, **k: json.dumps(_offerte(klant={"naam": "UpperTest BV"}, soort="opdracht", totaal_excl=None)))
+    een, twee = "aaaaaaaa-0000-0000-0000-0000000000e1", "aaaaaaaa-0000-0000-0000-0000000000e2"
+    with _c() as c:
+        for i, code in ((een, "301"), (twee, "302")):
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('relatie', %s, %s)", (i, json.dumps(
+                {"ID": i, "Code": code, "Name": "Upper Test B.V.", "IsSales": True, "City": "Plaats" + code, "Email": "fin@test.nl"})))
+        verkoop.aanleveren(c, "tekst", tekst="UpperTest, managementfee")
+        verkoop.lees_nieuwe(c)
+        l = verkoop.lijst(c)
+        v = l["te_doen"][0]
+        assert v["relatie"] == "" and v["lijkt"] == [een, twee] and v["mist"][0] == "welke klant in Exact dit is" and not v["let_op"]
+    pad = f"/administratie/facturen/{v['id']}"
+    t = klant.get(pad, headers=KOP).text
+    assert "staat vaker in Exact" in t and "Plaats302" in t and "Upper Test B.V. (nr. 301, Plaats301)" in t and "nog niet als klant" not in t
+    assert "Er mist nog" in _akkoord(klant, pad, verwacht="363.00") and not verkopen.nep.posts
+    klant.post(pad + "/klant", headers=FORM, data={"relatie": twee})
+    with _c() as c:
+        rijen = c.execute("SELECT relatie, mail_aan FROM adm_verkoop").fetchall()
+        assert len(rijen) == 3 and all(r["relatie"] == twee and r["mail_aan"] == "fin@test.nl" for r in rijen)  # ook de andere termijnen
+        # is er maar aan een van de twee gefactureerd, dan is dat hem
+        c.execute("""INSERT INTO exact_regels (id, entry_id, datum, jaar, periode, dagboek, boekstuk, regel, rekening, relatie_code, bedrag)
+                     VALUES (gen_random_uuid(), gen_random_uuid(), '2026-10-01', 2026, 10, '70', 1, 1, '8000', '301', -5)""")
+        assert verkoop.zoek_klant(vs.Gegevens(c), {"naam": "Upper Test"}, verkoop.laatst_gefactureerd(c)) == een
+        # echt nieuw: dan mag het, en dat blijft zo na opslaan
+        c.execute("UPDATE adm_verkoop SET relatie = ''")
+    klant.post(pad + "/klant", headers=FORM, data={"nieuw": "1"})
+    klant.post(pad, headers=FORM, data=INVOER | {"relatie": "", "klant_naam": "UpperTest BV", "klant_adres": "Straat 1", "klant_postcode": "1234 AB", "klant_plaats": "Stad"})
+    t = klant.get(pad, headers=KOP).text
+    assert "staat vaker in Exact" not in t and "nog niet als klant in Exact" in t and "Akkoord: maak" in t
