@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from ..clara import kluis
 from ..kern import config, db, planner
 from ..kern.web import controleer_herkomst, ctx, templates
-from . import afletteren, api, bank as exact_bank, betalingen, btw, dashboard, ophalen, stukken
+from . import api, bank as exact_bank, betalingen, btw, dashboard, ophalen, stukken
 
 router = APIRouter()
 INSTELLINGEN = "/administratie/instellingen"
@@ -86,7 +86,7 @@ def instellingen(request: Request, melding: str = "", fout: str = ""):
                                       (SELECT count(*) FROM mollie_items WHERE soort = 'uitbetaling' AND moment >= %(start)s) AS mollie_uitbetalingen,
                                       (SELECT max(moment) FROM mollie_items) AS mollie_laatst""", {"start": start, "vandaag": vandaag}).fetchone()
         return templates.TemplateResponse(request, "administratie_instellingen.html", ctx(
-            request, "administratie", bankstand=exact_bank.stand(c), aflet=afletteren.stand(c), k=k, taak=taak, t=tellers, jaar=jaar, start=start, raar=dashboard.rare_datums(c, vandaag),
+            request, "administratie", bankstand=exact_bank.stand(c), k=k, taak=taak, t=tellers, jaar=jaar, start=start, raar=dashboard.rare_datums(c, vandaag),
             leveranciers=btw.leveranciers(c, jaar), codes=btw.codes_overzicht(c), ingesteld=api.ingesteld(), kluis_actief=kluis.actief(),
             mollie=bool(config.MOLLIE_TOKEN), terugadres=api.terugadres(), rubrieken=btw.RUBRIEKEN + ["5b"], melding=melding, fout=fout))
 
@@ -171,18 +171,6 @@ async def bank_ophalen(request: Request):
         return _terug(INSTELLINGEN, fout="Koppel eerst met Exact.")
     exact_bank.meekijken()
     return RedirectResponse(exact_bank.exact_adres(k["divisie"]), status_code=303)
-
-
-@router.post("/administratie/proef-afletteren")
-async def proef_afletteren(request: Request):
-    """Alleen lezen: komt Buurmanitor bij de afgeletterde sets (MatchSets) in Exact?"""
-    controleer_herkomst(request)
-
-    def doe():
-        with db.pool.connection() as c:
-            return afletteren.proef(c)
-    await asyncio.to_thread(doe)
-    return RedirectResponse(f"{INSTELLINGEN}#afletteren", status_code=303)
 
 
 @router.post("/administratie/petra")

@@ -97,21 +97,6 @@
 </section>
 
 {% if k %}
-<section class="kaart" id="afletteren">
-  <h2>Afletteren via de koppeling (proef)</h2>
-  <p class="noot">Kan Buurmanitor bij de afgeletterde posten in Exact? Deze proef leest alleen, voor hooguit drie leveranciers. Er verandert niets in Exact.</p>
-  {% if aflet %}
-  <p class="item{{ ' urgent' if aflet.uitslag in ('dicht', 'onbekend') }}"><b>{{ {'werkt': 'Lezen lukt', 'leeg': 'Toegang lijkt er te zijn, maar er kwam niets terug', 'dicht': 'Geen toegang', 'onbekend': 'De proef is niet gelukt'}[aflet.uitslag] }}.</b>
-    {{ aflet.tekst }} <span class="noot">{{ geleden(aflet.moment) }}</span></p>
-  {% if aflet.voorbeeld %}
-  <details><summary>Voorbeeld van een set</summary>
-    <p class="noot">Rekening {{ aflet.voorbeeld.rekening }}, relatie {{ aflet.voorbeeld.relatie }}</p>
-    <table class="tabel"><tr><th>Dagboek</th><th>Boekstuk</th><th>Periode</th><th class="getal">Bedrag</th></tr>
-      {% for r in aflet.voorbeeld.regels[:20] %}<tr><td>{{ r.dagboek }}</td><td>{{ r.boekstuk }}</td><td>{{ r.periode }}-{{ r.jaar }}</td><td class="getal">{{ r.bedrag }}</td></tr>{% endfor %}</table></details>
-  {% endif %}{% endif %}
-  <form method="post" action="/administratie/proef-afletteren" onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met kijken...'">
-    <button class="knop" type="submit">{{ 'Proef opnieuw doen' if aflet else 'Proef doen' }}</button></form>
-</section>
 <section class="kaart">
   <form method="post" action="/exact/ontkoppelen" onsubmit="return confirm('De koppeling met Exact uit Buurmanitor halen? Opgehaalde gegevens blijven staan.')">
     <button class="knop" type="submit">Koppeling verwijderen</button>
