@@ -29,6 +29,7 @@ from . import config, spraak
 
 HANDLERS = {}  # voorvoegsel -> functie(data, bericht) -> {"toast": str, "tekst": str|None, "knoppen": list|None}
 ANTWOORDEN = []  # functies(op_bericht_id, tekst) -> str|None (None: niet voor mij)
+TEKSTEN = []  # functies(bot, bericht) -> str|None: een los tekstbericht van Martijn (geen antwoord op iets)
 BESTANDEN = []  # functies(bot, bericht) -> str|None: een foto of bestand dat Martijn naar de bot stuurde
 
 
@@ -191,6 +192,17 @@ class Bot:
                         self.stuur((f"🎙️ <i>{e(gehoord)}</i>\n\n" if gehoord else "") + e(uit), antwoord_op=m["message_id"])
                     except TelegramFout:
                         pass
+                    return uit
+            return ""
+        if m and self.van_mij(m) and m.get("text") and not m.get("reply_to_message"):
+            for functie in TEKSTEN:
+                try:
+                    uit = functie(self, m)
+                except Exception as fout:  # noqa: BLE001
+                    traceback.print_exc()
+                    uit = f"Dat ging mis: {str(fout)[:150]}"
+                if uit:
+                    self._zeg(uit, m)
                     return uit
         return ""
 

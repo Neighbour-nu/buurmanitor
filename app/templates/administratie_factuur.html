@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block titel %}Factuur · Administratie · Buurmanitor{% endblock %}
+{% macro regel(r, art, codes) %}
+<tr>
+  <td><select name="artikel" aria-label="Artikel" style="max-width:190px"><option value="">Kies een artikel</option>{% for a in art %}<option value="{{ a.code }}" data-naam="{{ a.naam }}" data-btw="{{ a.btw }}" data-prijs="{{ '%f' | format(a.prijs) if a.prijs else '' }}"{{ ' selected' if a.code == r.artikel }}>{{ a.naam }}</option>{% endfor %}</select></td>
+  <td><input type="text" name="omschrijving" value="{{ r.omschrijving }}" maxlength="100" aria-label="Omschrijving" style="width:100%;min-width:180px"></td>
+  <td><input type="text" name="aantal" value="{{ r.aantal }}" inputmode="decimal" size="5" aria-label="Aantal"></td>
+  <td><input type="text" name="prijs" value="{{ r.prijs }}" inputmode="decimal" size="8" aria-label="Prijs per stuk"></td>
+  <td><select name="btw" aria-label="Btw"><option value="">Kies</option>{% for k, n in codes %}<option value="{{ k }}"{{ ' selected' if k == (r.code or r.btw) }}>{{ n }}</option>{% endfor %}</select></td>
+  <td><button class="knop klein weg" type="button" aria-label="Regel weghalen">×</button></td>
+</tr>
+{% endmacro %}
+{% block inhoud %}
+<p><a href="/administratie/facturen">← Factureren</a></p>
+<section class="kopregel"><div>
+  <h1>{% if v.nummer %}Factuur {{ v.nummer }}{% else %}Factuur voor {{ v.klantnaam or 'een klant' }}{% endif %}</h1>
+  <p class="motto">{% if v.titel %}{{ v.titel }}. {% endif %}{% if o %}Uit {% if o.bestand %}<a href="/administratie/facturen/offerte/{{ o.id }}/bestand" target="_blank" rel="noopener">{{ o.naam or 'de offerte' }}</a>{% else %}je opdracht{% endif %}.{% endif %}</p>
+</div></section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% elif v.fout %}<p class="item urgent">{{ v.fout }}</p>{% endif %}
+{% if o and v.status != 'gemaakt' %}{% for w in o.waarschuwingen %}<p class="item">Let op: {{ w }}</p>{% endfor %}{% endif %}
+
+<section class="kaart" id="voorbeeld">
+  <h2>{% if v.status == 'gemaakt' %}Zo staat hij in Exact{% else %}Voorbeeld{% endif %}</h2>
+  <p><b>{{ v.klantnaam or 'Nog geen klant' }}</b><br>
+    {% if v.nieuwe_klant %}{{ v.klant.adres or '' }} {{ v.klant.postcode or '' }} {{ v.klant.plaats or '' }}{% else %}{{ adres.AddressLine1 or '' }} {{ adres.Postcode or '' }} {{ adres.City or '' }}{% endif %}</p>
+  {% if v.referentie %}<p>Uw referentie: {{ v.referentie }}</p>{% endif %}
+  {% if v.opmerking %}<p>{{ v.opmerking }}</p>{% endif %}
+  <div style="overflow-x:auto"><table class="tabel"><tr><th>Omschrijving</th><th class="getal">Aantal</th><th class="getal">Prijs</th><th>Btw</th><th class="getal">Bedrag</th></tr>
+    {% for r in v.r.regels %}<tr><td>{{ r.naam or 'zonder omschrijving' }}</td><td class="getal">{{ r.aantal or '?' }}</td><td class="getal">{{ euro(r.prijs_) if r.prijs_ is not none else '?' }}</td><td>{{ r.code_naam or '?' }}</td><td class="getal">{{ euro(r.bedrag) }}</td></tr>{% endfor %}
+    <tr><td colspan="4">Totaal zonder btw</td><td class="getal">{{ euro(v.r.excl) }}</td></tr>
+    {% for t, b in v.r.btw %}<tr><td colspan="4">Btw {{ t }}%</td><td class="getal">{{ euro(b) }}</td></tr>{% endfor %}
+    <tr><td colspan="4"><b>Te betalen door de klant</b></td><td class="getal"><b>{{ euro(v.r.totaal) }}</b></td></tr></table></div>
+  {% if v.status == 'gemaakt' %}
+    <p>{% if v.concept %}De mail aan {{ v.mail_aan }} staat klaar bij Concepten in Gmail. Kijk hem na en verstuur hem.{% else %}Er staat nog geen mail klaar.{% endif %}</p>
+    <div class="knoppenrij">
+      {% if v.heeft_pdf %}<a class="knop" href="/administratie/facturen/{{ v.id }}/pdf" target="_blank" rel="noopener">Pdf bekijken</a>{% endif %}
+      {% if v.fout %}<form method="post" action="/administratie/facturen/{{ v.id }}/afronden"><button class="knop vol" type="submit">Opnieuw proberen</button></form>{% endif %}
+      <form method="post" action="/administratie/facturen/nieuw"><input type="hidden" name="kopie" value="{{ v.id }}"><button class="knop" type="submit">Nieuwe factuur op basis hiervan</button></form>
+    </div>
+  {% else %}
+    {% for l in v.let_op %}<p class="item">{{ l }}</p>{% endfor %}
+    {% if vast %}
+      <p>De factuur is onderweg naar Exact. Bij Verder kijkt Buurmanitor eerst wat er al staat.</p>
+      <form method="post" action="/administratie/facturen/{{ v.id }}/akkoord" class="eenmaal"><button class="knop vol" type="submit">Verder</button></form>
+    {% elif v.mist %}
+      <p class="item urgent">Nog invullen: {{ v.mist | join('; ') }}.</p>
+    {% else %}
+      <form method="post" action="/administratie/facturen/{{ v.id }}/akkoord" class="eenmaal" id="akkoord">
+        <input type="hidden" name="verwacht" value="{{ v.r.totaal }}">
+        <button class="knop vol" type="submit">Akkoord: maak de factuur van {{ euro(v.r.totaal) }}</button>
+        <p class="noot">Exact geeft de factuur een nummer en boekt hem, met de datum van vandaag. Daarna herstel je hem alleen nog met een creditfactuur. {% if v.mail_aan %}De mail aan {{ v.mail_aan }} komt als concept in Gmail te staan; versturen doe je zelf.{% else %}Vul hieronder een e-mailadres in als je een conceptmail wilt.{% endif %}</p>
+      </form>
+    {% endif %}
+  {% endif %}
+</section>
+
+{% if not vast %}
+<form method="post" action="/administratie/facturen/{{ v.id }}" class="kaart" id="invoer">
+  <h2>Aanpassen</h2>
+  <div class="velden">
+    <label class="breed">Klant<select name="relatie" id="relatie"><option value="">Nieuwe klant (vul hieronder in)</option>
+      {% for id, naam in klanten %}<option value="{{ id }}"{{ ' selected' if id == v.relatie }}>{{ naam }}</option>{% endfor %}
+      <optgroup label="Overige relaties">{% for id, naam in overig %}<option value="{{ id }}"{{ ' selected' if id == v.relatie }}>{{ naam }}</option>{% endfor %}</optgroup></select></label>
+  </div>
+  <div class="velden" id="nieuweklant"{% if v.relatie %} hidden{% endif %}>
+    {% for k, n in [('naam', 'Bedrijfsnaam'), ('adres', 'Straat en nummer'), ('postcode', 'Postcode'), ('plaats', 'Plaats'), ('land', 'Land (NL, BE)'), ('kvk', 'KvK-nummer'), ('btw_nummer', 'Btw-nummer'), ('email', 'E-mail'), ('contactpersoon', 'Contactpersoon')] %}
+    <label>{{ n }}<input type="text" name="klant_{{ k }}" value="{{ v.klant[k] or ('NL' if k == 'land' else '') }}" maxlength="100"></label>{% endfor %}
+  </div>
+  <div style="overflow-x:auto"><table class="tabel" id="regels"><tr><th>Artikel</th><th>Omschrijving</th><th>Aantal</th><th>Prijs</th><th>Btw</th><th></th></tr>
+    {% for r in v.r.regels or [{'artikel': '', 'omschrijving': '', 'aantal': '', 'prijs': '', 'btw': ''}] %}{{ regel(r, art, codes) }}{% endfor %}</table></div>
+  <template id="leeg"><table>{{ regel({'artikel': '', 'omschrijving': '', 'aantal': '', 'prijs': '', 'btw': ''}, art, codes) }}</table></template>
+  <p><button class="knop klein" type="button" id="erbij">+ Regel</button></p>
+  <div class="velden">
+    <label>Uw referentie<input type="text" name="referentie" value="{{ v.referentie }}" maxlength="60"></label>
+    <label>Factureren op<input type="date" name="datum" value="{{ v.datum or '' }}"></label>
+    <label>Of op dit moment<input type="text" name="wanneer" value="{{ v.wanneer }}" maxlength="80" placeholder="bij oplevering"></label>
+    <label>Waarover (onderwerp van de mail)<input type="text" name="titel" value="{{ v.titel }}" maxlength="80"></label>
+    <label class="breed">Opmerking op de factuur<input type="text" name="opmerking" value="{{ v.opmerking }}" maxlength="1000"></label>
+    <label class="breed">Mail aan<input type="text" name="mail_aan" value="{{ v.mail_aan }}" maxlength="300" inputmode="email"></label>
+    {% if gmails | length > 1 %}<label>Mail vanaf<select name="mail_van">{% for g in gmails %}<option{{ ' selected' if g == v.mail_van }}>{{ g }}</option>{% endfor %}</select></label>{% endif %}
+    <label class="breed">Tekst van de mail<textarea name="mail_tekst" rows="10">{{ v.mail_tekst }}</textarea></label>
+  </div>
+  <button class="knop vol" type="submit">Opslaan en voorbeeld bijwerken</button>
+</form>
+<form method="post" action="/administratie/facturen/{{ v.id }}/weg"><button class="knop klein" type="submit">Factuur weghalen</button></form>
+{% endif %}
+<script>
+(function () {
+  document.querySelectorAll("form.eenmaal").forEach(f => f.addEventListener("submit", () => { const k = f.querySelector("button"); k.disabled = true; k.textContent = "Bezig met Exact..."; }));
+  const f = document.getElementById("invoer"); if (!f) return;
+  const tabel = document.getElementById("regels"), rel = document.getElementById("relatie"), knop = document.querySelector("#akkoord button");
+  const gewijzigd = () => { if (knop && !knop.disabled) { knop.disabled = true; knop.textContent = "Sla eerst je wijzigingen op"; } };
+  f.addEventListener("input", gewijzigd);
+  rel.addEventListener("change", () => { document.getElementById("nieuweklant").hidden = !!rel.value; });
+  document.getElementById("erbij").addEventListener("click", () => { tabel.tBodies[0].append(document.getElementById("leeg").content.querySelector("tr").cloneNode(true)); gewijzigd(); });
+  tabel.addEventListener("click", e => { if (e.target.closest(".weg")) { e.target.closest("tr").remove(); gewijzigd(); } });
+  tabel.addEventListener("change", e => {
+    if (e.target.name !== "artikel") return;
+    const o = e.target.selectedOptions[0], r = e.target.closest("tr"), z = (n, w) => { const x = r.querySelector(`[name=${n}]`); if (w && !x.value) x.value = w; };
+    z("omschrijving", o.dataset.naam); z("prijs", (o.dataset.prijs || "").replace(/\.?0+$/, "").replace(".", ","));
+    if (o.dataset.btw) r.querySelector("[name=btw]").value = o.dataset.btw;
+  });
+})();
+</script>
+{% endblock %}

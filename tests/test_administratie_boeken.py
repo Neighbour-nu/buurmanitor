@@ -223,10 +223,10 @@ def exact(klant, monkeypatch):
     monkeypatch.setattr(verwerken, "op_achtergrond", lambda: None)
     boeken._DOCTYPES.clear()  # pylint: disable=protected-access
     with _c() as c:
-        for t in ("adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "adm_declaratie", "exact_stam", "exact_regels",
+        for t in ("adm_verkoop", "adm_offerte", "exact_facturen", "adm_stukken", "adm_regels", "adm_log", "adm_bank", "adm_toewijzing", "adm_btw_ingediend", "adm_debiteur", "adm_debiteur_nee", "adm_niet_dubbel", "adm_aangifte", "adm_aangifte_extra", "adm_declaratie", "exact_stam", "exact_regels",
                   "exact_koppeling"):
             c.execute(f"DELETE FROM {t}")
-        c.execute("DELETE FROM instellingen WHERE sleutel IN ('adm_postbus_laatst', 'adm_declarant')")
+        c.execute("DELETE FROM instellingen WHERE sleutel IN ('adm_postbus_laatst', 'adm_declarant', 'adm_verkoop_fout')")
         api.bewaar(c, {"toegang": "toegang-1", "refresh": "ververs-1", "tot": dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=9)},
                    D, "Neighbour Holding B.V.", "Martijn Buurman")
         for soort, rijen in STAM.items():
@@ -1658,7 +1658,7 @@ def test_menu(klant, exact):
         sid, _ = stukken.toevoegen(c, "upload", "bon.pdf", "application/pdf", b"%PDF-1.4 menu")
         c.execute("UPDATE adm_stukken SET status = 'vraag' WHERE id = %s", (sid,))
     assert menu.tellers()["stukken"] == 1 and menu.tellers()["declaraties"] == 0
-    for pad, naam in [("", "Overzicht"), ("/stukken", "Stukken"), (f"/stuk/{sid}", "Stukken"), ("/betalingen", "Betalingen"), ("/declaraties", "Declaraties"), ("/lonen", "Lonen"),
+    for pad, naam in [("", "Overzicht"), ("/stukken", "Stukken"), (f"/stuk/{sid}", "Stukken"), ("/betalingen", "Betalingen"), ("/declaraties", "Declaraties"), ("/lonen", "Lonen"), ("/facturen", "Factureren"),
                       ("/debiteuren", "Verkoop"), ("/stripe", "Stripe"), ("/aangifte/2026/11", "Btw-aangifte"), ("/btw/2026/11", "Btw-aangifte"),
                       ("/toewijzing", "Regels")]:
         r = klant.get("/administratie" + pad, headers=KOP)
@@ -2068,3 +2068,229 @@ def test_declaraties_in_een_bedrag(klant, exact, monkeypatch):
     assert "Nog afletteren" not in klant.get(pad, headers=KOP).text
     with _c() as c:
         c.execute("DELETE FROM adm_declaratie")
+
+
+# ---------------------------------------------------------------- verkoopfacturen maken
+
+FAC = "abababab-0000-0000-0000-000000000001"
+KLANT_ID = "aaaaaaaa-0000-0000-0000-0000000000f1"
+
+
+class NepVerkoop:
+    """De verkoopfacturen van Exact, met daaronder de gewone nagebootste Exact."""
+
+    def __init__(self, nep):
+        self.nep, self.facturen, self.weg, self.scheef, self.dicht, self.print_weg, self.pdf_klaar = nep, {}, False, 0, False, False, True
+
+    def __call__(self, verzoek, timeout):  # pylint: disable=too-many-return-statements
+        url = urllib.parse.urlsplit(verzoek.full_url)
+        pad = url.path.removeprefix(f"/api/v1/{D}/")
+        filt = (urllib.parse.parse_qs(url.query).get("$filter") or [""])[0]
+
+        def geef(rijen):
+            return 200, {}, json.dumps({"d": {"results": rijen}}).encode()
+        if pad == "logistics/Items":
+            return geef([{"ID": "11110000-0000-0000-0000-000000000001", "Code": "CONSULT", "Description": "Consultancy per uur", "SalesVatCode": "2  "},
+                         {"ID": "11110000-0000-0000-0000-000000000002", "Code": "BOEK", "Description": "Boek", "SalesVatCode": "4"}])
+        if pad == "documents/DocumentAttachments" and not self.pdf_klaar:
+            return geef([])
+        if not pad.startswith("salesinvoice/"):
+            return self.nep(verzoek, timeout)
+        if self.dicht:
+            raise urllib.error.HTTPError(verzoek.full_url, 403, "dicht", {}, __import__("io").BytesIO(b""))
+        if verzoek.get_method() == "POST":
+            body = json.loads(verzoek.data)
+            self.nep.posts.append((pad, body))
+            if pad.endswith("PrintedSalesInvoices"):
+                f = self.facturen[body["InvoiceID"]]
+                f.update(Status=50, InvoiceNumber=26700100 + len(self.facturen))
+                if self.print_weg:
+                    raise urllib.error.URLError("weg")
+                return 201, {}, json.dumps({"d": {"InvoiceID": body["InvoiceID"], "Document": "dddddddd-0000-0000-0000-00000000000a"}}).encode()
+            fid = f"abababab-0000-0000-0000-{len(self.facturen) + 1:012d}"
+            som = sum(r["Quantity"] * r["UnitPrice"] * (1.21 if r["VATCode"] == "2" else 1) for r in body["SalesInvoiceLines"])
+            self.facturen[fid] = {"InvoiceID": fid, "Status": 20, "InvoiceNumber": None, "OrderedBy": body["OrderedBy"], "AmountFC": round(som + self.scheef, 2)}
+            if self.weg:
+                raise urllib.error.URLError("weg")
+            return 201, {}, json.dumps({"d": {"InvoiceID": fid}}).encode()
+        if pad.endswith("SalesInvoiceLines"):
+            return geef([{"ItemCode": "CONSULT", "Description": "Consultancy per uur", "Quantity": 2, "UnitPrice": 125, "VATCode": "2  "}])
+        if "InvoiceID eq" in filt:
+            return geef([f for k, f in self.facturen.items() if k in filt])
+        if "Status eq 20" in filt:
+            return geef([f for f in self.facturen.values() if f["Status"] == 20 and f["OrderedBy"] in filt])
+        return geef([{"InvoiceID": "abababab-0000-0000-0000-0000000000aa", "Status": 50, "InvoiceNumber": 26700001, "InvoiceDate": "/Date(1793404800000)/",
+                      "OrderedBy": KLANT_ID, "Remarks": "Sessie oktober", "Description": "", "AmountFC": 302.5}])
+
+
+@pytest.fixture
+def verkopen(exact, monkeypatch):
+    from app.bram import bronnen, sync  # pylint: disable=import-outside-toplevel
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    nep = NepVerkoop(exact)
+    nep.mails = []
+    monkeypatch.setattr(api, "_open", nep)
+    monkeypatch.setattr(verkoop, "PDF_WACHT", 0)
+    monkeypatch.setattr(verkoop, "op_achtergrond", lambda: None)
+    monkeypatch.setattr(sync, "koppelingen", lambda c, alleen_actief=False: [{"id": 1, "soort": "google", "account": "ik@voorbeeld.nl"}])
+    monkeypatch.setattr(sync, "toegang", lambda c, k: "t")
+    monkeypatch.setattr(bronnen, "gmail_concept", lambda t, ruw: nep.mails.append(ruw) or "concept-1")
+    with _c() as c:
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('relatie', %s, %s)", (KLANT_ID, json.dumps(
+            {"ID": KLANT_ID, "Code": "200", "Name": "Stichting Voorbeeld", "IsSales": True, "Email": "admin@klant.nl"})))
+        assert "2 artikelen, 1 eerdere" in verkoop.proef(c) and verkoop.exact_stand(c) == ""
+    return nep
+
+
+def _posts(nep, eind):
+    return [b for p, b in nep.nep.posts if p.endswith(eind)]
+
+
+INVOER = {"relatie": KLANT_ID, "artikel": "CONSULT", "omschrijving": "Consultancy", "aantal": "5", "prijs": "125", "btw": "2", "titel": "Sessie", "datum": "2026-12-26",
+          "referentie": "V-001", "opmerking": "Sessie van 30 november", "mail_aan": "admin@klant.nl", "mail_tekst": "Beste Jan"}
+
+
+def _opgesteld(klant):
+    pad = klant.post("/administratie/facturen/nieuw", headers=FORM, data={"relatie": KLANT_ID}, follow_redirects=False).headers["location"]
+    assert "location" and klant.post(pad, headers=FORM, data=INVOER, follow_redirects=False).status_code == 303
+    return pad, int(pad.rsplit("/", 1)[1])
+
+
+def _akkoord(klant, pad, **data):
+    return urllib.parse.unquote_plus(klant.post(pad + "/akkoord", headers=FORM, data=data, follow_redirects=False).headers["location"])
+
+
+def test_factuur_van_voorbeeld_tot_concept(klant, verkopen):
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    pad = klant.post("/administratie/facturen/nieuw", headers=FORM, data={"relatie": KLANT_ID}, follow_redirects=False).headers["location"]
+    r = klant.get(pad, headers=KOP).text
+    assert "Nog invullen: het aantal" in r and 'value="125"' in r and "Akkoord: maak" not in r  # de regels van de vorige factuur, zonder aantal
+    assert "Er mist nog" in _akkoord(klant, pad, verwacht="756.25") and not verkopen.nep.posts
+    klant.post(pad, headers=FORM, data=INVOER)
+    r = klant.get(pad, headers=KOP).text
+    assert "Akkoord: maak de factuur van € 756,25" in r and "€ 131,25" in r
+    assert "Bekijk eerst" in _akkoord(klant, pad) and "veranderd" in _akkoord(klant, pad, verwacht="100.00") and not verkopen.nep.posts
+    uit = _akkoord(klant, pad, verwacht="756.25")
+    assert "Factuur 26700101 is gemaakt" in uit and "conceptmail" in uit
+    b = _posts(verkopen, "/SalesInvoices")
+    assert len(b) == 1 and b[0]["OrderedBy"] == KLANT_ID and b[0]["YourRef"] == "V-001" and b[0]["Remarks"] == "Sessie van 30 november" and b[0]["Journal"] == "70"
+    assert b[0]["SalesInvoiceLines"] == [{"Item": "11110000-0000-0000-0000-000000000001", "Description": "Consultancy", "Quantity": 5.0, "UnitPrice": 125.0, "VATCode": "2"}]
+    assert _posts(verkopen, "PrintedSalesInvoices")[0]["SendEmailToCustomer"] is False
+    import email  # pylint: disable=import-outside-toplevel
+    m = email.message_from_bytes(verkopen.mails[0])
+    assert m["To"] == "admin@klant.nl" and m["Subject"] == "Factuur 26700101: Sessie" and [d.get_filename() for d in m.walk() if d.get_filename()] == ["Factuur 26700101.pdf"]
+    assert klant.get(pad + "/pdf", headers=KOP).content.startswith(b"%PDF")
+    # nog een keer akkoord, wijzigen of weghalen kan niet meer
+    assert "al gemaakt" in _akkoord(klant, pad, verwacht="756.25") and len(_posts(verkopen, "/SalesInvoices")) == 1
+    assert "niet meer gewijzigd" in urllib.parse.unquote_plus(klant.post(pad, headers=FORM, data=INVOER, follow_redirects=False).headers["location"])
+    assert "kan hier niet weg" in urllib.parse.unquote_plus(klant.post(pad + "/weg", headers=FORM, follow_redirects=False).headers["location"])
+    t = klant.get("/administratie/facturen", headers=KOP).text
+    assert "26700101" in t and "mail staat klaar" in t and klant.get(pad, headers=KOP).status_code == 200
+    with _c() as c:
+        assert verkoop.open_aantal(c) == 0
+    assert klant.post(pad + "/akkoord", headers=KOP).status_code == 403
+
+
+def test_factuur_als_het_misgaat(klant, verkopen):
+    # de verbinding valt weg bij het open zetten: teruggevonden, niet opnieuw verstuurd; ook bij het definitief maken
+    pad, _ = _opgesteld(klant)
+    verkopen.weg = verkopen.print_weg = True
+    assert "is gemaakt" in _akkoord(klant, pad, verwacht="756.25")
+    assert len(_posts(verkopen, "/SalesInvoices")) == 1 == len(_posts(verkopen, "PrintedSalesInvoices"))
+    verkopen.weg = verkopen.print_weg = False
+    # Exact rekent iets anders: stoppen voor hij definitief is; na herstel in Exact gewoon verder
+    pad, _ = _opgesteld(klant)
+    verkopen.scheef = 10
+    assert "Exact rekent € 766.25" in _akkoord(klant, pad, verwacht="756.25") and len(_posts(verkopen, "PrintedSalesInvoices")) == 1
+    assert "Verder" in klant.get(pad, headers=KOP).text and "Aanpassen</h2>" not in klant.get(pad, headers=KOP).text
+    list(verkopen.facturen.values())[-1]["AmountFC"] = 756.25
+    assert "is gemaakt" in _akkoord(klant, pad) and len(_posts(verkopen, "/SalesInvoices")) == 2
+    # daar verwijderd: terug naar af, met een nieuw akkoord
+    pad, _ = _opgesteld(klant)
+    _akkoord(klant, pad, verwacht="756.25")
+    verkopen.facturen.popitem()
+    assert "staat niet meer in Exact" in _akkoord(klant, pad) and "Akkoord: maak" in klant.get(pad, headers=KOP).text
+    # de pdf is er nog niet: de factuur is gemaakt en afronden kan later
+    verkopen.scheef, verkopen.pdf_klaar = 0, False
+    pad, _ = _opgesteld(klant)
+    assert "nog niet binnen" in _akkoord(klant, pad, verwacht="756.25") and "Opnieuw proberen" in klant.get(pad, headers=KOP).text
+    verkopen.pdf_klaar, n = True, len(verkopen.mails)
+    assert "staat klaar" in urllib.parse.unquote_plus(klant.post(pad + "/afronden", headers=FORM, follow_redirects=False).headers["location"]) and len(verkopen.mails) == n + 1
+    # geen rechten in Exact: duidelijke melding, aanpassen kan nog
+    verkopen.dicht = True
+    pad, _ = _opgesteld(klant)
+    _akkoord(klant, pad, verwacht="756.25")
+    assert "Aanpassen</h2>" not in klant.get(pad, headers=KOP).text or "rechten" in klant.get(pad, headers=KOP).text
+    klant.post("/administratie/facturen/verversen", headers=FORM)
+    assert "geen toegang tot de verkoopfacturen" in klant.get("/administratie/facturen", headers=KOP).text
+
+
+def _offerte(**kw):
+    return {"soort": "offerte", "klant": {"naam": "Stichting Voorbeeld", "contactpersoon": "Jan Jansen", "email": ""}, "nummer": "V-2026-9", "getekend": True, "omschrijving": "Traject",
+            "totaal_excl": 1000, "twijfel": "", "facturen": [
+                {"titel": "Eerste termijn", "datum": "", "moment": "", "regels": [{"omschrijving": "30% bij opdracht", "artikel": "CONSULT", "aantal": 1, "prijs": 300, "prijs_incl_btw": False, "btw": 21}]},
+                {"titel": "Tweede termijn", "datum": "2099-02-01", "moment": "", "regels": [{"omschrijving": "30%", "artikel": "CONSULT", "aantal": 1, "prijs": 300, "btw": 21}]},
+                {"titel": "Laatste termijn", "datum": "", "moment": "bij oplevering", "regels": [{"omschrijving": "40%", "artikel": "", "aantal": 1, "prijs": 400, "btw": 21}]}]} | kw
+
+
+def test_offerte_wordt_facturen(klant, verkopen, monkeypatch):
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    antwoord = {"g": _offerte()}
+    monkeypatch.setattr(verkoop.claude, "gesprek", lambda *a, **k: json.dumps(antwoord["g"]))
+
+    def upload(data):
+        r = klant.post("/administratie/facturen/offerte", headers=FORM, files=[("bestanden", ("offerte.pdf", data, "application/pdf"))], follow_redirects=False)
+        with _c() as c:
+            verkoop.lees_nieuwe(c)
+        return urllib.parse.unquote_plus(r.headers["location"])
+    assert "1 offerte ontvangen" in upload(b"%PDF-1.4 een") and "had ik al" in upload(b"%PDF-1.4 een")
+    with _c() as c:
+        l = verkoop.lijst(c)
+        assert [len(l[k]) for k in ("te_doen", "later", "wacht")] == [1, 1, 1] and verkoop.open_aantal(c) == 1
+        v = l["te_doen"][0]
+        assert v["relatie"] == KLANT_ID and v["referentie"] == "V-2026-9" and v["r"]["totaal"] == Decimal("363.00") and v["mail_tekst"].startswith("Beste Jan,") and not v["mist"]
+        assert any("artikel" in m for m in l["wacht"][0]["mist"])  # geen artikel verzinnen
+        assert not verkopen.nep.posts  # uit een offerte gaat nooit vanzelf iets naar Exact
+        # op de dag zelf een herinnering, een keer
+        c.execute("UPDATE adm_verkoop SET datum = %s, moment = now() - interval '3 days' WHERE id = %s", (verkoop._vandaag(), l["later"][0]["id"]))  # pylint: disable=protected-access
+        assert verkoop.herinneren(c) == 1 and verkoop.herinneren(c) == 0
+    t = klant.get("/administratie/facturen", headers=KOP).text
+    assert "getekend" in t and "bij oplevering" in t and "0 van 3 facturen gemaakt" in t
+    assert "is gemaakt" in _akkoord(klant, f"/administratie/facturen/{v['id']}", verwacht="363.00")
+    assert "1 van 3 facturen gemaakt" in klant.get("/administratie/facturen", headers=KOP).text
+    # niet getekend, telt niet op, uren zonder aantal en een nieuwe klant
+    antwoord["g"] = _offerte(getekend=False, totaal_excl=1500, klant={"naam": "Nieuw BV", "adres": "Dorpsstraat 1", "postcode": "5701 AA", "plaats": "Helmond"})
+    upload(b"%PDF-1.4 twee")
+    with _c() as c:
+        o = verkoop.offertes(c)[0]
+        assert "geen handtekening" in o["waarschuwingen"][0] and "samen € 1000.00" in o["waarschuwingen"][1]
+        v = verkoop.voorbeeld(c, verkoop.haal(c, o["facturen"][0]["id"]))
+        assert v["nieuwe_klant"] and "nog niet als klant" in v["let_op"][0] and not v["mist"]
+    assert "is gemaakt" in _akkoord(klant, f"/administratie/facturen/{v['id']}", verwacht="363.00")
+    assert _posts(verkopen, "crm/Accounts")[0]["Name"] == "Nieuw BV" and len(_posts(verkopen, "crm/Accounts")) == 1
+    with _c() as c:
+        assert {str(r["relatie"]) for r in c.execute("SELECT relatie FROM adm_verkoop WHERE offerte_id = %s", (o["id"],))} == {"cccccccc-0000-0000-0000-000000000009"}
+    # niets te factureren
+    antwoord["g"] = {"soort": "anders", "facturen": []}
+    upload(b"%PDF-1.4 drie")
+    assert "geen factuur uit halen" in klant.get("/administratie/facturen", headers=KOP).text
+
+
+def test_opdracht_in_woorden(klant, verkopen, monkeypatch):
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    from app.kern import telegram  # pylint: disable=import-outside-toplevel
+    monkeypatch.setattr(verkoop.claude, "gesprek", lambda *a, **k: json.dumps(_offerte(soort="opdracht", getekend=None, totaal_excl=None, facturen=[
+        {"titel": "Boeken", "regels": [{"omschrijving": "Boek", "artikel": "BOEK", "aantal": 3, "prijs": None}, {"omschrijving": "", "artikel": "CONSULT", "aantal": 1.5, "prijs": None}]}])))
+    bot = telegram.STANDAARD
+    assert "Genoteerd" in verkoop.op_tekst(bot, {"text": "Factuur: Stichting Voorbeeld, 3 boeken"}) and verkoop.op_tekst(bot, {"text": "hoi"}) is None
+    assert verkoop.op_bestand(bot, {"document": {"file_id": "x", "file_name": "bon.pdf"}}) is None
+    with _c() as c:
+        assert verkoop.lees_nieuwe(c) == 1
+        v = verkoop.lijst(c)["te_doen"][0]
+        assert [r["btw"] for r in v["regels"]] == ["4", "2"] and [r["prijs"] for r in v["regels"]] == ["", "125"]  # de laatste prijs, of leeg
+        assert v["mist"] == ["de prijs bij 'Boek'"]
+        assert not c.execute("SELECT waarschuwingen FROM adm_offerte").fetchone()["waarschuwingen"]
+        # btw inclusief: het bedrag blijft gelijk
+        r = verkoop.bereken(vs.Gegevens(c), verkoop.artikelen(c), [{"artikel": "BOEK", "aantal": "3", "prijs": "12,10"}])
+        assert r["totaal"] == Decimal("36.30") and r["btw"] == [(21, Decimal("6.30"))] and r["excl"] == Decimal("30.00")
+    assert verkoop.getal("1.250,00") == 1250 and verkoop.getal("7,5") == Decimal("7.5") and verkoop.getal("1.250") == 1250

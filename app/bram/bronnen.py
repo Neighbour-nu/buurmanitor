@@ -597,6 +597,11 @@ def gmail_stuur(toegang, account, aan, onderwerp, tekst):
     return _gmail(toegang, "/messages/send", body={"raw": base64.urlsafe_b64encode(m.as_bytes()).decode()}).get("id", "")
 
 
+def gmail_concept(toegang, ruw):
+    """Een mail (MIME-bytes) als concept klaarzetten; versturen doet Martijn zelf. Geeft het id van het concept."""
+    return _gmail(toegang, "/drafts", body={"message": {"raw": base64.urlsafe_b64encode(ruw).decode()}}).get("id", "")
+
+
 def ms_stuur(toegang, aan, onderwerp, tekst):
     _graph(toegang, "/me/sendMail", body={"message": {"subject": onderwerp, "body": {"contentType": "Text", "content": tekst},
                                                       "toRecipients": [{"emailAddress": {"address": aan}}]}, "saveToSentItems": True}, methode="POST")

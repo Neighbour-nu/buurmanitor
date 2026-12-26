@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block titel %}Factureren · Administratie · Buurmanitor{% endblock %}
+{% macro klantkeuze(klanten, overig) %}
+  {% for id, naam in klanten %}<option value="{{ id }}">{{ naam }}</option>{% endfor %}
+  {% if overig %}<optgroup label="Overige relaties">{% for id, naam in overig %}<option value="{{ id }}">{{ naam }}</option>{% endfor %}</optgroup>{% endif %}
+{% endmacro %}
+{% macro rij(v, knop) %}
+  <tr><td><a href="/administratie/facturen/{{ v.id }}">{{ v.klantnaam or 'Klant nog kiezen' }}</a>{% if v.titel %}<br><span class="noot">{{ v.titel }}</span>{% endif %}</td>
+    <td>{% if v.datum %}{{ v.datum.strftime('%d-%m-%Y') }}{% else %}{{ v.wanneer or 'nu' }}{% endif %}</td>
+    <td class="getal">{% if v.r.mist %}<span class="noot">nog invullen</span>{% else %}{{ euro(v.r.totaal) }}{% endif %}</td>
+    <td>{% if v.status == 'bezig' %}<span class="label">bezig</span>{% elif v.status in ('controle', 'fout') %}<span class="label rood">kijk even</span>{% endif %}
+      <a class="knop klein{{ ' vol' if knop == 'Voorbeeld bekijken' }}" href="/administratie/facturen/{{ v.id }}">{{ knop }}</a></td></tr>
+{% endmacro %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Factureren</h1>
+    <p class="motto">Geef door wat je wilt factureren, of upload een offerte. Na jouw akkoord op het voorbeeld maakt Exact de factuur en staat de mail klaar in Gmail.</p>
+  </div>
+  <div class="knoppen">
+    <form method="post" action="/administratie/facturen/verversen" class="inline"
+      onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met ophalen...'"><button class="knop" type="submit">↻ Artikelen en klantprijzen uit Exact</button></form>
+  </div>
+</section>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+{% if stand is none %}<p class="item">Buurmanitor heeft nog niet gekeken of jouw Exact dit toelaat. Klik eerst op <b>Artikelen en klantprijzen uit Exact</b>. Dat leest alleen.</p>
+{% elif stand %}<p class="item urgent">Exact geeft Buurmanitor geen toegang tot de verkoopfacturen: {{ stand }} Facturen voorbereiden kan wel, maken nog niet.</p>{% endif %}
+
+{% if l.te_doen %}
+<section class="kaart">
+  <h2>Nu te factureren</h2>
+  <table class="tabel"><tr><th>Klant</th><th>Datum</th><th class="getal">Bedrag</th><th></th></tr>
+    {% for v in l.te_doen %}{{ rij(v, 'Voorbeeld bekijken') }}{% endfor %}</table>
+</section>
+{% endif %}
+
+<div class="raster">
+  <section class="kaart">
+    <h2>Uit een offerte</h2>
+    <form method="post" action="/administratie/facturen/offerte" enctype="multipart/form-data">
+      <p><input type="file" name="bestanden" multiple accept=".pdf,image/*" aria-label="Offertes" required></p>
+      <p><label>Toelichting (mag leeg)<br><input type="text" name="tekst" maxlength="500" style="width:100%" placeholder="Bijvoorbeeld: alleen optie B is gekozen"></label></p>
+      <button class="knop vol" type="submit">Uploaden</button>
+    </form>
+    <p class="noot">Een pdf of foto. Claude leest de offerte om de facturen eruit te halen. Upload hier dus geen vertrouwelijke stukken.</p>
+  </section>
+  <section class="kaart">
+    <h2>In gewone woorden</h2>
+    <form method="post" action="/administratie/facturen/opdracht">
+      <p><textarea name="tekst" rows="4" maxlength="8000" style="width:100%" required aria-label="Opdracht" placeholder="Bijvoorbeeld: Voorbeeld BV, 5 uur consultancy, sessie van 30 november"></textarea></p>
+      <button class="knop vol" type="submit">Voorbeeld laten maken</button>
+    </form>
+    <p class="noot">Je kunt ook de tekst van een mail plakken. In Telegram werkt het met <b>Factuur:</b> ervoor.</p>
+  </section>
+  <section class="kaart">
+    <h2>Zelf invullen</h2>
+    <form method="post" action="/administratie/facturen/nieuw">
+      <p><select name="relatie" aria-label="Klant" style="width:100%"><option value="">Nieuwe klant</option>{{ klantkeuze(klanten, overig) }}</select></p>
+      <button class="knop vol" type="submit">Factuur opstellen</button>
+    </form>
+    <p class="noot">De regels van de vorige factuur aan deze klant staan er al in.</p>
+  </section>
+</div>
+
+{% if l.later or l.wacht %}
+<section class="kaart">
+  <h2>Later te factureren</h2>
+  <table class="tabel"><tr><th>Klant</th><th>Wanneer</th><th class="getal">Bedrag</th><th></th></tr>
+    {% for v in l.later + l.wacht %}{{ rij(v, 'Bekijken') }}{% endfor %}</table>
+  <p class="noot">Staat er een datum, dan krijg je die dag een bericht in Telegram. Staat er een moment, zoals bij oplevering, dan bepaal jij wanneer het zover is.</p>
+</section>
+{% endif %}
+
+{% if offertes %}
+<section class="kaart">
+  <h2>Offertes en opdrachten</h2>
+  {% for o in offertes %}
+  <div class="item{{ ' urgent' if o.status == 'fout' }}">
+    <p><b>{% if o.gelezen %}{{ o.gelezen.klant.naam or 'Onbekende klant' }}{% if o.gelezen.omschrijving %}: {{ o.gelezen.omschrijving }}{% endif %}{% else %}{{ o.naam or o.tekst[:80] }}{% endif %}</b>
+      {% if o.status == 'nieuw' %}<span class="label">wordt gelezen</span>{% endif %}
+      {% if o.gelezen and o.gelezen.getekend %}<span class="label groen">getekend</span>{% endif %}
+      {% if o.bestand %}<a href="/administratie/facturen/offerte/{{ o.id }}/bestand" target="_blank" rel="noopener">bekijk</a>{% endif %}</p>
+    {% if o.fout %}<p>{{ o.fout }}</p>{% endif %}
+    {% for w in o.waarschuwingen %}<p class="noot">Let op: {{ w }}</p>{% endfor %}
+    {% if o.facturen %}<p>{{ o.gemaakt | length }} van {{ o.facturen | length }} facturen gemaakt{% if o.gemaakt %}, samen {{ euro(o.som) }} met btw{% endif %}.</p>{% endif %}
+    <div class="knoppenrij">
+      {% if o.status == 'fout' %}<form method="post" action="/administratie/facturen/offerte/{{ o.id }}/opnieuw"><button class="knop klein" type="submit">Opnieuw lezen</button></form>{% endif %}
+      {% if o.facturen %}<form method="post" action="/administratie/facturen/nieuw"><input type="hidden" name="kopie" value="{{ o.facturen[-1].id }}"><button class="knop klein" type="submit">Nog een factuur</button></form>{% endif %}
+      <form method="post" action="/administratie/facturen/offerte/{{ o.id }}/weg"><button class="knop klein" type="submit">Weghalen</button></form>
+    </div>
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if l.gemaakt %}
+<section class="kaart">
+  <h2>Gemaakt</h2>
+  <table class="tabel"><tr><th>Factuur</th><th>Klant</th><th class="getal">Bedrag</th><th></th></tr>
+    {% for v in l.gemaakt %}
+    <tr><td><a href="/administratie/facturen/{{ v.id }}">{{ v.nummer }}</a><br><span class="noot">{{ v.gemaakt.strftime('%d-%m-%Y') }}</span></td><td>{{ v.klantnaam }}{% if v.titel %}<br><span class="noot">{{ v.titel }}</span>{% endif %}</td>
+      <td class="getal">{{ euro(v.totaal) }}</td>
+      <td>{% if v.fout %}<span class="label rood">kijk even</span>{% elif v.concept %}<span class="label groen">mail staat klaar</span>{% endif %}{% if v.heeft_pdf %} <a href="/administratie/facturen/{{ v.id }}/pdf" target="_blank" rel="noopener">pdf</a>{% endif %}</td></tr>
+    {% endfor %}</table>
+</section>
+{% endif %}
+{% endblock %}

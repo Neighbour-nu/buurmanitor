@@ -4,7 +4,7 @@ import traceback
 
 from ..kern import config, db
 from ..kern.web import templates
-from . import betalingen, lonen
+from . import betalingen, lonen, verkoop
 
 
 def tellers():
@@ -16,7 +16,7 @@ def tellers():
                              FROM adm_stukken""").fetchone()
             per = betalingen.periode(c)
             nu = dt.datetime.now(config.TZ)
-            return {"stukken": r["stukken"], "declaraties": r["declaraties"], "lonen": lonen.open_aantal(c), "betalingen": len(betalingen.overzicht(c, per["start"])["ontbreekt"]),
+            return {"stukken": r["stukken"], "declaraties": r["declaraties"], "lonen": lonen.open_aantal(c), "facturen": verkoop.open_aantal(c), "betalingen": len(betalingen.overzicht(c, per["start"])["ontbreekt"]),
                     "btw": 1 if tuple(per["volgende"]) < (nu.year, nu.month) else 0}
     except Exception:  # noqa: BLE001
         traceback.print_exc()
