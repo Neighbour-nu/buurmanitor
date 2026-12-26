@@ -17,6 +17,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from email.utils import getaddresses, parseaddr
 from ..clara.bronnen import (MS_LOGIN, BronFout, NietGevonden, OpnieuwKoppelen, _http,  # noqa: F401
                              _id_token_gegevens, terugadres)
 from ..kern import config
@@ -619,6 +620,44 @@ def ms_concept(toegang, aan, onderwerp, tekst, naam, pdf):
         "subject": onderwerp, "body": {"contentType": "Text", "content": tekst}, "toRecipients": [{"emailAddress": {"address": a}} for a in aan],
         "attachments": [{"@odata.type": "#microsoft.graph.fileAttachment", "name": naam, "contentType": "application/pdf",
                          "contentBytes": base64.b64encode(pdf).decode()}]}).get("id", "")
+
+
+def _over_factuur(nummer, onderwerp, bijlagen):
+    """Is dit de mail met deze factuur? Het nummer staat in de naam van een bijlage, of in het onderwerp met een pdf erbij. Pure functie."""
+    return any(nummer in (n or "") for n in bijlagen) or (nummer in (onderwerp or "") and any((n or "").lower().endswith(".pdf") for n in bijlagen))
+
+
+def gmail_verzonden(toegang, account, nummer, vanaf):
+    """De eerste verzonden mail met deze factuur als bijlage: {moment, van, aan, link} of None. Leest alleen."""
+    q = f'in:sent has:attachment after:{int(vanaf.timestamp())} {{filename:"Factuur {nummer}.pdf" filename:{nummer} filename:inv{nummer}.pdf subject:{nummer}}}'
+    uit = []
+    for m in _gmail(toegang, "/messages?" + urllib.parse.urlencode({"q": q, "maxResults": 10})).get("messages", []):
+        b = _gmail(toegang, f"/messages/{m['id']}?format=full")
+        koppen = {h["name"].lower(): h["value"] for h in (b.get("payload") or {}).get("headers", [])}
+        if "SENT" in (b.get("labelIds") or []) and _over_factuur(nummer, koppen.get("subject"), [x["naam"] for x in _gmail_bijlagen(b.get("payload"))]):
+            uit.append({"moment": dt.datetime.fromtimestamp(int(b["internalDate"]) / 1000, UTC), "van": parseaddr(koppen.get("from", ""))[1].lower(),
+                        "aan": ", ".join(a for _, a in getaddresses([koppen.get("to", "")]) if a),
+                        "link": f"https://mail.google.com/mail/u/?authuser={urllib.parse.quote(account)}#all/{b['id']}"})
+    return min(uit, key=lambda x: x["moment"], default=None)
+
+
+def ms_verzonden(toegang, account, nummer, vanaf, ontvangers=()):
+    """Hetzelfde voor Outlook. Staat het nummer niet in het onderwerp, dan kijken we alleen bij mail aan de ontvanger naar de bijlagen."""
+    url = "/me/mailFolders/sentitems/messages?" + urllib.parse.urlencode({
+        "$filter": f"sentDateTime ge {vanaf.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}", "$orderby": "sentDateTime asc", "$top": "100",
+        "$select": "id,subject,sentDateTime,toRecipients,hasAttachments,webLink"})
+    for _ in range(5):
+        j = _graph(toegang, url)
+        for m in j.get("value", []):
+            aan = [(r.get("emailAddress") or {}).get("address", "") for r in m.get("toRecipients") or []]
+            if not m.get("hasAttachments") or not (nummer in (m.get("subject") or "") or {a.lower() for a in aan} & set(ontvangers)):
+                continue
+            if _over_factuur(nummer, m.get("subject"), [b.get("name") for b in _graph(toegang, f"/me/messages/{m['id']}/attachments?$select=name").get("value", [])]):
+                return {"moment": dt.datetime.fromisoformat(m["sentDateTime"].replace("Z", "+00:00")), "van": account.lower(), "aan": ", ".join(aan), "link": m.get("webLink") or ""}
+        if not j.get("@odata.nextLink"):
+            break
+        url = j["@odata.nextLink"].removeprefix(GRAPH)
+    return None
 
 
 def ms_stuur(toegang, aan, onderwerp, tekst):

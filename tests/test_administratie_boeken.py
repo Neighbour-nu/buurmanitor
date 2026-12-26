@@ -2197,7 +2197,7 @@ def test_factuur_van_voorbeeld_tot_concept(klant, verkopen):
     assert "niet meer gewijzigd" in urllib.parse.unquote_plus(klant.post(pad, headers=FORM, data=INVOER, follow_redirects=False).headers["location"])
     assert "kan hier niet weg" in urllib.parse.unquote_plus(klant.post(pad + "/weg", headers=FORM, follow_redirects=False).headers["location"])
     t = klant.get("/administratie/facturen", headers=KOP).text
-    assert "26700101" in t and "mail staat klaar" in t and klant.get(pad, headers=KOP).status_code == 200
+    assert "26700101" in t and "staat klaar, nog niet verstuurd" in t and klant.get(pad, headers=KOP).status_code == 200
     with _c() as c:
         assert verkoop.open_aantal(c) == 0
     assert klant.post(pad + "/akkoord", headers=KOP).status_code == 403
@@ -2408,3 +2408,72 @@ def test_dashboard(klant, exact):
         assert dashboard._zelfde_dag(dt.date(2028, 2, 29)) == dt.date(2027, 2, 28)  # pylint: disable=protected-access
     assert klant.get("/administratie", headers=KOP).status_code == 200
     assert "21-06-5012" in klant.get("/administratie/instellingen", headers=KOP).text
+
+
+def test_factuurmail_verstuurd(klant, verkopen, monkeypatch):
+    from app.bram import bronnen  # pylint: disable=import-outside-toplevel
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    assert bronnen._over_factuur("26700101", "Re: vraag", ["Factuur 26700101.pdf"]) and not bronnen._over_factuur("26700101", "Factuur 26700101", ["logo.png"])  # pylint: disable=protected-access
+    gmail, outlook, paden = {}, [], []
+
+    def _gmail(_t, pad, **_):
+        paden.append(urllib.parse.unquote_plus(pad))
+        if pad == "/settings/sendAs":
+            return {"sendAs": [{"sendAsEmail": "ik@club.nl", "isPrimary": True}]}
+        if pad.startswith("/messages?"):
+            return {"messages": [{"id": i} for i in gmail]}
+        return gmail[pad.split("/")[2].split("?")[0]]
+
+    def _graph(_t, pad, **_):
+        paden.append(urllib.parse.unquote_plus(pad))
+        if "/attachments" in pad:
+            return {"value": [{"name": "Factuur 26700102.pdf"}]}
+        return {"value": outlook} if "sentitems" in pad else {"mail": "ik@werk.nl"}
+
+    def bericht(mid, label, uur, bijlage):
+        return {"id": mid, "labelIds": [label], "internalDate": str(1798300000000 + uur * 3600000), "payload": {
+            "headers": [{"name": "Subject", "value": "Factuur 26700101"}, {"name": "From", "value": "Ik <ik@club.nl>"}, {"name": "To", "value": "Admin <admin@klant.nl>"}],
+            "parts": [{"filename": bijlage, "mimeType": "application/pdf", "body": {"attachmentId": "a", "size": 9}}]}}
+    pad, _ = _opgesteld(klant)
+    _akkoord(klant, pad, verwacht="756.25")
+    pad2, _ = _opgesteld(klant)
+    klant.post(pad2, headers=FORM, data=INVOER | {"mail_van": "ik@werk.nl"})
+    _akkoord(klant, pad2, verwacht="756.25")
+    monkeypatch.setattr(bronnen, "_gmail", _gmail)
+    monkeypatch.setattr(bronnen, "_graph", _graph)
+    # een concept telt niet, en een mail zonder deze factuur ook niet
+    gmail.update(x=bericht("x", "DRAFT", 0, "Factuur 26700101.pdf"), y=bericht("y", "SENT", 0, "Factuur 1.png"))
+    with _c() as c:
+        assert verkoop.verzonden_zoeken(c) == (0, 2, [])
+    assert "nog niet verstuurd" in klant.get("/administratie/facturen", headers=KOP).text
+    assert any('in:sent' in p and 'filename:"Factuur 26700101.pdf"' in p for p in paden)
+    # de eerste keer telt, niet een latere herinnering; in Outlook ook met een ander onderwerp
+    gmail.update(b=bericht("b", "SENT", 9, "Factuur 26700101.pdf"), a=bericht("a", "SENT", 1, "Factuur 26700101.pdf"))
+    outlook.append({"id": "o", "subject": "Iets anders", "sentDateTime": "2026-12-26T18:00:00Z", "hasAttachments": True, "webLink": "https://outlook.office365.com/x",
+                    "toRecipients": [{"emailAddress": {"address": "Admin@klant.nl"}}]})
+    r = klant.post("/administratie/facturen/verzonden", headers=FORM, follow_redirects=False)
+    assert "2 facturen verstuurd, 0 nog niet" in urllib.parse.unquote_plus(r.headers["location"])
+    t = klant.get("/administratie/facturen", headers=KOP).text
+    assert "#all/a" in t and "#all/b" not in t and "https://outlook.office365.com/x" in t and "26-12-2026 19:00" in t and "nog niet verstuurd" not in t
+    assert "aan admin@klant.nl" in klant.get(pad, headers=KOP).text and "Bekijk de mail" in klant.get(pad, headers=KOP).text
+    n = len(paden)
+    with _c() as c:
+        assert verkoop.verzonden_zoeken(c) == (0, 0, []) and len(paden) == n  # klaar: niet meer zoeken
+    assert "staat al bij Verzonden" in urllib.parse.unquote_plus(klant.post(pad + "/verstuurd", headers=FORM, data={"niet": "1"}, follow_redirects=False).headers["location"])
+    # zelf doorgeven, en terugdraaien; een postbus die niet lukt, wordt gemeld
+    gmail.clear()
+    outlook.clear()
+    pad, _ = _opgesteld(klant)
+    monkeypatch.setattr(bronnen, "gmail_concept", lambda t, ruw: "c")
+    _akkoord(klant, pad, verwacht="756.25")
+
+    def stuk(*_a, **_k):
+        raise bronnen.BronFout("weg")
+    monkeypatch.setattr(bronnen, "gmail_verzonden", stuk)
+    with _c() as c:
+        assert verkoop.verzonden_zoeken(c) == (0, 1, ["ik@voorbeeld.nl"])
+    klant.post(pad + "/verstuurd", headers=FORM, data={"datum": "2026-12-20"})
+    assert "op 20-12-2026, door jou doorgegeven" in klant.get(pad, headers=KOP).text
+    klant.post(pad + "/verstuurd", headers=FORM, data={"niet": "1"})
+    assert "Op een andere manier verstuurd" in klant.get(pad, headers=KOP).text
+    assert "toekomst" in urllib.parse.unquote_plus(klant.post(pad + "/verstuurd", headers=FORM, data={"datum": "2099-01-01"}, follow_redirects=False).headers["location"])

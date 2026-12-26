@@ -31,6 +31,7 @@ NUL, CENT = Decimal(0), Decimal("0.01")
 OPEN, VERWERKT = 20, 50  # status van een verkoopfactuur in Exact
 MARGE = Decimal("0.05")  # afronding per regel of per factuur
 HANGT = dt.timedelta(minutes=10)
+ZOEKEN = 60  # dagen: zo lang zoekt Buurmanitor bij Verzonden naar de factuurmail
 FACTUURVELDEN = "InvoiceID,InvoiceNumber,InvoiceDate,DueDate,OrderedBy,OrderedByName,YourRef,Description,Remarks,Status,Type,Journal,AmountFC,Currency"
 REGELVELDEN = "ID,InvoiceID,Item,ItemCode,Description,Quantity,UnitPrice,VATCode,VATPercentage,AmountFC,LineNumber"
 MAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
@@ -195,6 +196,7 @@ def voorbeeld(c, v, gg=None, art=None):
     gg, art = gg or vs.Gegevens(c), art if art is not None else artikelen(c)
     v = dict(v)
     v["r"] = bereken(gg, art, v["regels"])
+    v["verzonden"] = v["verzonden"].astimezone(config.TZ) if v["verzonden"] else None
     rel = gg.relaties.get(v["relatie"]) if v["relatie"] else None
     v["klantnaam"] = (rel or {}).get("Name") or v["klant"].get("naam") or ""
     v["nieuwe_klant"] = not rel
@@ -237,7 +239,7 @@ def lijst(c):
     gg, art = vs.Gegevens(c), artikelen(c)
     uit = {"te_doen": [], "later": [], "wacht": [], "gemaakt": []}
     for r in c.execute("""SELECT id, offerte_id, relatie, klant, regels, titel, wanneer, datum, referentie, opmerking, mail_aan, mail_tekst, sjabloon, status, totaal, exact_id,
-                          nummer, document, concept, mail_van, fout, gemaakt, moment, pdf IS NOT NULL AS heeft_pdf FROM adm_verkoop ORDER BY datum NULLS LAST, id""").fetchall():
+                          nummer, document, concept, mail_van, fout, gemaakt, moment, verzonden, verzonden_hoe, verzonden_van, verzonden_aan, mail_link, pdf IS NOT NULL AS heeft_pdf FROM adm_verkoop ORDER BY datum NULLS LAST, id""").fetchall():
         v = voorbeeld(c, r, gg, art)
         if v["status"] == "gemaakt":
             uit["gemaakt"].append(v)
@@ -509,6 +511,53 @@ def andere_mail(c, vid, van, aan):
     if not c.execute("UPDATE adm_verkoop SET mail_van = %s, mail_aan = %s, concept = '' WHERE id = %s AND status = 'gemaakt'", (van, aan, vid)).rowcount:
         raise VerkoopFout("Deze factuur is nog niet definitief.")
     return afronden(c, vid)
+
+
+def verzonden_zoeken(c):
+    """Van gemaakte facturen bij Verzonden in de gekoppelde postbussen kijken of de mail de deur uit is. Leest alleen.
+    Eerst in de postbus van het gekozen adres, dan in de andere. Geeft (gevonden, nog niet verstuurd, postbussen die niet lukten)."""
+    rijen = c.execute("""SELECT id, nummer, mail_van, mail_aan, gemaakt FROM adm_verkoop WHERE status = 'gemaakt' AND nummer IS NOT NULL AND verzonden IS NULL
+                         AND gemaakt > now() - make_interval(days => %s) ORDER BY id""", (ZOEKEN,)).fetchall()
+    if not rijen:
+        return 0, 0, []
+    bussen, mis = {}, []
+    for adres, k in afzenders(c):
+        bussen.setdefault(k["id"], {"k": k, "adressen": []})["adressen"].append(adres)
+    for b in list(bussen.values()):
+        try:
+            b["token"] = post.toegang(c, b["k"])
+        except Exception:  # noqa: BLE001  (een postbus die niet lukt, houdt de andere niet tegen)
+            traceback.print_exc()
+            mis.append(b["adressen"][0])
+    gevonden = 0
+    for v in rijen:
+        for b in sorted((b for b in bussen.values() if b.get("token")), key=lambda b: v["mail_van"].lower() not in b["adressen"]):
+            vanaf, nr = v["gemaakt"] - dt.timedelta(minutes=5), str(v["nummer"])
+            try:
+                if b["k"]["soort"] == "google":
+                    m = bronnen.gmail_verzonden(b["token"], b["k"]["account"], nr, vanaf)
+                else:
+                    m = bronnen.ms_verzonden(b["token"], b["adressen"][0], nr, vanaf, {a.strip().lower() for a in v["mail_aan"].split(",") if a.strip()})
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                mis.append(b["adressen"][0])
+                continue
+            if m:
+                c.execute("""UPDATE adm_verkoop SET verzonden = %s, verzonden_hoe = 'mailbox', verzonden_van = %s, verzonden_aan = %s, mail_link = %s
+                             WHERE id = %s AND verzonden IS NULL""", (m["moment"], m["van"][:200], m["aan"][:300], m["link"] if m["link"].startswith("https://") else "", v["id"]))
+                gevonden += 1
+                break
+    return gevonden, len(rijen) - gevonden, sorted(set(mis))
+
+
+def zelf_verstuurd(c, vid, datum):
+    """Martijn geeft door dat hij de factuur verstuurd heeft (bijvoorbeeld per post), of met datum None: toch niet."""
+    if datum and datum > _vandaag():
+        raise VerkoopFout("Die datum ligt in de toekomst.")
+    moment = dt.datetime.combine(datum, dt.time(12), config.TZ) if datum else None
+    if not c.execute("""UPDATE adm_verkoop SET verzonden = %s, verzonden_hoe = %s, verzonden_van = '', verzonden_aan = '', mail_link = ''
+                        WHERE id = %s AND status = 'gemaakt' AND verzonden_hoe <> 'mailbox'""", (moment, "hand" if datum else "", vid)).rowcount:
+        raise VerkoopFout("Dat kan niet: de factuur is nog niet definitief, of de mail staat al bij Verzonden.")
 
 
 def _mail_goed(aan):
@@ -783,6 +832,12 @@ def ronde(c):
     if k and k["divisie"] and api.ingesteld() and (not laatst or not btw.stam(c, "sjabloon") or laatst < dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=20)):
         uit.append(proef(c))
     return "; ".join(uit)
+
+
+@planner.taak("administratie_verzonden", elke=dt.timedelta(minutes=10))
+def verzonden_ronde(c):
+    gevonden, open_, mis = verzonden_zoeken(c)
+    return f"{gevonden} facturen verstuurd, {open_} nog niet" + (f"; niet gelukt: {', '.join(mis)}" if mis else "")
 
 
 def proef(c):

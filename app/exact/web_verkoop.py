@@ -94,6 +94,16 @@ async def verversen(request: Request):
     return _naar(melding=f"Opgehaald uit Exact: {uit}.")
 
 
+@router.post("/verzonden")
+async def verzonden(request: Request):
+    """Nu kijken bij Verzonden, in plaats van wachten op de volgende ronde."""
+    controleer_herkomst(request)
+    uit = await asyncio.to_thread(planner.draai, db.achtergrond, "administratie_verzonden", True)
+    if uit is None:
+        return _naar(fout="Buurmanitor kijkt op dit moment al. Ververs de pagina over een minuut.")
+    return _naar(**({"fout": uit} if uit.startswith("fout: ") else {"melding": f"Gekeken bij Verzonden: {uit}."}))
+
+
 @router.get("/offerte/{oid}/bestand")
 def offerte_bestand(oid: int):
     with db.pool.connection() as c:
@@ -211,6 +221,21 @@ async def afronden(request: Request, vid: int):
         return _naar(f"/{vid}", melding=await asyncio.to_thread(doe))
     except verkoop.VerkoopFout as e:
         return _naar(f"/{vid}", fout=str(e))
+
+
+@router.post("/{vid}/verstuurd")
+async def verstuurd(request: Request, vid: int):
+    controleer_herkomst(request)
+    f = await request.form()
+    datum = uitlezen.datum(str(f.get("datum") or ""))
+    if not datum and not f.get("niet"):
+        return _naar(f"/{vid}", fout="Vul in wanneer je de factuur verstuurd hebt.")
+    with db.pool.connection() as c:
+        try:
+            verkoop.zelf_verstuurd(c, vid, None if f.get("niet") else datum)
+        except verkoop.VerkoopFout as e:
+            return _naar(f"/{vid}", fout=str(e))
+    return _naar(f"/{vid}", melding="Bijgewerkt.")
 
 
 @router.post("/{vid}/weg")

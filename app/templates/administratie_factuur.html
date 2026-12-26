@@ -34,19 +34,23 @@
     <tr><td colspan="4"><b>Te betalen door de klant</b></td><td class="getal"><b>{{ euro(v.r.totaal) }}</b></td></tr></table></div>
   {% if v.opmerking %}<p style="white-space:pre-line">Opmerkingen: {{ v.opmerking }}</p>{% endif %}
   {% if v.status == 'gemaakt' %}
-    <p>{% if v.concept %}De mail aan {{ v.mail_aan }} staat klaar bij Concepten{% if v.mail_van %} van {{ v.mail_van }}{% endif %}. Kijk hem na en verstuur hem.{% else %}Er staat nog geen mail klaar.{% endif %}</p>
+    {% if v.verzonden %}<p><span class="label groen">verstuurd</span> op {{ v.verzonden.strftime('%d-%m-%Y') }}{% if v.verzonden_hoe == 'mailbox' %} om {{ v.verzonden.strftime('%H:%M') }} uur, van {{ v.verzonden_van }} aan {{ v.verzonden_aan }}{% if v.mail_link %}. <a href="{{ v.mail_link }}" target="_blank" rel="noopener">Bekijk de mail</a>{% endif %}{% else %}, door jou doorgegeven{% endif %}</p>
+    {% if v.verzonden_hoe == 'hand' %}<form method="post" action="/administratie/facturen/{{ v.id }}/verstuurd"><input type="hidden" name="niet" value="1"><button class="knop klein" type="submit">Toch niet verstuurd</button></form>{% endif %}
+    {% else %}<p>{% if v.concept %}De mail aan {{ v.mail_aan }} staat klaar bij Concepten{% if v.mail_van %} van {{ v.mail_van }}{% endif %}. Kijk hem na en verstuur hem.{% else %}Er staat nog geen mail klaar.{% endif %} Buurmanitor ziet het vanzelf als je hem verstuurd hebt.</p>
+    <details><summary>Op een andere manier verstuurd</summary><form method="post" action="/administratie/facturen/{{ v.id }}/verstuurd" class="knoppenrij">
+      <input type="date" name="datum" required aria-label="Verstuurd op"><button class="knop" type="submit">Verstuurd op deze datum</button></form></details>{% endif %}
     <div class="knoppenrij">
       {% if v.heeft_pdf %}<a class="knop" href="/administratie/facturen/{{ v.id }}/pdf" target="_blank" rel="noopener">Pdf bekijken</a>{% endif %}
       {% if v.fout %}<form method="post" action="/administratie/facturen/{{ v.id }}/afronden"><button class="knop vol" type="submit">Opnieuw proberen</button></form>{% endif %}
       <form method="post" action="/administratie/facturen/nieuw"><input type="hidden" name="kopie" value="{{ v.id }}"><button class="knop" type="submit">Nieuwe factuur op basis hiervan</button></form>
     </div>
-    <details{% if not v.concept %} open{% endif %}><summary>{% if v.concept %}Toch vanaf een ander adres mailen{% else %}Mail klaarzetten{% endif %}</summary>
+    <details{% if not v.concept and not v.verzonden %} open{% endif %}><summary>{% if v.verzonden %}Nog een keer mailen{% elif v.concept %}Toch vanaf een ander adres mailen{% else %}Mail klaarzetten{% endif %}</summary>
       <form method="post" action="/administratie/facturen/{{ v.id }}/afronden">
         <input type="hidden" name="opnieuw" value="1">
         <div class="velden"><label>Mail vanaf<select name="mail_van" required><option value="">Kies een adres</option>{% for a in afzenders %}<option{{ ' selected' if a == v.mail_van }}>{{ a }}</option>{% endfor %}{% if v.mail_van and v.mail_van not in afzenders %}<option selected>{{ v.mail_van }}</option>{% endif %}</select></label>
           <label>Mail aan<input type="text" name="mail_aan" value="{{ v.mail_aan }}" maxlength="300" inputmode="email" required></label></div>
         <button class="knop" type="submit">Conceptmail klaarzetten</button>
-        {% if v.concept %}<p class="noot">Het concept dat er al staat, blijft staan. Gooi dat zelf weg, zodat je de factuur niet twee keer stuurt.</p>{% endif %}
+        {% if v.concept and not v.verzonden %}<p class="noot">Het concept dat er al staat, blijft staan. Gooi dat zelf weg, zodat je de factuur niet twee keer stuurt.</p>{% endif %}
       </form></details>
   {% else %}
     {% for l in v.let_op %}<p class="item">{{ l }}</p>{% endfor %}
