@@ -1177,6 +1177,8 @@ MIGRATIES = [
         herinnerd date,
         gemaakt timestamptz,
         moment timestamptz NOT NULL DEFAULT now())""",
+    # Het factuursjabloon in Exact: 'standaard', 'zerohero', of leeg: Buurmanitor bepaalt het aan de hand van de inhoud
+    "ALTER TABLE adm_verkoop ADD COLUMN IF NOT EXISTS sjabloon text NOT NULL DEFAULT ''",
     # Eerdere verkoopfacturen uit Exact met hun regels: voor de prijzen per klant en om te zien waar Martijn zijn opmerking zet
     """CREATE TABLE IF NOT EXISTS exact_facturen (
         id uuid PRIMARY KEY,

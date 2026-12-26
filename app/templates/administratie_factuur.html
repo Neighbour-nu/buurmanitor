@@ -24,13 +24,15 @@
   <h2>{% if v.status == 'gemaakt' %}Zo staat hij in Exact{% else %}Voorbeeld{% endif %}</h2>
   <p><b>{{ v.klantnaam or 'Nog geen klant' }}</b><br>
     {% if v.nieuwe_klant %}{{ v.klant.adres or '' }} {{ v.klant.postcode or '' }} {{ v.klant.plaats or '' }}{% else %}{{ adres.AddressLine1 or '' }} {{ adres.Postcode or '' }} {{ adres.City or '' }}{% endif %}</p>
+  <p class="noot">Sjabloon: {{ v.sjabloon_naam }}</p>
+  {% if v.titel %}<p>Omschrijving: {{ v.titel }}</p>{% endif %}
   {% if v.referentie %}<p>Uw referentie: {{ v.referentie }}</p>{% endif %}
-  {% if v.opmerking %}<p>{{ v.opmerking }}</p>{% endif %}
   <div style="overflow-x:auto"><table class="tabel"><tr><th>Omschrijving</th><th class="getal">Aantal</th><th class="getal">Prijs</th><th>Btw</th><th class="getal">Bedrag</th></tr>
     {% for r in v.r.regels %}<tr><td>{{ r.naam or 'zonder omschrijving' }}</td><td class="getal">{{ r.aantal or '?' }}</td><td class="getal">{{ euro(r.prijs_) if r.prijs_ is not none else '?' }}</td><td>{{ r.code_naam or '?' }}</td><td class="getal">{{ euro(r.bedrag) }}</td></tr>{% endfor %}
     <tr><td colspan="4">Totaal zonder btw</td><td class="getal">{{ euro(v.r.excl) }}</td></tr>
     {% for t, b in v.r.btw %}<tr><td colspan="4">Btw {{ t }}%</td><td class="getal">{{ euro(b) }}</td></tr>{% endfor %}
     <tr><td colspan="4"><b>Te betalen door de klant</b></td><td class="getal"><b>{{ euro(v.r.totaal) }}</b></td></tr></table></div>
+  {% if v.opmerking %}<p style="white-space:pre-line">Opmerkingen: {{ v.opmerking }}</p>{% endif %}
   {% if v.status == 'gemaakt' %}
     <p>{% if v.concept %}De mail aan {{ v.mail_aan }} staat klaar bij Concepten{% if v.mail_van %} van {{ v.mail_van }}{% endif %}. Kijk hem na en verstuur hem.{% else %}Er staat nog geen mail klaar.{% endif %}</p>
     <div class="knoppenrij">
@@ -83,8 +85,9 @@
     <label>Uw referentie<input type="text" name="referentie" value="{{ v.referentie }}" maxlength="60"></label>
     <label>Factureren op<input type="date" name="datum" value="{{ v.datum or '' }}"></label>
     <label>Of op dit moment<input type="text" name="wanneer" value="{{ v.wanneer }}" maxlength="80" placeholder="bij oplevering"></label>
-    <label>Waarover (onderwerp van de mail)<input type="text" name="titel" value="{{ v.titel }}" maxlength="80"></label>
-    <label class="breed">Opmerking op de factuur<input type="text" name="opmerking" value="{{ v.opmerking }}" maxlength="1000"></label>
+    <label>Omschrijving (hooguit {{ omschrijving_max }} tekens)<input type="text" name="titel" value="{{ v.titel }}" maxlength="{{ omschrijving_max }}"></label>
+    <label class="breed">Sjabloon<select name="sjabloon"><option value="">Automatisch (nu: {{ v.sjabloon_naam }})</option>{% for k, n in sjablonen.items() %}<option value="{{ k }}"{{ ' selected' if k == v.sjabloon }}>{{ n }}</option>{% endfor %}</select></label>
+    <label class="breed">Opmerkingen (uitgebreidere tekst op de factuur)<textarea name="opmerking" rows="4" maxlength="1000">{{ v.opmerking }}</textarea></label>
     <label class="breed">Mail vanaf<select name="mail_van"><option value="">Kies een adres</option>{% for a in afzenders %}<option{{ ' selected' if a == v.mail_van }}>{{ a }}</option>{% endfor %}{% if v.mail_van and v.mail_van not in afzenders %}<option selected>{{ v.mail_van }}</option>{% endif %}</select></label>
     <label class="breed">Mail aan<input type="text" name="mail_aan" value="{{ v.mail_aan }}" maxlength="300" inputmode="email"></label>
     <label class="breed">Tekst van de mail<textarea name="mail_tekst" rows="10">{{ v.mail_tekst }}</textarea></label>

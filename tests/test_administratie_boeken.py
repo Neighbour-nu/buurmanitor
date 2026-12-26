@@ -2080,6 +2080,7 @@ class NepVerkoop:
     """De verkoopfacturen van Exact, met daaronder de gewone nagebootste Exact."""
 
     def __init__(self, nep):
+        self.sjablonen = ["Verkoopfactuur standaard", "Verkoopfactuur standaard (zonder G-rekening)", "ZEROHERO Verkoopfactuur"]
         self.nep, self.facturen, self.weg, self.scheef, self.dicht, self.print_weg, self.pdf_klaar = nep, {}, False, 0, False, False, True
 
     def __call__(self, verzoek, timeout):  # pylint: disable=too-many-return-statements
@@ -2093,6 +2094,8 @@ class NepVerkoop:
         if pad == "logistics/Items":
             return geef([{"ID": "11110000-0000-0000-0000-000000000001", "Code": "CONSULT", "Description": "Consultancy per uur", "SalesVatCode": "2  "},
                          {"ID": "11110000-0000-0000-0000-000000000002", "Code": "BOEK", "Description": "Boek", "SalesVatCode": "4"}])
+        if pad == "salesinvoice/Layouts":
+            return geef([{"ID": f"99990000-0000-0000-0000-00000000000{i}", "Subject": n, "Type": 1} for i, n in enumerate(self.sjablonen)])
         if pad == "documents/DocumentAttachments" and not self.pdf_klaar:
             return geef([])
         if not pad.startswith("salesinvoice/"):
@@ -2181,9 +2184,10 @@ def test_factuur_van_voorbeeld_tot_concept(klant, verkopen):
     uit = _akkoord(klant, pad, verwacht="756.25")
     assert "Factuur 26700101 is gemaakt" in uit and "conceptmail" in uit
     b = _posts(verkopen, "/SalesInvoices")
-    assert len(b) == 1 and b[0]["OrderedBy"] == KLANT_ID and b[0]["YourRef"] == "V-001" and b[0]["Remarks"] == "Sessie van 30 november" and b[0]["Journal"] == "70"
+    assert len(b) == 1 and b[0]["OrderedBy"] == KLANT_ID and b[0]["YourRef"] == "V-001" and b[0]["Remarks"] == "Sessie van 30 november" and b[0]["Description"] == "Sessie" and b[0]["Journal"] == "70"
     assert b[0]["SalesInvoiceLines"] == [{"Item": "11110000-0000-0000-0000-000000000001", "Description": "Consultancy", "Quantity": 5.0, "UnitPrice": 125.0, "VATCode": "2"}]
-    assert _posts(verkopen, "PrintedSalesInvoices")[0]["SendEmailToCustomer"] is False
+    p = _posts(verkopen, "PrintedSalesInvoices")[0]
+    assert p["SendEmailToCustomer"] is False and p["DocumentLayout"].endswith("1")
     import email  # pylint: disable=import-outside-toplevel
     m = email.message_from_bytes(verkopen.mails[0])
     assert m["From"] == "ik@club.nl" and m["To"] == "admin@klant.nl" and m["Subject"] == "Factuur 26700101: Sessie" and [d.get_filename() for d in m.walk() if d.get_filename()] == ["Factuur 26700101.pdf"]
@@ -2336,3 +2340,29 @@ def test_afzender_per_factuur(klant, verkopen, monkeypatch):
     assert "niet (meer) gekoppeld" in klant.get(pad, headers=KOP).text
     with _c() as c:
         assert verkoop.haal(c, vid)["status"] == "gemaakt"
+
+
+def test_sjabloon_en_omschrijving(klant, verkopen):
+    from app.exact import verkoop  # pylint: disable=import-outside-toplevel
+    assert verkoop.kort("Eerste termijn van het traject informatiebeheer") == "Eerste termijn van het" and verkoop.kort("x" * 40) == "x" * 25
+    # ZEROHERO wordt herkend aan de inhoud, en Martijn kan het zelf kiezen
+    pad, _ = _opgesteld(klant)
+    klant.post(pad, headers=FORM, data=INVOER | {"omschrijving": "Boek ZEROHERO", "opmerking": "Regel een\r\nRegel twee"})
+    assert "Sjabloon: ZEROHERO Verkoopfactuur" in klant.get(pad, headers=KOP).text
+    klant.post(pad, headers=FORM, data=INVOER | {"omschrijving": "Boek ZEROHERO", "sjabloon": "standaard"})
+    assert "Sjabloon: Verkoopfactuur standaard (zonder G-rekening)" in klant.get(pad, headers=KOP).text
+    klant.post(pad, headers=FORM, data=INVOER | {"sjabloon": "zerohero", "opmerking": "Regel een\r\nRegel twee"})
+    _akkoord(klant, pad, verwacht="756.25")
+    assert _posts(verkopen, "PrintedSalesInvoices")[0]["DocumentLayout"].endswith("2") and _posts(verkopen, "/SalesInvoices")[0]["Remarks"] == "Regel een\nRegel twee"
+    # te lang of leeg: eerst aanpassen
+    pad, _ = _opgesteld(klant)
+    klant.post(pad, headers=FORM, data=INVOER | {"titel": "Consultancy informatiebeheer"})
+    assert "een kortere omschrijving (nu 28 tekens" in klant.get(pad, headers=KOP).text and "Er mist nog" in _akkoord(klant, pad, verwacht="756.25")
+    klant.post(pad, headers=FORM, data=INVOER | {"titel": ""})
+    assert "een korte omschrijving" in klant.get(pad, headers=KOP).text
+    # het sjabloon bestaat niet (meer) in Exact: niet stilletjes een ander gebruiken
+    klant.post(pad, headers=FORM, data=INVOER)
+    verkopen.sjablonen = ["Verkoopfactuur standaard"]
+    klant.post("/administratie/facturen/verversen", headers=FORM)
+    assert "niet gevonden in Exact" in klant.get(pad, headers=KOP).text and "Er mist nog" in _akkoord(klant, pad, verwacht="756.25")
+    assert len(_posts(verkopen, "/SalesInvoices")) == 1

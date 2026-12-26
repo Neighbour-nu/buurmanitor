@@ -274,7 +274,8 @@ Met "Is niet dubbel" verdwijnt de melding voor die combinatie van betaling en fa
 Factureren (Administratie > Factureren, `app/exact/verkoop.py`): verkoopfacturen opstellen op het scherm, uit een opdracht in gewone woorden (ook via
 Telegram met `Factuur:` ervoor) of uit een offerte (upload, of Telegram met "offerte" in het bijschrift). Claude leest de offerte; elke termijn wordt een
 factuur met een datum of moment. Niets gaat naar Exact zonder akkoord op het voorbeeld. Dan: open factuur (salesinvoice/SalesInvoices), totaal
-vergelijken, definitief maken (PrintedSalesInvoices, zonder mail vanuit Exact), pdf ophalen en een concept met de pdf in de postbus (Gmail of Outlook) van het gekozen afzendadres. Versturen doet Martijn.
+vergelijken, definitief maken (PrintedSalesInvoices, zonder mail vanuit Exact), pdf ophalen en een concept met de pdf in de postbus (Gmail of Outlook) van het gekozen afzendadres. Sjabloon in Exact: standaard zonder G-rekening, of ZEROHERO als de factuur daarover gaat. Omschrijving hooguit
+25 tekens, langere tekst in Opmerkingen. Versturen doet Martijn.
 
 Lonen (Administratie > Lonen, `app/exact/lonen.py`): de loonstroken van Loket.nl uitlezen en per medewerker het nettoloon overmaken met een
 QR-code, net als bij facturen. Het uitlezen gebeurt op de server, zonder Claude; de pdf wordt niet bewaard (tabellen `adm_loon` en

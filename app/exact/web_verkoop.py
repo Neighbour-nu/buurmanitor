@@ -143,7 +143,7 @@ def factuur(request: Request, vid: int, melding: str = "", fout: str = ""):
         adres = gg.relaties.get(v["relatie"]) or {}
     v["heeft_pdf"] = bool(v.pop("pdf", None))
     return templates.TemplateResponse(request, "administratie_factuur.html", ctx(
-        request, "administratie", v=v, o=o, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, adres=adres,
+        request, "administratie", v=v, o=o, art=list(art.values()), codes=codes, klanten=klanten, overig=overig, afzenders=afzenders, sjablonen=verkoop.SJABLONEN, omschrijving_max=verkoop.OMSCHRIJVING_MAX, adres=adres,
         vast=v["status"] in ("gemaakt", "bezig", "controle") or v["exact_id"] or v["voor_ids"] is not None, melding=melding, fout=fout))
 
 
@@ -170,7 +170,7 @@ async def opslaan(request: Request, vid: int):
         try:
             verkoop.bewaar(c, vid, {
                 "relatie": relatie, "klant": klant, "regels": regels, "titel": t("titel", 80), "wanneer": "" if datum else t("wanneer", 80), "datum": datum,
-                "referentie": t("referentie", 60), "opmerking": t("opmerking", 1000), "mail_van": van, "mail_aan": t("mail_aan", 300), "mail_tekst": t("mail_tekst", 5000).replace("\r\n", "\n")})
+                "referentie": t("referentie", 60), "opmerking": t("opmerking", 1000).replace("\r\n", "\n"), "sjabloon": t("sjabloon") if t("sjabloon") in verkoop.SJABLONEN else "", "mail_van": van, "mail_aan": t("mail_aan", 300), "mail_tekst": t("mail_tekst", 5000).replace("\r\n", "\n")})
         except verkoop.VerkoopFout as e:
             return _naar(f"/{vid}", fout=str(e))
     return _naar(f"/{vid}", melding="Opgeslagen. Kijk het voorbeeld na.")

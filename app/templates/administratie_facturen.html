@@ -19,12 +19,12 @@
   </div>
   <div class="knoppen">
     <form method="post" action="/administratie/facturen/verversen" class="inline"
-      onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met ophalen...'"><button class="knop" type="submit">↻ Artikelen en klantprijzen uit Exact</button></form>
+      onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met ophalen...'"><button class="knop" type="submit">↻ Artikelen, prijzen en sjablonen uit Exact</button></form>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
-{% if stand is none %}<p class="item">Buurmanitor heeft nog niet gekeken of jouw Exact dit toelaat. Klik eerst op <b>Artikelen en klantprijzen uit Exact</b>. Dat leest alleen.</p>
+{% if stand is none %}<p class="item">Buurmanitor heeft nog niet gekeken of jouw Exact dit toelaat. Klik eerst op <b>Artikelen, prijzen en sjablonen uit Exact</b>. Dat leest alleen.</p>
 {% elif stand %}<p class="item urgent">Exact geeft Buurmanitor geen toegang tot de verkoopfacturen: {{ stand }} Facturen voorbereiden kan wel, maken nog niet.</p>{% endif %}
 
 {% if l.te_doen %}
