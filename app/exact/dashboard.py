@@ -92,9 +92,12 @@ def btw_volgende(c, vandaag):
 
 
 def rare_datums(c, vandaag):
-    """Boekingen met een datum ver in de toekomst: bijna zeker een typefout in Exact."""
-    return c.execute("""SELECT DISTINCT boekstuk, dagboek, datum FROM exact_regels WHERE regel > 0 AND datum > %s ORDER BY datum DESC LIMIT 10""",
-                     (vandaag + dt.timedelta(days=366),)).fetchall()
+    """Boekingen met een datum ver in de toekomst: bijna zeker een typefout in Exact.
+
+    Alleen van dit boekjaar en het vorige. Oudere jaren zijn afgesloten: daar verandert een andere datum niets meer aan de cijfers of de btw."""
+    return c.execute("""SELECT DISTINCT boekstuk, dagboek, datum FROM exact_regels
+                        WHERE regel > 0 AND datum > %s AND (jaar IS NULL OR jaar >= %s) ORDER BY datum DESC LIMIT 10""",
+                     (vandaag + dt.timedelta(days=366), vandaag.year - 1)).fetchall()
 
 
 def scherm(c, vandaag=None):

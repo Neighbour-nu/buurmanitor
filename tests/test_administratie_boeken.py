@@ -2443,6 +2443,8 @@ def test_dashboard(klant, exact):
         regel(c, dt.date(2025, 1, 1), "11024", 1000)
         regel(c, dt.date(2026, 12, 3), "11024", -250)
         regel(c, dt.date(5012, 6, 21), "11024", 9999)  # typefout in Exact
+        regel(c, dt.date(5012, 6, 19), "11024", 9999)  # zelfde typefout in een oud, afgesloten boekjaar: geen melding
+        c.execute("UPDATE exact_regels SET jaar = 2012 WHERE datum = '5012-06-19'")
         regel(c, dt.date(2020, 1, 1), "11025", 5)  # opgeheven rekening
         regel(c, dt.date(2025, 3, 1), "8000", -400, "Klant A", "70")
         regel(c, dt.date(2025, 12, 30), "8000", -100, "Klant A", "70")  # vorig jaar, na deze dag
@@ -2461,7 +2463,8 @@ def test_dashboard(klant, exact):
         assert d["btw"]["uiterlijk"] > dt.date(2026, 1, 1) and [r["datum"] for r in dashboard.rare_datums(c, vandaag)] == [dt.date(5012, 6, 21)]
         assert dashboard._zelfde_dag(dt.date(2028, 2, 29)) == dt.date(2027, 2, 28)  # pylint: disable=protected-access
     assert klant.get("/administratie", headers=KOP).status_code == 200
-    assert "21-06-5012" in klant.get("/administratie/instellingen", headers=KOP).text
+    tekst = klant.get("/administratie/instellingen", headers=KOP).text
+    assert "21-06-5012" in tekst and "19-06-5012" not in tekst
 
 
 def test_factuurmail_verstuurd(klant, verkopen, monkeypatch):
