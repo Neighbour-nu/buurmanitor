@@ -4,7 +4,7 @@
 <section class="kopregel">
   <div>
     <h1>Declaraties</h1>
-    <p class="motto">Zakelijke aankopen die je met je eigen creditcard betaalde. Per maand wordt dat één boeking in Exact en één bedrag dat je naar jezelf overmaakt.</p>
+    <p class="motto">Zakelijke aankopen die je met je eigen creditcard betaalde. Per maand wordt dat één boeking in Exact. Uitbetalen doe je wanneer je wilt: geboekte declaraties sparen op, en je maakt ze samen in één bedrag over.</p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
@@ -27,6 +27,12 @@
       <button class="knop vol" type="submit">Uploaden</button>
     </form>
     <p class="noot">Of stuur een foto of pdf naar de Telegram-bot met <b>declaratie</b> als bijschrift.</p>
+    <h3 id="kaarten">Je eigen kaarten</h3>
+    <form method="post" action="/administratie/declaraties/kaarten" class="knoppenrij">
+      <input type="text" name="kaarten" value="{{ kaarten | join(' ') }}" inputmode="numeric" placeholder="laatste vier cijfers" size="16" autocomplete="off" aria-label="Laatste vier cijfers van je eigen kaarten">
+      <button class="knop" type="submit">Opslaan</button>
+    </form>
+    <p class="noot">Staat zo'n kaart op een factuur die via de mail of een andere weg binnenkomt, dan zet Buurmanitor hem vanzelf hier. Meer kaarten: een spatie ertussen.</p>
   </section>
   <section class="kaart" id="relatie">
     <h2>Geboekt op</h2>
@@ -53,9 +59,12 @@
 
 {% if open_betalen %}
 <section class="kaart" id="overmaken">
-  <h2>Naar jezelf overmaken: {{ euro(te_betalen) }}</h2>
-  <p>{% for d in open_betalen %}{{ d.nummer }} ({{ euro(d.totaal) }}){{ ', ' if not loop.last }}{% endfor %}</p>
-  {% if rek %}<p><a class="knop vol" href="/administratie/declaraties/overmaken">{{ 'Alles in één keer overmaken' if open_betalen | length > 1 else 'Overmaken' }} met je bankapp</a></p>
+  <h2>Opgespaard: {{ euro(te_betalen) }}</h2>
+  <p class="noot">Geboekt en nog niet uitbetaald. Je kunt dit laten staan en later in één keer overmaken{% if open_betalen | length > 1 %}, of vinkjes weghalen om maar een deel uit te betalen{% endif %}.
+    {% if open_betalen | length >= max_samen %}In één overboeking passen hooguit {{ max_samen }} declaraties: dit zijn de oudste.{% endif %}</p>
+  {% if rek %}<form method="get" action="/administratie/declaraties/overmaken">
+    {% for d in open_betalen %}<p><label><input type="checkbox" name="kies" value="{{ d.id }}" checked> {{ d.nummer }} · {{ d.bonnen }} {{ 'bon' if d.bonnen == 1 else 'bonnen' }} · <b>{{ euro(d.totaal) }}</b></label></p>{% endfor %}
+    <button class="knop vol" type="submit">{{ 'In één keer overmaken' if open_betalen | length > 1 else 'Overmaken' }} met je bankapp</button></form>
   {% else %}<p class="item urgent">Vul hieronder eerst je rekeningnummer in.</p>{% endif %}
 </section>
 {% endif %}
@@ -138,7 +147,7 @@
       <td>{% if d.betaald %}<span class="label groen">betaald</span> op {{ d.betaald.datum.strftime('%d-%m-%Y') }}{% if d.samen > 1 %} <span class="noot">(in één bedrag van {{ euro(d.betaald.bedrag | abs) }})</span>{% endif %}
           {% if d.nog_afletteren %}<br><span class="noot">Nog afletteren in Exact.{% if d.verkeerd_op %} Exact zette de betaling op {{ d.verkeerd_op }}; hij hoort op Crediteuren.{% endif %}</span>{% endif %}
         {% elif d.overgemaakt %}<span class="label">gemeld, nog niet in de bank gezien</span> <a href="/administratie/declaraties/overmaken?ids={{ d.id }}">Bekijken</a>
-        {% elif d.status in ('geboekt', 'controle') %}<span class="label rood">nog overmaken</span> {{ euro(d.totaal) }} <a href="/administratie/declaraties/overmaken?ids={{ d.id }}">Alleen deze overmaken</a>{% endif %}</td></tr>
+        {% elif d.status in ('geboekt', 'controle') %}<span class="label">opgespaard</span> {{ euro(d.totaal) }} <a href="/administratie/declaraties/overmaken?ids={{ d.id }}">Alleen deze overmaken</a>{% endif %}</td></tr>
     {% endfor %}
   </table>
 </section>

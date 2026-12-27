@@ -42,7 +42,7 @@
       <td><a href="/administratie/stuk/{{ r.id }}">{{ (v.relatie or {}).naam or (g.tegenpartij or {}).naam or r.naam }}</a>
         <span class="noot">{{ v.soort or '' }}</span></td>
       <td>{{ g.factuurnummer or '' }} <span class="noot">{{ g.factuurdatum or '' }}</span></td>
-      <td class="getal">{{ euro(g.totaal) if g.totaal else '' }}</td>
+      <td class="getal">{% if g.totaal %}{{ euro(g.totaal) if g.valuta in ('', none, 'EUR') or g.valuta is not defined else g.valuta ~ ' ' ~ g.totaal }}{% endif %}</td>
       <td class="noot">{% if r.status == 'vraag' and r.vragen %}{{ r.vragen[0].vraag | truncate(110) }}
         <a class="knop" href="/administratie/stuk/{{ r.id }}">Beantwoorden</a>
         {% elif r.status == 'klaar' and r.prive_betaald %}<a href="/administratie/declaraties">In je declaratie</a>

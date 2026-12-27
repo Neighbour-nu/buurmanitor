@@ -8,7 +8,7 @@
     <h1>{{ rel.naam or tp.naam or s.naam }}</h1>
     <p class="motto"><span class="label{% if s.status == 'vraag' %} rood{% elif s.status == 'geboekt' %} groen{% endif %}">{{ status.get(s.status, s.status) }}</span>
       {{ v.soort or g.soort or '' }}{% if g.factuurnummer %} · factuur {{ g.factuurnummer }}{% endif %}{% if g.factuurdatum %} · {{ g.factuurdatum }}{% endif %}
-      {% if g.totaal %} · {{ euro(g.totaal) }}{% endif %} · via {{ s.bron }} · <a href="/administratie/stukken">alle stukken</a></p>
+      {% if g.totaal %} · {{ euro(g.totaal) if g.valuta in ('', none, 'EUR') or g.valuta is not defined else g.valuta ~ ' ' ~ g.totaal }}{% endif %} · via {{ s.bron }} · <a href="/administratie/stukken">alle stukken</a></p>
   </div>
 </section>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
@@ -92,6 +92,11 @@
       <button class="knop" type="submit">Toch niet privé betaald</button>
       {% else %}<button class="knop" type="submit">Privé betaald: naar mijn declaratie</button>{% endif %}
     </form>
+    {% if kaart and not eigen_kaart and (v.soort or g.soort) != 'verkoop' %}
+    <form method="post" action="/administratie/stuk/{{ s.id }}/kaart" class="knoppenrij">
+      <button class="knop vol" type="submit">Kaart {{ kaart }} is van mij: altijd naar mijn declaraties</button>
+      <span class="noot">Geldt voor deze factuur en alle volgende die met deze kaart betaald zijn.</span>
+    </form>{% endif %}
     {% if s.prive_betaald and g %}
     <form method="post" action="/administratie/stuk/{{ s.id }}/afgeschreven" class="knoppenrij">
       <label>Afgeschreven van je creditcard, in euro

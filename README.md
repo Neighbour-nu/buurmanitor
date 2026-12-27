@@ -230,7 +230,10 @@ Een stapel mag in één keer (slepen, kiezen of als zip, tot 200 bestanden). De 
 hoort daar een bundel bij (tabel `adm_bundel`) en komt er één Telegram-bericht voor de hele stapel. Vragen beantwoord je in de lijst, zo nodig
 in één keer voor alle bonnen van dezelfde leverancier.
 
-Uitbetalen gaat met één QR-code voor alle geboekte declaraties die nog open staan, met de nummers in de omschrijving. Buurmanitor herkent de betaling
+Bij Declaraties staan ook de laatste vier cijfers van Martijns eigen kaarten (instelling `adm_prive_kaarten`). Staat zo'n kaart op een
+inkoopfactuur, dan zet `verwerken.herken_prive` hem na het uitlezen vanzelf bij de declaraties, hoe hij ook binnenkwam.
+
+Geboekte declaraties sparen op tot Martijn ze uitbetaalt. Dat gaat met één QR-code voor alle geboekte declaraties die nog open staan (of de aangevinkte), met de nummers in de omschrijving. Buurmanitor herkent de betaling
 aan die nummers en het totaal, ook als het er meer zijn (`declaratie.uitbetaling`), en laat zien of er in Exact nog afgeletterd moet worden.
 
 ### Stukken aanleveren en boeken (fase 2 en 3)

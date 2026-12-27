@@ -121,6 +121,7 @@ meer Neighbour en ZEROHERO; directeur Martijn Buurman). Geef ALLEEN een JSON-obj
  "omschrijving": "korte omschrijving van wat er gekocht of verkocht is, hooguit 60 tekens",
  "betaalkenmerk": "betalingskenmerk als dat er staat, anders leeg",
  "al_betaald": true als op het stuk staat dat het al betaald is (pinbon, creditcard, automatische incasso uitgevoerd),
+ "kaart": "de laatste vier cijfers van de creditcard of pinpas waarmee betaald is, als die op het stuk staan, anders leeg",
  "incasso": true als er staat dat het bedrag automatisch wordt of is afgeschreven (automatische incasso, machtiging), anders false,
  "bijzonder": null, of "representatie" (etentje, borrel, relatiegeschenk), "prive" (lijkt privé), "investering" (duurzaam bedrijfsmiddel boven 450 euro), "boete", of "buitenland_btw" (buitenlandse btw op de factuur of btw verlegd),
  "rekeningen": [{"code": "rekeningcode uit de lijst hieronder", "reden": "kort waarom"}] de beste drie rekeningen voor deze kosten of omzet,
@@ -169,6 +170,19 @@ def met_claude(c, mime, data, rekeningschema="", notitie=""):
     return g
 
 
+KAART = re.compile(r"(?:eindig\w*|ending|[*xX•·]{2,})\D{0,12}(\d{4})(?!\d)")
+
+
+def kaart(g):
+    """De laatste vier cijfers van de kaart waarmee betaald is, of ''. Bij stukken van voor het veld 'kaart' staan ze soms in de
+    toelichting ('betaald per Visa eindigend op 1234'). Pure functie."""
+    cijfers = re.sub(r"\D", "", str(g.get("kaart") or ""))
+    if len(cijfers) >= 4:
+        return cijfers[-4:]
+    m = KAART.search(str(g.get("twijfel") or ""))
+    return m.group(1) if m else ""
+
+
 def normaliseer(g):
     """Bedragen als Decimal, datums als tekst JJJJ-MM-DD, lege velden gevuld. Pure functie."""
     g = dict(g or {})
@@ -207,6 +221,7 @@ def normaliseer(g):
     g["rekeningen"] = [{"code": str(x.get("code") or "").strip(), "reden": str(x.get("reden") or "")[:120]}
                        for x in (g.get("rekeningen") or []) if isinstance(x, dict) and x.get("code")][:3]
     g["al_betaald"] = bool(g.get("al_betaald"))
+    g["kaart"] = kaart(g)
     g["incasso"] = g.get("incasso") is True
     g["posten"] = _posten(g)
     return g

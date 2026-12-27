@@ -5,7 +5,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from ..clara import kluis
@@ -30,6 +30,7 @@ def scherm(request: Request, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
         gg = vs.Gegevens(c)
         rel = declaratie.relatie(c, gg)
+        kaarten = verwerken.prive_kaarten(c)
         maanden, eerdere = declaratie.open_(c, gg), declaratie.eerdere(c)
         links = api.boeking_links(c, [d["boekstuk"] for d in eerdere if d["boekstuk"]], {d["boekstuk"]: d["entry"] for d in eerdere if d["boekstuk"] and d["entry"]})
         relaties = sorted(({"id": k, "naam": i.get("Name") or "", "code": str(i.get("Code") or "").strip()} for k, i in gg.relaties.items()
@@ -44,7 +45,7 @@ def scherm(request: Request, melding: str = "", fout: str = ""):
     rekeningen = [{"code": k, "naam": i.get("Description") or ""} for k, i in sorted(gg.rekeningen.items())
                   if gg.is_resultaat(k) or i.get("BalanceType") == "B" and not i.get("IsBlocked")] if vragen else []
     return templates.TemplateResponse(request, "administratie_declaraties.html", ctx(
-        request, "administratie", rek=rek and rek | {"iban": betalen.iban_leesbaar(rek["iban"])}, open_betalen=open_betalen, te_betalen=sum(d["totaal"] for d in open_betalen), vragen=vragen, bezig=sum(s["status"] == "nieuw" for s in wacht), rekeningen=rekeningen, stapel=STAPEL, rel=rel, relaties=relaties, maanden=maanden, eerdere=eerdere, links=links, status=stukken.STATUS,
+        request, "administratie", kaarten=kaarten, max_samen=declaratie.MAX_SAMEN, rek=rek and rek | {"iban": betalen.iban_leesbaar(rek["iban"])}, open_betalen=open_betalen, te_betalen=sum(d["totaal"] for d in open_betalen), vragen=vragen, bezig=sum(s["status"] == "nieuw" for s in wacht), rekeningen=rekeningen, stapel=STAPEL, rel=rel, relaties=relaties, maanden=maanden, eerdere=eerdere, links=links, status=stukken.STATUS,
         standaard_naam=declaratie.STANDAARD_NAAM, melding=melding, fout=fout))
 
 
@@ -172,13 +173,45 @@ async def rekening(request: Request):
     return await _doe(request, lambda c: declaratie.bewaar_rekening(c, str(f.get("naam") or ""), str(f.get("iban") or "")) or "Rekeningnummer opgeslagen.")
 
 
+@router.post(PAD + "/kaarten")
+async def kaarten(request: Request):
+    """De laatste vier cijfers van je eigen kaarten: facturen die daarmee betaald zijn, komen vanzelf hier."""
+    nummers = re.findall(r"\w+", str((await request.form()).get("kaarten") or ""))
+    if any(not re.fullmatch(r"[0-9]{4}", n) for n in nummers):
+        return _naar(fout="Vul per kaart alleen de laatste vier cijfers in, met een spatie ertussen.")
+
+    def doe(c):
+        n = verwerken.zet_kaarten(c, nummers)
+        return "Opgeslagen." + (f" {n} {'factuur staat' if n == 1 else 'facturen staan'} nu ook bij je declaraties." if n else "")
+    return await _doe(request, doe)
+
+
+@router.post("/administratie/stuk/{sid}/kaart")
+async def eigen_kaart(request: Request, sid: int):
+    """'Dit is mijn eigen kaart': dit stuk en alles wat er verder mee betaald is, naar Declaraties."""
+    controleer_herkomst(request)
+
+    def doe():
+        with db.pool.connection() as c:
+            s = stukken.haal(c, sid)
+            nummer = uitlezen.kaart(s["gelezen"] or {}) if s else ""
+            if not nummer:
+                raise HTTPException(404)
+            return nummer, verwerken.zet_kaarten(c, [*verwerken.prive_kaarten(c), nummer])
+    nummer, n = await asyncio.to_thread(doe)
+    taken.op_achtergrond()
+    return _naar(f"/administratie/stuk/{sid}", melding=f"Onthouden: wat met kaart {nummer} betaald is, gaat voortaan vanzelf naar je declaraties."
+                 + (f" Dat geldt nu voor {n} {'open factuur' if n == 1 else 'open facturen'}." if n else ""))
+
+
 def _ids(tekst):
     return [int(x) for x in str(tekst or "").split(",") if x.isdecimal() and len(x) < 10]
 
 
 @router.get(PAD + "/overmaken", response_class=HTMLResponse)
-def overmaken(request: Request, ids: str = ""):
-    """Eén QR-code voor alle declaraties die nog uitbetaald moeten worden (of alleen de gekozen)."""
+def overmaken(request: Request, ids: str = "", kies: list[str] = Query(default=[])):  # noqa: B008
+    """Eén QR-code voor alle opgespaarde declaraties, of alleen de gekozen (ids uit een link, kies uit de vinkjes)."""
+    ids = ids or ",".join(kies)
     with db.pool.connection() as c:
         try:
             b = declaratie.betaalscherm(c, _ids(ids))

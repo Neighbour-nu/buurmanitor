@@ -19,6 +19,7 @@ from . import voorstel as vs
 
 PER_RONDE = 8  # daarna opnieuw kijken, zodat ook wat intussen binnenkwam meteen meegaat
 MAX_PER_KEER = 200
+KAARTEN = "adm_prive_kaarten"
 PRIVE = re.compile(r"declar|priv[eé]|creditcard", re.I)  # bijschrift in Telegram: dit is privé betaald
 POSTBUS_ELKE = dt.timedelta(minutes=30)
 POSTBUS_DAGEN = 365
@@ -41,7 +42,39 @@ def uitlezen_en_voorstellen(c, sid, gg=None):
     controles += bij_betaling(c, stuk, g)
     stukken.bewaar(c, sid, gelezen=g, waarschuwingen=controles, fout="")
     stukken.log(c, sid, f"uitgelezen ({g.get('bron')}): {g['tegenpartij'].get('naam') or g.get('omschrijving')} {g.get('factuurnummer')} {g.get('totaal')}")
+    if g["kaart"] and g["kaart"] in prive_kaarten(c) and herken_prive(c, sid, g):
+        gg = None  # het voorstel is al opnieuw opgebouwd, als declaratie
     return herzien(c, sid, gg=gg)
+
+
+def prive_kaarten(c):
+    """De laatste vier cijfers van Martijns eigen kaarten: wat daarmee betaald is, gaat vanzelf naar Declaraties."""
+    r = c.execute("SELECT waarde FROM instellingen WHERE sleutel = %s", (KAARTEN,)).fetchone()
+    return r["waarde"].split() if r else []
+
+
+def herken_prive(c, sid, g):
+    """Een inkoopfactuur die met een eigen kaart betaald is, naar Declaraties. False als dat niet kan (verkoop, of al geboekt)."""
+    if g["soort"] == "verkoop" or not zet_prive(c, sid, True, "buurmanitor"):
+        return False
+    stukken.log(c, sid, f"betaald met je eigen kaart {g['kaart']}")
+    return True
+
+
+def zet_kaarten(c, kaarten):
+    """De eigen kaarten vastleggen, en wat nog openstaat en ermee betaald is meteen meenemen. Geeft het aantal stukken."""
+    kaarten = sorted(set(kaarten))
+    c.execute("INSERT INTO instellingen (sleutel, waarde) VALUES (%s, %s) ON CONFLICT (sleutel) DO UPDATE SET waarde = EXCLUDED.waarde",
+              (KAARTEN, " ".join(kaarten)))
+    stukken.log(c, None, "eigen kaarten voor declaraties: " + (", ".join(kaarten) or "geen"), "scherm")
+    n = 0
+    for s in c.execute("""SELECT id, gelezen FROM adm_stukken WHERE NOT prive_betaald AND gelezen IS NOT NULL
+                          AND status IN ('vraag', 'klaar', 'fout') ORDER BY id""").fetchall():
+        g = uitlezen.normaliseer(s["gelezen"])
+        if g["kaart"] in kaarten and herken_prive(c, s["id"], g):
+            melden(c, s["id"])
+            n += 1
+    return n
 
 
 def bij_betaling(c, stuk, g):
@@ -252,6 +285,12 @@ def _euro(w):
         return "€ ?"
 
 
+def _totaal(g):
+    """Het totaal in de munt van de factuur: 16 dollar is geen 16 euro."""
+    munt = g.get("valuta") or "EUR"
+    return _euro(g["totaal"]) if munt == "EUR" else f"{munt} {g['totaal']}"
+
+
 def samenvatting(stuk):
     """De tekst voor Telegram (HTML). Pure functie op het stuk."""
     e = telegram.e
@@ -259,7 +298,7 @@ def samenvatting(stuk):
     v = stuk["voorstel"] or {}
     rel = (v.get("relatie") or {}).get("naam") or (g.get("tegenpartij") or {}).get("naam") or stuk["naam"]
     soort = {"inkoop": "inkoop", "verkoop": "verkoop"}.get(v.get("soort") or g.get("soort"), "stuk")
-    regels = [f"🧾 <b>{e(rel)}</b> · {soort}" + (f" · {_euro(g.get('totaal'))}" if g.get("totaal") not in (None, "") else ""),
+    regels = [f"🧾 <b>{e(rel)}</b> · {soort}" + (f" · {_totaal(g)}" if g.get("totaal") not in (None, "") else ""),
               e(" · ".join(x for x in (f"factuur {g.get('factuurnummer')}" if g.get("factuurnummer") else "", g.get("factuurdatum") or "",
                                        g.get("omschrijving") or "") if x))]
     if v.get("rekening"):

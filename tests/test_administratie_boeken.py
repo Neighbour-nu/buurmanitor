@@ -1149,7 +1149,7 @@ def test_declaratie(klant, exact, monkeypatch):
         # al geboekt: kan niet meer van kenmerk wisselen
         assert not verwerken.zet_prive(c, i[b"bol"], False)
     pagina = klant.get("/administratie/declaraties", headers=KOP).text
-    assert "nog overmaken" in pagina and "betaald</span> op" in pagina
+    assert "opgespaard</span>" in pagina and "betaald</span> op" in pagina
     assert declaratie.maand_van(dt.date(2026, 10, 5), (2026, 12)) == (2026, 12) and declaratie.boekdatum(2026, 11, dt.date(2026, 12, 23)) == dt.date(2026, 11, 30)
     assert stukken.STATUS["geboekt"] and declaratie.boekdatum(2026, 12, dt.date(2026, 12, 23)) == dt.date(2026, 12, 23)
 
@@ -1995,6 +1995,56 @@ def test_declaraties_in_bulk(klant, exact, monkeypatch):
         stukken.uitpakken("z.zip", zipje)
 
 
+def test_eigen_kaart(klant, exact, monkeypatch):
+    """Een factuur die met Martijns eigen kaart betaald is, gaat vanzelf naar Declaraties; een andere kaart en een verkoopfactuur niet."""
+    from app.exact import stukken, uitlezen as lees, verwerken  # pylint: disable=import-outside-toplevel
+    assert lees.kaart({"kaart": "**** 1234"}) == "1234" and lees.kaart({"kaart": "12"}) == "" and lees.kaart({}) == ""
+    assert lees.kaart({"twijfel": "bedrag in USD, betaald per Visa eindigend op 1234."}) == "1234" and lees.kaart({"twijfel": "Visa, 27 dec 2026"}) == ""
+    dag = dt.date.today().replace(day=1).isoformat()
+    bonnen = {b"oud": _bon("Stats Inc", "16.00", 0, dag, valuta="USD", factuurnummer="1", twijfel="Betaald per Visa eindigend op 1234."),
+              b"nieuw": _bon("Stats Inc", "16.00", 0, dag, valuta="USD", factuurnummer="2", kaart="1234"),
+              b"ander": _bon("Tool BV", "12.10", 21, dag, kaart="9999"), b"verkoop": _bon("Klant BV", "121.00", 21, dag, soort="verkoop", kaart="1234")}
+
+    def lezen(_c2, stuk, _schema=""):
+        g = lees.normaliseer(bonnen[bytes(stuk["data"])])
+        return g, lees.controleren(g)
+    monkeypatch.setattr(lees, "lezen", lezen)
+    i = {}
+
+    def binnen(*namen):
+        with _c() as c:
+            for n in namen:
+                i[n] = stukken.toevoegen(c, "mail", f"{n.decode()}.jpg", "image/jpeg", n)[0]
+            verwerken.ronde(c)
+
+    def prive(n):
+        with _c() as c:
+            return _stuk(c, i[n])["prive_betaald"]
+
+    def post(pad, **data):
+        r = klant.post(pad, headers=FORM, data=data, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        return urllib.parse.unquote_plus(r.headers["location"])
+    with _c() as c:
+        c.execute("DELETE FROM instellingen WHERE sleutel = %s", (verwerken.KAARTEN,))
+    binnen(b"oud", b"ander")
+    pagina = klant.get(f"/administratie/stuk/{i[b'oud']}", headers=KOP).text
+    assert not prive(b"oud") and "Kaart 1234 is van mij" in pagina and "USD 16" in pagina and "€ 16,00 · via" not in pagina
+    assert "1 open factuur" in post(f"/administratie/stuk/{i[b'oud']}/kaart")
+    assert prive(b"oud") and not prive(b"ander") and "is van mij" not in klant.get(f"/administratie/stuk/{i[b'oud']}", headers=KOP).text
+    binnen(b"nieuw", b"verkoop")
+    assert prive(b"nieuw") and not prive(b"verkoop")
+    with _c() as c:
+        assert _stuk(c, i[b"nieuw"])["vragen"][0]["id"] == "eur"  # wat er echt is afgeschreven
+    pagina = klant.get("/administratie/declaraties", headers=KOP).text
+    assert "Hoeveel euro is er van je creditcard afgeschreven" in pagina and 'value="1234"' in pagina
+    assert "alleen de laatste vier" in post("/administratie/declaraties/kaarten", kaarten="1234 5555444433332222")
+    assert "1 factuur staat" in post("/administratie/declaraties/kaarten", kaarten="1234 9999") and prive(b"ander")
+    post("/administratie/declaraties/kaarten", kaarten="")
+    with _c() as c:
+        assert verwerken.prive_kaarten(c) == []
+
+
 def test_declaraties_in_een_bedrag(klant, exact, monkeypatch):
     """Eén QR-code voor alle open declaraties, en dat ene bedrag weer herkennen in de bank."""
     from app.exact import betalen, betalingen, declaratie  # pylint: disable=import-outside-toplevel
@@ -2036,12 +2086,16 @@ def test_declaraties_in_een_bedrag(klant, exact, monkeypatch):
     with _c() as c:
         assert "ABNA" not in c.execute("SELECT waarde FROM instellingen WHERE sleutel = %s", (declaratie.REKENING,)).fetchone()["waarde"]
     pagina = klant.get(pad, headers=KOP).text
-    assert "€ 150,50" in pagina and "Alles in één keer overmaken" in pagina
+    assert "€ 150,50" in pagina and "In één keer overmaken" in pagina and pagina.count('name="kies"') == 2
     pagina = klant.get(pad + "/overmaken", headers=KOP)
     assert "<svg" in pagina.text and pagina.headers["cache-control"] == "no-store" and f'action="{pad}/overmaken?ids={ids[0]},{ids[1]}"' in pagina.text
     assert codes[-1].split("\n")[5:] == ["M.J.H. Buurman", "NL91ABNA0417164300", "EUR150.50", "", "", "DECL-2026-11 DECL-2026-12"]
     klant.get(f"{pad}/overmaken?ids={ids[1]}", headers=KOP)
     assert "EUR50.50" in codes[-1]
+    klant.get(f"{pad}/overmaken?kies={ids[0]}&kies={ids[1]}", headers=KOP)
+    assert "EUR150.50" in codes[-1]
+    klant.get(f"{pad}/overmaken?kies={ids[0]}", headers=KOP)
+    assert "EUR100.00" in codes[-1]
     post(f"/overmaken?ids={ids[0]},{ids[1]}", gedaan="1")
     pagina = klant.get(pad, headers=KOP).text
     assert "gemeld, nog niet in de bank gezien" in pagina and 'id="overmaken"' not in pagina
