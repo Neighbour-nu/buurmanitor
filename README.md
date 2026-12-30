@@ -333,8 +333,10 @@ de REST-API heeft er niets voor, en de XML-API (MatchSets) geeft 403 voor apps d
 
 Openstaande verkoopfacturen (Administratie > Openstaande verkoopfacturen): de openstaande posten uit verkoopdagboeken,
 met vervaldatum, dagen te laat, totalen per ouderdom en per klant, en of er al een ontvangst lijkt te zijn
-(zelfde bedrag, of gekoppeld). Bij een te late factuur maakt Buurmanitor een herinnering klaar als mailto-link naar
-het e-mailadres van de relatie in Exact; er wordt niets vanzelf verstuurd.
+(zelfde bedrag, of gekoppeld). Bij een te late factuur zet Buurmanitor een herinnering klaar als conceptmail in de
+gekozen postbus, met de pdf van de factuur als bijlage (`herinnering.py`, `adm_herinnering`). De pdf komt uit de eigen facturen
+of uit de documenten in Exact, en alleen als het document van dezelfde klant is. Zonder pdf komt er geen concept. Versturen doet
+Martijn zelf.
 
 Per openstaande verkoopfactuur kan Martijn ook: koppelen aan een betaling (Mollie-betalingen uit `mollie_items` en
 open ontvangsten in de bank met hetzelfde bedrag, met het factuurnummer of de klantnaam in de omschrijving bovenaan),

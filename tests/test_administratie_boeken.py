@@ -1231,7 +1231,7 @@ def test_verkoopfacturen_en_koppelen(klant, exact):
         o = debiteuren.overzicht(c, vandaag)
         assert [f["nummer"] for f in o["facturen"]] == ["26700101", "26700102", "26700103"] and o["totaal"] == Decimal("649.00")
         f1, f2, f3 = o["facturen"]
-        assert f1["dagen"] == 40 and f1["groep"] == "31 tot 60 dagen te laat" and "penningmeester%40clubx.nl" in f1["mailto"]
+        assert f1["dagen"] == 40 and f1["groep"] == "31 tot 60 dagen te laat" and f1["email"] == "penningmeester@clubx.nl"
         assert "waarschijnlijk betaald" in f2["betaling"] and f3["groep"] == "niet vervallen"
         onderwerp, tekst = debiteuren.herinnering(f1)
         assert onderwerp == "Herinnering factuur 26700101" and "€ 250,00" in tekst and "—" not in tekst
@@ -2394,6 +2394,48 @@ def test_afzender_per_factuur(klant, verkopen, monkeypatch):
     assert "niet (meer) gekoppeld" in klant.get(pad, headers=KOP).text
     with _c() as c:
         assert verkoop.haal(c, vid)["status"] == "gemaakt"
+
+
+def test_herinnering_met_factuur(klant, verkopen):
+    import email  # pylint: disable=import-outside-toplevel
+    dag = lambda n: f"/Date({int((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=n)).timestamp() * 1000)})/"
+    with _c() as c:
+        c.execute("DELETE FROM adm_herinnering")
+        for hid, bedrag in ((71, 302.5), (72, -50)):
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('open_verkoop', %s, %s)", (str(hid), json.dumps({
+                "HID": hid, "AccountId": KLANT_ID, "AccountName": "Stichting Voorbeeld", "Amount": bedrag, "JournalCode": "70", "InvoiceNumber": 26700000 + hid,
+                "EntryNumber": 26700000 + hid, "InvoiceDate": dag(40), "DueDate": dag(10)})))
+    pad = "/administratie/debiteuren/71/herinnering"
+    assert pad in klant.get("/administratie/debiteuren", headers=KOP).text and pad in klant.get("/administratie", headers=KOP).text
+    pagina = klant.get(pad, headers=KOP).text
+    assert "admin@klant.nl" in pagina and "in de bijlage" in pagina and "Factuur 26700071.pdf" in pagina and "ik@club.nl" in pagina
+    data = {"mail_van": "ik@club.nl", "mail_aan": "admin@klant.nl", "onderwerp": "Herinnering factuur 26700071", "tekst": "Beste Jan,\r\nmijn eigen tekst"}
+    # geen document, of een document van een andere klant: geen concept, en de tekst blijft staan
+    verkopen.nep.postbus = []
+    r = klant.post(pad, headers=FORM, data=data).text
+    assert "geen pdf van factuur 26700071" in r and "mijn eigen tekst" in r and not verkopen.mails
+    verkopen.nep.postbus = [{"ID": "dddddddd-0000-0000-0000-00000000000b", "Account": KPN_ID}]
+    assert "geen pdf" in klant.post(pad, headers=FORM, data=data).text and not verkopen.mails
+    assert klant.get("/administratie/debiteuren/71/factuur.pdf", headers=KOP).status_code == 404
+    verkopen.nep.postbus = [{"ID": "dddddddd-0000-0000-0000-00000000000b", "Account": KLANT_ID.upper()}]
+    assert "Kies vanaf" in klant.post(pad, headers=FORM, data=data | {"mail_van": "raad@gemeente.nl"}).text
+    assert "klopt niet" in klant.post(pad, headers=FORM, data=data | {"mail_aan": "geen adres"}).text and not verkopen.mails
+    r = klant.post(pad, headers=FORM, data=data).text
+    assert "staat met de pdf klaar bij Concepten van ik@club.nl" in r and "#drafts" in r
+    m = email.message_from_bytes(verkopen.mails[0])
+    assert m["From"] == "ik@club.nl" and m["To"] == "admin@klant.nl" and m["Subject"] == "Herinnering factuur 26700071"
+    delen = [d for d in m.walk() if d.get_filename()]
+    assert [d.get_filename() for d in delen] == ["Factuur 26700071.pdf"] and delen[0].get_payload(decode=True).startswith(b"%PDF")
+    assert "mijn eigen tekst" in m.get_payload(0).get_payload()
+    assert klant.get("/administratie/debiteuren/71/factuur.pdf", headers=KOP).content.startswith(b"%PDF")
+    assert "herinnering klaargezet op" in klant.get("/administratie/debiteuren", headers=KOP).text
+    # Outlook
+    assert "Concepten van ik@werk.nl" in klant.post(pad, headers=FORM, data=data | {"mail_van": "ik@werk.nl"}).text
+    assert verkopen.outlook[0]["subject"] == "Herinnering factuur 26700071" and verkopen.outlook[0]["attachments"][0]["name"] == "Factuur 26700071.pdf"
+    # een creditnota of onbekende post, en een verzoek van een andere site
+    assert klant.get("/administratie/debiteuren/72/herinnering", headers=KOP, follow_redirects=False).status_code == 303
+    assert klant.post(pad, headers=KOP, data=data).status_code == 403
+    assert not verkopen.nep.posts  # niets naar Exact geschreven
 
 
 def test_sjabloon_en_omschrijving(klant, verkopen):

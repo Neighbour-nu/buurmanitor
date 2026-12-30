@@ -24,7 +24,7 @@
     <tr><th>Klant</th><th>Factuur</th><th class="getal">Te laat</th><th class="getal">Open</th><th></th></tr>
     {% for f in u.te_laat[:6] %}
     <tr><td>{{ f.klant }}</td><td>{{ f.nummer }}</td><td class="getal">{{ f.dagen }} {{ 'dag' if f.dagen == 1 else 'dagen' }}</td><td class="getal">{{ geld(f.open) }}</td>
-      <td>{% if f.mailto %}<a href="{{ f.mailto }}">Herinnering mailen</a>{% endif %}</td></tr>
+      <td><a href="/administratie/debiteuren/{{ f.hid }}/herinnering">Herinnering mailen</a></td></tr>
     {% endfor %}
   </table></div>
   <p><a href="/administratie/debiteuren">{% if u.te_laat | length > 6 %}Alle {{ u.te_laat | length }} bekijken{% else %}Naar Verkoop{% endif %}</a></p>

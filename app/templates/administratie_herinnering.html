@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block titel %}Herinnering · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+<section class="kopregel">
+  <div>
+    <h1>Herinnering factuur {{ f.nummer }}</h1>
+    <p class="motto"><a href="/administratie/debiteuren">Terug naar de openstaande verkoopfacturen</a></p>
+  </div>
+</section>
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+{% if klaar %}
+<section class="kaart">
+  <p class="item">{{ klaar }}</p>
+  <div class="knoppenrij"><a class="knop vol" href="{{ link }}" target="_blank" rel="noopener">Open Concepten</a>
+    <a class="knop" href="/administratie/debiteuren">Terug naar Verkoop</a></div>
+</section>
+{% else %}
+<section class="kaart">
+  <p>{{ f.klant }}, {{ euro(f.open) }} open{% if f.dagen > 0 %}, <span class="label rood">{{ f.dagen }} {{ 'dag' if f.dagen == 1 else 'dagen' }} te laat</span>{% endif %}</p>
+  {% if f.betaling %}<p class="item">Let op: {{ f.betaling }}. Kijk dat eerst na.</p>{% endif %}
+  {% if eerder %}<p class="noot">Op {{ eerder.strftime('%d-%m-%Y') }} is er al een herinnering klaargezet.</p>{% endif %}
+  <form method="post" action="/administratie/debiteuren/{{ f.hid }}/herinnering"
+    onsubmit="const k = this.querySelector('button'); k.disabled = true; k.textContent = 'Bezig met klaarzetten...'">
+    <div class="velden">
+      <label>Mail vanaf<select name="mail_van" required><option value="">Kies een adres</option>{% for a in afzenders %}<option{{ ' selected' if a == m.mail_van }}>{{ a }}</option>{% endfor %}</select></label>
+      <label>Mail aan<input type="text" name="mail_aan" value="{{ m.mail_aan }}" maxlength="300" inputmode="email" required></label>
+      <label class="breed">Onderwerp<input type="text" name="onderwerp" value="{{ m.onderwerp }}" maxlength="150" required></label>
+      <label class="breed">Tekst van de mail<textarea name="tekst" rows="12" maxlength="5000" required>{{ m.tekst }}</textarea></label>
+    </div>
+    <p>Bijlage: <a href="/administratie/debiteuren/{{ f.hid }}/factuur.pdf" target="_blank" rel="noopener">Factuur {{ f.nummer }}.pdf</a></p>
+    <button class="knop vol" type="submit">Zet klaar bij Concepten</button>
+    <p class="noot">Er wordt niets vanzelf verstuurd: je verstuurt de mail zelf vanuit je postbus.</p>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

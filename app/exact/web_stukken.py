@@ -18,11 +18,13 @@ from . import (
     boeken,
     debiteuren,
     drive_facturen,
+    herinnering,
     stripe,
     stripe_boeken,
     stukken,
     toewijzing,
     uitlezen,
+    verkoop,
     verwerken,
 )
 from . import bank as exact_bank
@@ -546,13 +548,62 @@ async def toewijzing_actie(request: Request, tid: int):
 def debiteuren_lijst(request: Request, melding: str = "", fout: str = ""):
     with db.pool.connection() as c:
         o = debiteuren.overzicht(c)
+        herinnerd = herinnering.eerdere(c)
         links = api.boeking_links(c, [f["boekstuk"] for f in o["facturen"] + o["afgedaan"]]
                                   + [(f["afgehandeld"].get("info") or {}).get("boekstuk") for f in o["afgedaan"]])
         bijgewerkt = c.execute("""SELECT greatest((SELECT max(bijgewerkt) FROM exact_stam WHERE soort = 'open_verkoop'),
                                     (SELECT bijgewerkt FROM exact_sync WHERE bron = 'open_verkoop')) AS t""").fetchone()["t"]
     return templates.TemplateResponse(request, "administratie_debiteuren.html", ctx(
-        request, "administratie", o=o, links=links, bijgewerkt=bijgewerkt, melding=melding, fout=fout))
+        request, "administratie", o=o, links=links, herinnerd=herinnerd, bijgewerkt=bijgewerkt, melding=melding, fout=fout))
 
+
+def _herinnering_scherm(request, c, f, m=None, **extra):
+    return templates.TemplateResponse(request, "administratie_herinnering.html", ctx(
+        request, "administratie", f=f, m=m or herinnering.voorstel(c, f), eerder=herinnering.eerdere(c).get(str(f["hid"])),
+        afzenders=[a for a, _ in verkoop.afzenders(c)], **extra))
+
+
+@router.get("/administratie/debiteuren/{hid}/herinnering", response_class=HTMLResponse)
+def debiteur_herinnering(request: Request, hid: str):
+    with db.pool.connection() as c:
+        f = herinnering.factuur(c, hid[:40])
+        if not f:
+            return _naar("/administratie/debiteuren", fout="Deze factuur staat niet (meer) open.")
+        return _herinnering_scherm(request, c, f)
+
+
+@router.post("/administratie/debiteuren/{hid}/herinnering", response_class=HTMLResponse)
+async def debiteur_herinnering_klaarzetten(request: Request, hid: str):
+    """De conceptmail met de factuur klaarzetten. Gaat het mis, dan blijft staan wat Martijn invulde."""
+    controleer_herkomst(request)
+    form = await request.form()
+    m = {k: str(form.get(k) or "").replace("\r\n", "\n").strip()[:n] for k, n in (("mail_van", 200), ("mail_aan", 300), ("onderwerp", 150), ("tekst", 5000))}
+
+    def doe():
+        with db.pool.connection() as c:
+            f = herinnering.factuur(c, hid[:40])
+            if not f:
+                return _naar("/administratie/debiteuren", fout="Deze factuur staat niet (meer) open.")
+            try:
+                klaar, link = herinnering.klaarzetten(c, f, m)
+            except verkoop.VerkoopFout as e:
+                return _herinnering_scherm(request, c, f, m, fout=str(e))
+            return _herinnering_scherm(request, c, f, m, klaar=klaar, link=link)
+    return await asyncio.to_thread(doe)
+
+
+@router.get("/administratie/debiteuren/{hid}/factuur.pdf")
+def debiteur_factuur(hid: str):
+    with db.pool.connection() as c:
+        f = herinnering.factuur(c, hid[:40])
+        if not f:
+            raise HTTPException(404)
+        try:
+            data = herinnering.pdf(c, f)
+        except (verkoop.VerkoopFout, api.ExactFout) as e:
+            raise HTTPException(404, str(e)) from e
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": "inline; filename*=UTF-8''" + quote(f"Factuur {f['nummer']}.pdf", safe=""), "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @router.post("/administratie/debiteuren/verversen")

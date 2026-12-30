@@ -3,14 +3,13 @@
 Bron: de openstaande posten uit Exact (ReceivablesList, elke nacht en met Nu bijwerken opgehaald), alleen posten uit
 een verkoopdagboek. Per factuur kijkt Buurmanitor of er al een ontvangst in de bank staat die er waarschijnlijk bij
 hoort (zelfde bedrag, of door Martijn gekoppeld): dan is hij waarschijnlijk betaald en hoeft hij alleen afgeletterd.
-Voor een herinnering maakt Buurmanitor een e-mail klaar (mailto: je eigen mailprogramma opent hem); er wordt niets
+Een herinnering zet Buurmanitor als conceptmail klaar, met de factuur als bijlage (zie herinnering.py); er wordt niets
 vanzelf verstuurd.
 """
 import datetime as dt
 import json
 import re
 from decimal import Decimal
-from urllib.parse import quote
 
 from ..kern import config
 from . import api, betalingen, btw, mollie, ophalen
@@ -47,11 +46,6 @@ def euro(w):
     return ("€ " + f"{Decimal(str(w)):,.2f}").replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def mailto(f):
-    onderwerp, tekst = herinnering(f)
-    return f"mailto:{quote(f.get('email') or '')}?subject={quote(onderwerp)}&body={quote(tekst)}"
-
-
 def overzicht(c, vandaag=None):
     """{'facturen': [...], 'groepen': {naam: bedrag}, 'per_klant': [...], 'totaal'}."""
     vandaag = vandaag or dt.datetime.now(config.TZ).date()
@@ -85,7 +79,6 @@ def overzicht(c, vandaag=None):
             if zelfde:
                 o = zelfde[0]
                 f["betaling"] = f"waarschijnlijk betaald op {o['datum']:%d-%m-%Y} ({(o.get('relatie_naam') or o.get('omschrijving') or '')[:40]})"
-        f["mailto"] = mailto(f)
         f["afgehandeld"] = afgehandeld.get(str(p.get("HID")))
         f["order"] = ordernummer(f["omschrijving"])
         if not f["credit"] and not f["afgehandeld"] and str(p.get("HID")) not in gekoppeld:

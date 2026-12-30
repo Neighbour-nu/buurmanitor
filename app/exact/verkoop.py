@@ -578,6 +578,8 @@ def _mail_goed(aan):
 
 
 def onderwerp(v):
+    if v.get("onderwerp"):  # een herinnering heeft een eigen onderwerp
+        return " ".join(v["onderwerp"].split())[:150]
     return " ".join(f"Factuur {v['nummer']}{': ' + v['titel'] if v['titel'] else ''}".split())[:150]
 
 

@@ -1201,6 +1201,16 @@ MIGRATIES = [
         gegevens jsonb NOT NULL,
         regels jsonb NOT NULL DEFAULT '[]',
         moment timestamptz NOT NULL DEFAULT now())""",
+    # Herinneringen aan klanten: wanneer Buurmanitor een conceptmail met de factuur klaarzette (versturen doet Martijn zelf)
+    """CREATE TABLE IF NOT EXISTS adm_herinnering (
+        id serial PRIMARY KEY,
+        hid text NOT NULL,
+        nummer text NOT NULL DEFAULT '',
+        klant text NOT NULL DEFAULT '',
+        mail_van text NOT NULL DEFAULT '',
+        mail_aan text NOT NULL DEFAULT '',
+        concept text NOT NULL DEFAULT '',
+        moment timestamptz NOT NULL DEFAULT now())""",
     # Stukken kunnen ook uit Google Drive komen (bron 'drive'): de controle op bron gebeurt in de code.
     "ALTER TABLE adm_stukken DROP CONSTRAINT IF EXISTS adm_stukken_bron_check",
     # Facturen in Google Drive: wat Buurmanitor erin las, om ze aan betalingen zonder factuur te koppelen.
