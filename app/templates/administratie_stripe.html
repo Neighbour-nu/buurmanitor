@@ -38,7 +38,7 @@
     {% for r in u.regels %}
     <tr><td>{{ r.moment[8:10] }}-{{ r.moment[5:7] }}-{{ r.moment[:4] }}</td>
       <td>{{ r.naam or r.soort }}{% if r.naam and r.soort != 'betaling' %} <span class="label">{{ r.soort }}</span>{% endif %}</td>
-      <td>{% if r.order %}{{ r.order.evenement or 'Ticket Tailor' }}: {{ r.order.aantal }} {{ 'kaart' if r.order.aantal == 1 else 'kaarten' }}
+      <td>{% if r.order %}{{ r.order.evenement or 'Ticket Tailor' }}: {{ r.order.aantal }} {{ 'kaart' if r.order.aantal == 1 else 'kaarten' }}{% if r.order.boeken and r.order.boeken.aantal %} en {{ r.order.boeken.aantal }} {{ 'boek' if r.order.boeken.aantal == 1 else 'boeken' }}{% endif %}
           <span class="noot">{{ r.order.order_id }}{% if r.order.tickettypes is mapping and r.order.tickettypes %} · {{ r.order.tickettypes.keys() | join(', ') }}{% endif %}</span>
         {% else %}<span class="noot">{{ r.omschrijving }}</span>{% endif %}</td>
       <td class="getal">{{ r.bruto | replace('.', ',') }}</td><td class="getal">{{ r.kosten | replace('.', ',') }}</td>

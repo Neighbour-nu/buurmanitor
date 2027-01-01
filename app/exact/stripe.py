@@ -181,7 +181,7 @@ def tickettailor():
     try:
         from ..zerohero import main as zh  # pylint: disable=import-outside-toplevel
         with zh.pool.connection() as zc:
-            return [dict(r) for r in zc.execute("SELECT order_id, besteld, totaal_cent, aantal, tickettypes, evenement, status FROM tt_orders")]
+            return [dict(r) for r in zc.execute("SELECT order_id, besteld, totaal_cent, aantal, tickettypes, evenement, status, boeken FROM tt_orders")]
     except Exception:
         log.exception("Ticket Tailor-bestellingen niet gelezen")
         return []

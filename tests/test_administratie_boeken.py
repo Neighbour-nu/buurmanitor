@@ -1624,6 +1624,60 @@ def test_stripe_boeken(klant, exact, monkeypatch):
         c.execute("DELETE FROM stripe_uitbetaling")
 
 
+def test_stripe_boeken_bij_kaartje(klant, exact, monkeypatch):
+    """Boeken bij het kaartje: 9% btw, maar alleen bij nieuwe bestellingen en alleen als zeker is wat ze kostten."""
+    from app.exact import stripe_boeken  # pylint: disable=import-outside-toplevel
+    from app.exact import voorstel as vs  # pylint: disable=import-outside-toplevel
+    nieuw, oud = dt.datetime(2027, 1, 5, 9, tzinfo=dt.timezone.utc), dt.datetime(2026, 12, 30, 18, 43, tzinfo=dt.timezone.utc)
+    rel = "aaaaaaaa-0000-0000-0000-000000000410"
+    with _c() as c:
+        c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('relatie', %s, %s)", (rel, json.dumps({"ID": rel, "Code": "410", "Name": "Stripe"})))
+        assert stripe_boeken.boekrekening(c, vs.Gegevens(c)) == ""
+        for i, (rek, oms) in enumerate((("80100", "Verzendkosten webwinkel"), ("80200", "Omzet boeken"))):
+            c.execute("INSERT INTO exact_stam (soort, sleutel, gegevens) VALUES ('rekening', %s, %s)", (rek, json.dumps(
+                {"ID": f"0000000{i}-0000-0000-0000-0000000000b1", "Code": rek, "Description": oms, "Type": 110, "BalanceType": "W"})))
+        for i, rek in enumerate(("80100", "80100", "80200")):
+            rid = f"00000000-0000-0000-0066-00000000000{i}"
+            c.execute("""INSERT INTO exact_regels (id, entry_id, datum, dagboek, boekstuk, regel, rekening, bedrag, btw_code)
+                         VALUES (%s, %s, current_date, '70', %s, 1, %s, -10, '1')""", (rid, rid, 900 + i, rek))
+        gg = vs.Gegevens(c)
+        rek = stripe_boeken.boekrekening(c, gg)
+    assert rek == "80200"
+
+    def doe(besteld, boeken, bruto="118.90", soort="betaling", zonder=False):
+        order = None if zonder else {"order_id": "or_9", "besteld": besteld, "totaal_cent": 11890, "boeken": boeken}
+        r = {"soort": soort, "moment": besteld.isoformat(), "bruto": bruto, "kosten": "0.29", "naam": "An", "omschrijving": "", "verwijzing": "", "order": order}
+        return stripe_boeken.voorstel(gg, {"id": "po_9", "valuta": "EUR", "status": "paid", "bedrag": Decimal(bruto) - Decimal("0.29"), "aankomst": besteld.date(), "regels": [r]}, rek)
+    v, fout = doe(nieuw, {"aantal": 2, "cent": 2990, "klopt": True})
+    assert not fout and [(r["rekening"], r["tarief"], r["grondslag"] + r["btw"], r["btw"]) for r in v["regels"]] == [
+        ("80040", 21, Decimal("89.00"), Decimal("15.45")), ("80200", 9, Decimal("29.90"), Decimal("2.47")), ("55400", 0, Decimal("-0.29"), 0)]
+    assert v["btw_totaal"] == Decimal("17.92") and v["totaal"] == Decimal("118.61") and v["regels"][1]["omschrijving"].startswith("Boeken")
+    assert stripe_boeken.specificatie({"id": "po_9", "aankomst": nieuw.date(), "bedrag": v["totaal"], "regels": []}, v).count(b"21%: \x80 15,45 en 9%: \x80 2,47") == 1
+    # van voor de omzetting: alles 21%, want dat staat op de factuur
+    v, _ = doe(oud, {"aantal": 2, "cent": 2990, "klopt": True})
+    assert v["btw_totaal"] == Decimal("20.64") and [r["tarief"] for r in v["regels"]] == [21, 0]
+    assert doe(nieuw, {"aantal": 0, "cent": 0, "klopt": True})[0]["btw_totaal"] == Decimal("20.64")
+    assert "nog niet helemaal opgehaald" in doe(nieuw, None)[1] and "korting of toeslag" in doe(nieuw, {"aantal": 1, "cent": 1995, "klopt": False})[1]
+    assert "korting of toeslag" in doe(nieuw, {"aantal": 1, "cent": 1995, "klopt": True}, bruto="100.00")[1]
+    assert doe(nieuw, None, zonder=True)[0]["regels"][0]["zonder_order"]
+
+
+def test_boeken_in_bestelling():
+    import importlib.util  # pylint: disable=import-outside-toplevel
+    import re
+    # de werkruimte ZEROHERO leest bij het laden zijn eigen omgeving: hier alleen de pure functie
+    bron = (__import__("pathlib").Path(importlib.util.find_spec("app").submodule_search_locations[0]) / "zerohero" / "tickettailor.py").read_text()
+    ruimte = {"re": re}
+    exec(bron[bron.index("BOEK = "):bron.index("\n\n\ndef actief")] + "\n" + bron[bron.index("def boeken("):bron.index("def _rij(")], ruimte)  # noqa: S102
+    regel = lambda naam, n, totaal, **k: {"description": naam, "quantity": n, "total": totaal} | k
+    kaart = regel("ZEROHERO Keeperscongres 2027", 1, 8900, type="ticket")
+    o = {"total": 11890, "line_items": [kaart, regel("Keepersboek ZEROHERO", 1, 1995), regel('Boek "De Keeper-mindset"', 1, 995)]}
+    assert ruimte["boeken"](o) == {"aantal": 2, "cent": 2990, "klopt": True}
+    assert ruimte["boeken"](o | {"total": 10000})["klopt"] is False and ruimte["boeken"]({"total": 0})["klopt"] is False
+    assert ruimte["boeken"]({"total": 17800, "line_items": [regel("Vroegboek", 1, 8900), regel("Keeperscongres met boek", 1, 8900)]}) == {"aantal": 0, "cent": 0, "klopt": True}
+    assert ruimte["boeken"]({"total": 3990, "line_items": [{"description": "Add-on: Keepersboek ZEROHERO", "quantity": 2, "value": 1995}]}) == {"aantal": 2, "cent": 3990, "klopt": True}
+
+
 def test_stripe_ontbrekend_recht(monkeypatch):
     import io  # pylint: disable=import-outside-toplevel
 

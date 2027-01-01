@@ -51,6 +51,8 @@ pool = ConnectionPool(DATABASE_URL, min_size=1, max_size=8, timeout=20, open=Fal
 MIGRATIES = [
     "ALTER TABLE items ADD COLUMN IF NOT EXISTS status_op timestamptz",
     "ALTER TABLE tt_orders ADD COLUMN IF NOT EXISTS evenement text",
+    # De boeken in een bestelling, voor de btw (9%): {aantal, cent, klopt}. Leeg: nog niet opgehaald.
+    "ALTER TABLE tt_orders ADD COLUMN IF NOT EXISTS boeken jsonb",
     "CREATE INDEX IF NOT EXISTS items_keepers_gin ON items USING gin (keepers)",
     "CREATE INDEX IF NOT EXISTS items_sport ON items (sport)",
     """CREATE TABLE IF NOT EXISTS concepten (

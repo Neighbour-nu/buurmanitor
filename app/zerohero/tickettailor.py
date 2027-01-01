@@ -10,6 +10,7 @@ from . import omgeving
 import base64
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -18,6 +19,8 @@ import urllib.request
 API = "https://api.tickettailor.com"
 SLEUTEL = os.environ.get("ZEROHERO_TT_API_KEY", "").strip()
 INTERVAL = 3 * 3600
+BOEK = re.compile(r"\bkeepersboek|\bboek(en)?\b|keeper-?\s?mindset", re.I)
+GEEN_BOEK = re.compile(r"ticket|kaart|congres", re.I)
 
 
 def actief():
@@ -45,6 +48,22 @@ def bestellingen(max_paginas=50):
     return uit
 
 
+def boeken(o):
+    """De boeken in een bestelling: {aantal, cent, klopt}. 'klopt' als de regels samen precies het totaal van de bestelling zijn; met een korting
+    of toeslag over de hele bestelling is niet zeker welk deel bij de boeken hoort. Pure functie."""
+    som, uit = 0, {"aantal": 0, "cent": 0, "klopt": False}
+    for r in o.get("line_items") or []:
+        n = int(r.get("quantity") or 0)
+        cent = int(r["total"]) if r.get("total") is not None else int(r.get("value") or 0) * n
+        som += cent
+        naam = str(r.get("description") or "")
+        if BOEK.search(naam) and not GEEN_BOEK.search(naam):
+            uit["aantal"] += n
+            uit["cent"] += cent
+    uit["klopt"] = bool(o.get("line_items")) and som == int(o.get("total") or 0)
+    return uit
+
+
 def _rij(o):
     """Zelfde vertaling als de webhook in n8n (n8n/build_tt.py)."""
     regels = o.get("line_items") or []
@@ -61,7 +80,7 @@ def _rij(o):
     valuta = (valuta.get("code") if isinstance(valuta, dict) else valuta) or "eur"
     return {"order_id": o.get("id"), "event_id": ev.get("id") or o.get("event_id"), "status": str(o.get("status") or "").lower(),
             "aantal": aantal, "totaal_cent": int(o.get("total") or 0), "valuta": str(valuta).upper(), "tickettypes": json.dumps(types),
-            "besteld": o.get("created_at"), "evenement": ev.get("name") or ""}
+            "besteld": o.get("created_at"), "evenement": ev.get("name") or "", "boeken": json.dumps(boeken(o))}
 
 
 def opslaan(q, orders):
@@ -72,15 +91,15 @@ def opslaan(q, orders):
             continue
         besteld = r["besteld"]
         besteld_sql = "to_timestamp(%s)" if isinstance(besteld, (int, float)) or str(besteld).isdigit() else "coalesce(%s::timestamptz, now())"
-        res = q(f"""INSERT INTO tt_orders (order_id, event_id, status, aantal, totaal_cent, valuta, tickettypes, besteld, evenement)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, {besteld_sql}, %s)
+        res = q(f"""INSERT INTO tt_orders (order_id, event_id, status, aantal, totaal_cent, valuta, tickettypes, besteld, evenement, boeken)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb, {besteld_sql}, %s, %s::jsonb)
                     ON CONFLICT (order_id) DO UPDATE SET status = EXCLUDED.status, aantal = EXCLUDED.aantal,
-                      totaal_cent = EXCLUDED.totaal_cent, tickettypes = EXCLUDED.tickettypes,
+                      totaal_cent = EXCLUDED.totaal_cent, tickettypes = EXCLUDED.tickettypes, boeken = EXCLUDED.boeken,
                       evenement = coalesce(nullif(EXCLUDED.evenement, ''), tt_orders.evenement),
                       event_id = coalesce(tt_orders.event_id, EXCLUDED.event_id)
                     RETURNING (xmax = 0) AS nieuw""",
                 (r["order_id"], r["event_id"], r["status"], r["aantal"], r["totaal_cent"], r["valuta"], r["tickettypes"],
-                 int(besteld) if str(besteld).isdigit() else besteld, r["evenement"]))
+                 int(besteld) if str(besteld).isdigit() else besteld, r["evenement"], r["boeken"]))
         nieuw += 1 if res and res[0]["nieuw"] else 0
     return nieuw
 

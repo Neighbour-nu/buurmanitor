@@ -364,7 +364,8 @@ kopers en kosten erin zitten, zoekt de bankregel in Exact erbij en de bestelling
 niets geboekt. Bewaard wordt de naam van de koper, geen e-mailadres of kaartgegevens.
 Staat de verkoop van een storting nog niet in het verkoopboek (herkend aan relatie Stripe, bedrag en datum), dan boekt
 Buurmanitor hem na akkoord (`stripe_boeken.py`): één verkoopboeking per storting op de relatie Stripe, per bestelling een
-regel op omzet training/workshop met 21% btw inclusief, de kosten als minregel zonder btw op transactiekosten, datum de
+regel op omzet training/workshop met 21% btw inclusief (boeken bij het kaartje, sinds 1 januari 2027 16.06 uur: een aparte regel met 9%
+op de omzetrekening voor boeken; op oudere facturen van Ticket Tailor staat 21% over alles), de kosten als minregel zonder btw op transactiekosten, datum de
 dag van de laatste betaling. Het totaal is gelijk aan de storting. Als document gaat een eigen specificatie mee; de
 facturen aan de kopers maakt Ticket Tailor zelf. Alleen voor maanden waarvan de btw-aangifte nog niet is ingediend.
 

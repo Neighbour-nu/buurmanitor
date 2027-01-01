@@ -4,6 +4,8 @@ Zo boekte Petra het ook: een boeking in het verkoopboek op de relatie Stripe, me
 en de ingehouden kosten als aparte minregel. Het totaal is dan gelijk aan de storting op de bank, zodat afletteren zonder
 restant kan. De kosten gaan zonder btw op de rekening voor transactiekosten.
 
+- Boeken die bij het kaartje zijn verkocht: 9% btw, op de omzetrekening voor boeken. Alleen voor bestellingen vanaf BOEKEN_VANAF; op de
+  facturen van daarvoor staat 21% over alles, en dan is die btw ook verschuldigd. Is niet zeker wat de boeken kostten, dan boeken we niet.
 - Eén boeking per uitbetaling, met per bestelling een regel (ordernummer en koper).
 - Boekdatum: de dag van de laatste betaling in de uitbetaling. Dan is de btw verschuldigd, niet pas bij de storting.
 - Als document gaat er een specificatie mee die Buurmanitor zelf maakt uit de gegevens van Stripe en Ticket Tailor. Dat is
@@ -22,7 +24,9 @@ from . import voorstel as vs
 
 NUL = Decimal("0.00")
 CENT = Decimal("0.01")
-BTW = 21
+BTW, BTW_BOEK = 21, 9
+# Vanaf dit moment noemt Ticket Tailor geen 21% btw meer op de facturen (kaartje 21%, boeken 9%)
+BOEKEN_VANAF = dt.datetime(2027, 1, 1, 16, 6, tzinfo=config.TZ)
 MARGE_DAGEN = 12
 VERKOOP = ("betaling", "terugbetaling")
 KOSTEN = ("kosten Stripe", "kosten")
@@ -38,7 +42,35 @@ def _dag(r):
     return dt.datetime.fromisoformat(r["moment"]).astimezone(config.TZ).date()
 
 
-def voorstel(gg, u):
+def boekrekening(c, gg):
+    """De omzetrekening waarop de webwinkel boeken boekt: een rekening met 'boek' in de naam, anders de meest gebruikte met 9% btw
+    (niet de verzendkosten). Leeg als die er niet is."""
+    per = {}
+    for r in c.execute("""SELECT dagboek, rekening, btw_code, count(*) AS n FROM exact_regels WHERE regel > 0 AND btw_code <> '' AND datum >= now() - interval '2 years'
+                          GROUP BY dagboek, rekening, btw_code"""):
+        naam = gg.rekening_naam(r["rekening"]).casefold()
+        if gg.soort_dagboek(r["dagboek"]) == "verkoop" and gg.is_resultaat(r["rekening"]) and not any(w in naam for w in ("verzend", "porto")) \
+                and vs._perc(gg.code_info(r["btw_code"])) == BTW_BOEK:  # pylint: disable=protected-access
+            per[r["rekening"]] = per.get(r["rekening"], 0) + r["n"]
+    return min(per, key=lambda k: ("boek" not in gg.rekening_naam(k).casefold(), -per[k], k), default="")
+
+
+def _boekdeel(r):
+    """(bedrag aan boeken, fout) in een betaling. Voor bestellingen van voor BOEKEN_VANAF altijd 0. Pure functie."""
+    o = r.get("order")
+    if not o or not o.get("besteld") or o["besteld"] < BOEKEN_VANAF:
+        return NUL, ""
+    b = o.get("boeken")
+    if b is None:
+        return NUL, f"Bestelling {o['order_id']} is nog niet helemaal opgehaald uit Ticket Tailor. Dat gebeurt elke drie uur; probeer het later opnieuw."
+    if not b["cent"] and b["klopt"]:
+        return NUL, ""
+    if not b["klopt"] or not 0 <= b["cent"] <= o["totaal_cent"] or Decimal(r["bruto"]) * 100 != o["totaal_cent"]:
+        return NUL, f"Bij bestelling {o['order_id']} tellen de regels niet op tot het bedrag (korting of toeslag?). Ik weet dan niet zeker wat de boeken kostten en boek niet."
+    return Decimal(b["cent"]) / 100, ""
+
+
+def voorstel(gg, u, boekrek=""):
     """(voorstel, fout) voor een uitbetaling uit stripe.overzicht(). Het voorstel heeft de vorm van boeken.boeking(). Pure functie."""
     rel = relatie(gg)
     if not rel:
@@ -60,14 +92,27 @@ def voorstel(gg, u):
         if r["soort"] in KOSTEN:
             kosten -= bruto
             continue
-        btw = (bruto * BTW / (100 + BTW)).quantize(CENT)
-        incl = gg.code_type(code) == "I"
+        boeken_, fout = _boekdeel(r)
+        if fout:
+            return None, fout
         nummer = ((r.get("order") or {}).get("order_id") or "").removeprefix("or_")
         naam = r["naam"] or "koper onbekend"
         oms = " ".join(x for x in ("Terugbetaling" if r["soort"] == "terugbetaling" else "Congres", nummer, naam) if x)
-        regels.append({"tarief": BTW, "grondslag": bruto - btw, "btw": btw, "code": code, "code_type": gg.code_type(code), "rekening": omzet,
-                       "rekening_naam": gg.rekening_naam(omzet), "bedrag_exact": bruto if incl else bruto - btw, "btw_exact": btw,
-                       "omschrijving": oms[:60], "zonder_order": r["soort"] == "betaling" and not r.get("order")})
+        delen = [(BTW, bruto - boeken_, code, omzet, oms)]
+        if boeken_:
+            code9 = gg.code_voor(BTW_BOEK, "verkoop", "3")
+            if not (code9 and boekrek):
+                return None, "Ik vind de omzetrekening voor boeken of de btw-code voor 9% niet in Exact."
+            delen.append((BTW_BOEK, boeken_, code9, boekrek, oms.replace("Congres", "Boeken", 1)))
+        # een terugbetaling kent geen bestelling: sinds BOEKEN_VANAF kan er ook een boek in zitten
+        onzeker = not r.get("order") and (r["soort"] == "betaling" or dt.datetime.fromisoformat(r["moment"]) >= BOEKEN_VANAF)
+        for tarief, bedrag, code_, rek, tekst in delen:
+            if not bedrag:
+                continue
+            btw = (bedrag * tarief / (100 + tarief)).quantize(CENT)
+            regels.append({"tarief": tarief, "grondslag": bedrag - btw, "btw": btw, "code": code_, "code_type": gg.code_type(code_), "rekening": rek,
+                           "rekening_naam": gg.rekening_naam(rek), "bedrag_exact": bedrag if gg.code_type(code_) == "I" else bedrag - btw, "btw_exact": btw,
+                           "omschrijving": tekst[:60], "zonder_order": onzeker})
     if kosten:
         regels.append({"tarief": 0, "grondslag": -kosten, "btw": NUL, "code": geen, "code_type": "N", "rekening": kosten_rek,
                        "rekening_naam": gg.rekening_naam(kosten_rek), "bedrag_exact": -kosten, "btw_exact": None,
@@ -117,14 +162,14 @@ def verrijk(c, uitbetalingen):
         return uitbetalingen
     gg = vs.Gegevens(c)
     gevonden = al_geboekt(c, gg, uitbetalingen)
-    start = betalingen.periode(c)["start"]
+    start, boekrek = betalingen.periode(c)["start"], boekrekening(c, gg)
     for u in uitbetalingen:
         info = u.get("boek_info") or {}
         u["verkoop"] = gevonden.get(u["id"]) or (info.get("boekstuk") if u.get("boek_status") in ("geboekt", "controle") else None)
         u["boeking"], u["boek_fout"] = None, ""
         if u["verkoop"]:
             continue
-        v, u["boek_fout"] = voorstel(gg, u)
+        v, u["boek_fout"] = voorstel(gg, u, boekrek)
         if v and dt.date.fromisoformat(v["datum"]) < start:
             v, u["boek_fout"] = None, "De btw-aangifte van deze maand is al ingediend; deze boek ik niet zelf."
         u["boeking"] = v
@@ -182,7 +227,9 @@ def specificatie(u, v):
         y -= 28
     y -= 6
     omzet = sum((x["grondslag"] + x["btw"] for x in v["regels"] if x["tarief"]), NUL)
-    for tekst in (f"Verkoop inclusief btw: € {_bedrag(omzet)}, waarvan btw 21%: € {_bedrag(v['btw_totaal'])}",
+    btw_tekst = " en ".join(f"{t}%: € {_bedrag(sum((x['btw'] for x in v['regels'] if x['tarief'] == t), NUL))}" for t in (BTW, BTW_BOEK)
+                            if t == BTW or any(x["tarief"] == t for x in v["regels"]))
+    for tekst in (f"Verkoop inclusief btw: € {_bedrag(omzet)}, waarvan btw {btw_tekst}",
                   f"Ingehouden kosten van Stripe: € {_bedrag(omzet - v['totaal'])}", f"Uitbetaald: € {_bedrag(v['totaal'])}"):
         nu.append((50, y, 10, True, tekst))
         y -= 15
