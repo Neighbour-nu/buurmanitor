@@ -297,26 +297,15 @@ def bankbedrag(c, jaar, maand):
 
 
 def archief(c):
-    """Alle ingediende aangiftes, per jaar en de nieuwste eerst: [{jaar, maanden, bekend, totalen}]. Een maand waarvan niet bewaard is
-    wat er is ingevuld, staat er zonder cijfers bij: wat er nu in Exact staat, is niet per se wat er toen is opgegeven."""
-    laatst, bank = betalingen.periode(c)["laatst"], bankbedragen(c)
-    vast = {(r["jaar"], r["maand"]): r for r in c.execute("SELECT jaar, maand, kenmerk, pdf IS NOT NULL AS pdf FROM adm_aangifte")}
-    weet = set(vast) | set(bank) | {(r["jaar"], r["maand"]) for r in c.execute("SELECT jaar, maand FROM adm_btw_ingediend")}
-    weet |= {(r["jaar"], r["maand"]) for r in c.execute("SELECT DISTINCT jaar, maand FROM btw_petra WHERE sleutel = 'voorbelasting' AND bedrag IS NOT NULL")}
-    weet = {k for k in weet if k <= laatst}
-    jaren, k = [], laatst
-    while weet and k >= min(weet):
-        if not jaren or jaren[-1]["jaar"] != k[0]:
-            jaren.append({"jaar": k[0], "maanden": [], "bekend": 0, "totalen": {"5a": 0, "5b": 0, "saldo": 0}})
-        was, v, j = ingediend(c, *k), vast.get(k), jaren[-1]
-        t = totalen(afronden(was["cijfers"])) if was else None
-        if t:
-            j["bekend"] += 1
-            j["totalen"] = {x: j["totalen"][x] + t[x] for x in t}
-        b = bank.get(k)
-        j["maanden"].append({"jaar": k[0], "maand": k[1], "naam": naam(*k), "totalen": t, "bron": was["bron"] if was else "", "pdf": bool(v and v["pdf"]),
-                             "kenmerk": v["kenmerk"] if v else "", "bank": b, "bank_anders": bool(t) and b is not None and abs(b - t["saldo"]) > 3})
-        k = _vorige(*k)
+    """De ingediende aangiftes waarvan de pdf van de Belastingdienst bewaard is, per jaar en de nieuwste eerst: [{jaar, maanden, totalen}]."""
+    bank, jaren = bankbedragen(c), []
+    for r in c.execute("SELECT jaar, maand, cijfers, kenmerk FROM adm_aangifte WHERE pdf IS NOT NULL ORDER BY jaar DESC, maand DESC"):
+        if not jaren or jaren[-1]["jaar"] != r["jaar"]:
+            jaren.append({"jaar": r["jaar"], "maanden": [], "totalen": {"5a": 0, "5b": 0, "saldo": 0}})
+        t, b, j = totalen(afronden(r["cijfers"])), bank.get((r["jaar"], r["maand"])), jaren[-1]
+        j["totalen"] = {x: j["totalen"][x] + t[x] for x in t}
+        j["maanden"].append({"jaar": r["jaar"], "maand": r["maand"], "naam": naam(r["jaar"], r["maand"]), "totalen": t, "kenmerk": r["kenmerk"],
+                             "bank": b, "bank_anders": b is not None and abs(b - t["saldo"]) > 3})
     return jaren
 
 
