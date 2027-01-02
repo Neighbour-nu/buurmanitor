@@ -1204,6 +1204,44 @@ def test_aangifte_pdf(klant, exact):
         c.execute("DELETE FROM adm_btw_ingediend")
 
 
+def test_aangifte_archief(klant, exact):
+    """Alle ingediende maanden terugzien; oude pdf's inlezen geeft geen correcties in de volgende aangifte."""
+    from app.exact import aangifte, btw  # pylint: disable=import-outside-toplevel
+    pad = "/administratie/aangifte/archief"
+    with _c() as c:
+        c.execute("DELETE FROM btw_petra")
+        assert aangifte.archief(c) == []
+    assert "nog geen ingediende" in klant.get(pad, headers=KOP).text
+    with _c() as c:
+        btw.bewaar_petra(c, 2026, {9: {"btw_1a": Decimal(210), "voorbelasting": Decimal(100)}, 12: {"voorbelasting": Decimal(5)}}, "petra.xlsx")
+        aangifte.indienen(c, 2026, 11, {"1a": {"omzet": 1000, "btw": 210}, "5b": {"btw": 1500}})
+        j = aangifte.archief(c)
+        assert [(x["jaar"], [m["maand"] for m in x["maanden"]], x["bekend"]) for x in j] == [(2026, [11, 10, 9], 2)]  # december is nog niet ingediend
+        assert j[0]["totalen"] == {"5a": 420, "5b": 1600, "saldo": -1180} and j[0]["maanden"][1]["totalen"] is None
+        voor = aangifte.correcties(c, 2026, 12)
+    pagina = klant.get(pad, headers=KOP).text
+    assert "Niet bewaard" in pagina and "1.290" in pagina and "Petra&#39;s Excel" in pagina and "2 van 3 maanden" in pagina
+    assert "is hier niet bewaard" in klant.get("/administratie/aangifte/2026/10", headers=KOP).text
+    oud = _aangifte_pdf(REGELS, tijdvak="01-12-2025 t/m 31-12-2025")
+    r = klant.post(f"{pad}/pdf", headers=FORM, follow_redirects=False, files=[
+        ("bestand", ("dec.pdf", oud, "application/pdf")), ("bestand", ("kapot.pdf", b"geen pdf", "application/pdf")),
+        ("bestand", ("okt.pdf", _aangifte_pdf(REGELS, tijdvak="01-10-2026 t/m 31-10-2026"), "application/pdf"))])
+    waar = urllib.parse.unquote_plus(r.headers["location"])
+    assert "Ingelezen: december 2025, oktober 2026." in waar and "kapot.pdf: Dit bestand kan ik niet" in waar
+    with _c() as c:
+        assert [x["jaar"] for x in aangifte.archief(c)] == [2026, 2025]
+        assert aangifte.correcties(c, 2026, 12) == voor  # de oude maanden komen er niet bij
+        assert not c.execute("SELECT archief FROM adm_aangifte WHERE maand = 11").fetchone()["archief"]
+    klant.post(f"{pad}/pdf", headers=FORM, files={"bestand": ("nov.pdf", _aangifte_pdf(REGELS), "application/pdf")})
+    with _c() as c:
+        assert not c.execute("SELECT archief FROM adm_aangifte WHERE maand = 11").fetchone()["archief"]  # de laatste blijft meetellen
+    assert klant.get("/administratie/aangifte/2025/12/pdf", headers=KOP).content == oud
+    assert "Kies eerst" in klant.post(f"{pad}/pdf", headers=FORM).text
+    with _c() as c:
+        for t in ("adm_btw_ingediend", "adm_aangifte", "btw_petra"):
+            c.execute(f"DELETE FROM {t}")
+
+
 def test_verkoopfacturen_en_koppelen(klant, exact):
     from app.exact import (  # pylint: disable=import-outside-toplevel
         betalingen,

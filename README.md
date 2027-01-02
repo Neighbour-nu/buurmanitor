@@ -204,6 +204,10 @@ die de Belastingdienst na het verzenden geeft, kan worden geüpload (op Administ
 maand en de bedragen eruit, controleert of ze optellen, meldt wat anders is dan verwacht en bewaart de pdf. Buurmanitor
 verstuurt zelf niets naar de Belastingdienst.
 
+Het archief (`/administratie/aangifte/archief`) toont alle ingediende aangiftes per jaar, met de pdf. Oudere pdf's kunnen daar met
+meer tegelijk worden ingelezen. Zo'n oudere maand krijgt `archief = true` en telt niet mee bij de correcties. Is niet bewaard wat er is
+ingevuld, dan staat dat er; het archief vult dat niet aan met de huidige cijfers uit Exact.
+
 Administratie > Privégebruik auto's (`app/exact/autos.py`, tabellen `adm_auto` en `adm_auto_jaar`) rekent de btw over privégebruik van
 de auto's van de zaak uit voor vak 1d in de aangifte over december: 2,7% of 1,5% van de cataloguswaarde naar dagen, of het werkelijke
 gebruik bij een kilometeradministratie, met de afgetrokken btw als maximum. Een auto toevoegen gaat op kenteken; de gegevens komen uit

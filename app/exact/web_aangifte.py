@@ -69,6 +69,47 @@ async def pdf_uploaden(request: Request):
     return _naar(jaar, maand, melding="Ingelezen en vastgelegd. Alle bedragen kloppen met die van Buurmanitor.")
 
 
+@router.get("/archief", response_class=HTMLResponse)
+def archief(request: Request, melding: str = "", fout: str = ""):
+    """Alle ingediende aangiftes terugzien, met de pdf van de Belastingdienst."""
+    with db.pool.connection() as c:
+        jaren = aangifte.archief(c)
+    return templates.TemplateResponse(request, "administratie_aangifte_archief.html", ctx(
+        request, "administratie", jaren=jaren, melding=melding, fout=fout, heel=lambda x: f"{x:,}".replace(",", ".")))
+
+
+@router.post("/archief/pdf")
+async def archief_pdf(request: Request):
+    """Een of meer pdf's van eerder verzonden aangiftes. Een fout in de ene houdt de andere niet tegen."""
+    controleer_herkomst(request)
+    gedaan, anders, fouten = [], [], []
+    for b in (await request.form()).getlist("bestand"):
+        if not getattr(b, "filename", ""):
+            continue
+        data = await b.read()
+        try:
+            if len(data) > MAX_PDF:
+                raise aangifte.AangifteFout("Dit bestand is te groot voor een btw-aangifte.")
+            with db.pool.connection() as c:
+                jaar, maand, verschil = aangifte.uit_pdf(c, data, b.filename, voor_archief=True)
+        except aangifte.AangifteFout as e:
+            fouten.append(f"{b.filename[:60]}: {e}")
+            continue
+        gedaan.append((jaar, maand))
+        if verschil:
+            anders.append((jaar, maand))
+
+    def namen(maanden):
+        return ", ".join(aangifte.naam(*m) for m in sorted(set(maanden)))
+    melding = f"Ingelezen: {namen(gedaan)}." if gedaan else ""
+    if anders:
+        melding += f" Anders dan Buurmanitor had: {namen(anders)}. De bedragen uit de pdf gelden nu."
+    if not gedaan and not fouten:
+        fouten.append("Kies eerst een of meer pdf's.")
+    q = urlencode({k: v for k, v in {"melding": melding, "fout": " ".join(fouten)[:1500]}.items() if v})
+    return RedirectResponse(f"/administratie/aangifte/archief?{q}", status_code=303)
+
+
 @router.get("/{jaar}/{maand}/pdf")
 def pdf(jaar: int, maand: int):
     with db.pool.connection() as c:

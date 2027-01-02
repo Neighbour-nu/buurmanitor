@@ -1060,6 +1060,8 @@ MIGRATIES = [
     "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS kenmerk text NOT NULL DEFAULT ''",
     "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS bestandsnaam text NOT NULL DEFAULT ''",
     "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS pdf bytea",
+    # Achteraf voor het archief ingelezen: alleen om terug te zien, telt niet mee bij de correcties op eerdere maanden.
+    "ALTER TABLE adm_aangifte ADD COLUMN IF NOT EXISTS archief boolean NOT NULL DEFAULT false",
     # Bedragen die bovenop de boekingen van de maand in een aangifte gaan: een correctie op een eerdere maand (van_jaar en
     # van_maand gevuld) of een eigen regel (bijvoorbeeld privégebruik auto in december).
     """CREATE TABLE IF NOT EXISTS adm_aangifte_extra (

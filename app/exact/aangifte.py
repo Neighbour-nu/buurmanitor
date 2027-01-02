@@ -106,7 +106,7 @@ def ingediend(c, jaar, maand):
 def correcties(c, jaar, maand):
     """Verschillen tussen eerdere aangiftes en wat er nu in Exact staat, voor zover nog niet meegenomen. Per maand:
     {jaar, maand, naam, bron, regels: [{rubriek, omzet, btw}], saldo, suppletie}."""
-    eigen = {(r["jaar"], r["maand"]) for r in c.execute("SELECT jaar, maand FROM adm_aangifte")}
+    eigen = {(r["jaar"], r["maand"]) for r in c.execute("SELECT jaar, maand FROM adm_aangifte WHERE NOT archief")}
     eigen |= {(r["van_jaar"], r["van_maand"]) for r in c.execute("SELECT DISTINCT van_jaar, van_maand FROM adm_aangifte_extra WHERE van_jaar IS NOT NULL")}
     kandidaten = sorted(k for k in eigen if k < (jaar, maand)) or [_vorige(jaar, maand)]
     uit = []
@@ -243,18 +243,23 @@ def verschillen(verwacht, echt):
     return uit
 
 
-def uit_pdf(c, data, bestandsnaam):
-    """Een verzonden aangifte vastleggen uit de pdf. Geeft (jaar, maand, verschillen met wat Buurmanitor had)."""
+def uit_pdf(c, data, bestandsnaam, voor_archief=False):
+    """Een verzonden aangifte vastleggen uit de pdf. Geeft (jaar, maand, verschillen met wat Buurmanitor had). Met voor_archief telt
+    een oudere maand die hier nog niet was vastgelegd niet mee bij de correcties: wat er toen al is hersteld, weet Buurmanitor niet."""
     a = lees_pdf(data)
     k = c.execute("SELECT divisie_naam FROM exact_koppeling WHERE id = 1").fetchone()
     if k and k["divisie_naam"] and re.sub(r"\W", "", k["divisie_naam"]).lower() not in re.sub(r"\W", "", a["tekst"]).lower():
         raise AangifteFout(f"Deze aangifte is niet van {k['divisie_naam']}.")
     jaar, maand = a["jaar"], a["maand"]
+    oud = (voor_archief and (jaar, maand) < betalingen.periode(c)["laatst"]
+           and not c.execute("SELECT 1 FROM adm_aangifte WHERE jaar = %s AND maand = %s", (jaar, maand)).fetchone())
     was = ingediend(c, jaar, maand)
     anders = verschillen(afronden(was["cijfers"] if was else berekend(c, jaar, maand)), a["cijfers"])
     indienen(c, jaar, maand, a["cijfers"])
     c.execute("UPDATE adm_aangifte SET pdf = %s, bestandsnaam = %s, kenmerk = %s WHERE jaar = %s AND maand = %s",
               (data, bestandsnaam[:200], a["kenmerk"][:60], jaar, maand))
+    if oud:
+        c.execute("UPDATE adm_aangifte SET archief = true WHERE jaar = %s AND maand = %s", (jaar, maand))
     return jaar, maand, anders
 
 
@@ -276,14 +281,43 @@ def terugzetten(c, jaar, maand):
     stukken.log(c, None, f"btw-aangifte {naam(jaar, maand)}: toch niet ingediend", "scherm")
 
 
-def bankbedrag(c, jaar, maand):
-    """Wat de Belastingdienst over deze maand terugbetaalde (negatief) of kreeg (positief), volgens de bank. None als dat er niet staat."""
-    code = (jaar, maand)
+def bankbedragen(c):
+    """{(jaar, maand): bedrag}: wat de Belastingdienst terugbetaalde (negatief) of kreeg (positief), volgens de bank."""
+    uit = {}
     for r in ophalen.bank_regels(c):
         m = betalingen.AANGIFTE_IN_BANK.search(r["omschrijving"] or "")
-        if m and (2000 + int(m.group(2)), btw.MAANDEN.index(m.group(1).upper()) + 1) == code:
-            return -r["bedrag"]
-    return None
+        if m:
+            uit.setdefault((2000 + int(m.group(2)), btw.MAANDEN.index(m.group(1).upper()) + 1), -r["bedrag"])
+    return uit
+
+
+def bankbedrag(c, jaar, maand):
+    """Het bedrag uit bankbedragen voor deze maand. None als dat er niet staat."""
+    return bankbedragen(c).get((jaar, maand))
+
+
+def archief(c):
+    """Alle ingediende aangiftes, per jaar en de nieuwste eerst: [{jaar, maanden, bekend, totalen}]. Een maand waarvan niet bewaard is
+    wat er is ingevuld, staat er zonder cijfers bij: wat er nu in Exact staat, is niet per se wat er toen is opgegeven."""
+    laatst, bank = betalingen.periode(c)["laatst"], bankbedragen(c)
+    vast = {(r["jaar"], r["maand"]): r for r in c.execute("SELECT jaar, maand, kenmerk, pdf IS NOT NULL AS pdf FROM adm_aangifte")}
+    weet = set(vast) | set(bank) | {(r["jaar"], r["maand"]) for r in c.execute("SELECT jaar, maand FROM adm_btw_ingediend")}
+    weet |= {(r["jaar"], r["maand"]) for r in c.execute("SELECT DISTINCT jaar, maand FROM btw_petra WHERE sleutel = 'voorbelasting' AND bedrag IS NOT NULL")}
+    weet = {k for k in weet if k <= laatst}
+    jaren, k = [], laatst
+    while weet and k >= min(weet):
+        if not jaren or jaren[-1]["jaar"] != k[0]:
+            jaren.append({"jaar": k[0], "maanden": [], "bekend": 0, "totalen": {"5a": 0, "5b": 0, "saldo": 0}})
+        was, v, j = ingediend(c, *k), vast.get(k), jaren[-1]
+        t = totalen(afronden(was["cijfers"])) if was else None
+        if t:
+            j["bekend"] += 1
+            j["totalen"] = {x: j["totalen"][x] + t[x] for x in t}
+        b = bank.get(k)
+        j["maanden"].append({"jaar": k[0], "maand": k[1], "naam": naam(*k), "totalen": t, "bron": was["bron"] if was else "", "pdf": bool(v and v["pdf"]),
+                             "kenmerk": v["kenmerk"] if v else "", "bank": b, "bank_anders": bool(t) and b is not None and abs(b - t["saldo"]) > 3})
+        k = _vorige(*k)
+    return jaren
 
 
 def controles(c, jaar, maand, cijfers):

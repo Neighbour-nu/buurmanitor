@@ -17,7 +17,7 @@
       {% else %}Neem deze bedragen over bij Mijn Belastingdienst Zakelijk. Uiterlijk <b>{{ a.uiterlijk.strftime('%d-%m-%Y') }}</b> indienen.{% endif %}</p>
   </div>
 </section>
-<p><a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a>{% if a.maand == 12 %} · <a href="/administratie/autos/{{ a.jaar }}">Privégebruik auto's {{ a.jaar }}</a>{% endif %}</p>
+<p><a href="/administratie/aangifte/archief">Archief: ingediende aangiftes</a> · <a href="/administratie/btw/{{ a.jaar }}/{{ a.maand }}">Alle regels van {{ a.naam }}</a>{% if a.maand == 12 %} · <a href="/administratie/autos/{{ a.jaar }}">Privégebruik auto's {{ a.jaar }}</a>{% endif %}</p>
 {% if melding %}<p class="item">{{ melding }}</p>{% endif %}
 {% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
 
@@ -56,7 +56,8 @@
 <section class="kaart" id="invullen">
   <h2>{{ 'Ingevuld' if a.gedaan else '3. Dit vul je in' }}</h2>
   {% if not a.gedaan %}<p class="noot">Hele euro's, afgerond in je voordeel. Klik op een bedrag om het te kopiëren. Grijze vakken laat je leeg.</p>
-  {% elif a.bron and not a.vast %}<p class="noot">Bron: {{ a.bron }}. Heb je iets anders ingevuld, pas het dan hieronder aan en leg het vast.</p>{% endif %}
+  {% elif a.bron and not a.vast %}<p class="noot">Bron: {{ a.bron }}. Heb je iets anders ingevuld, pas het dan hieronder aan en leg het vast.</p>
+  {% elif a.gedaan and not a.bron %}<p class="item belangrijk">Wat je toen hebt ingevuld, is hier niet bewaard. Hieronder staat wat er nu in Exact staat; dat kan anders zijn. Upload de pdf van de Belastingdienst, dan kloppen de cijfers.</p>{% endif %}
   {% if a.bank is not none %}<p class="item{% if a.bank_anders %} urgent{% endif %}">Volgens de bank: {{ euro(a.bank | abs) }} {{ 'teruggekregen' if a.bank < 0 else 'betaald' }}.
     {% if a.bank_anders %}Dat past niet bij deze cijfers. Kijk bij Mijn Belastingdienst Zakelijk wat je hebt ingediend en pas het hieronder aan.{% endif %}</p>{% endif %}
   <table class="tabel aangifte">

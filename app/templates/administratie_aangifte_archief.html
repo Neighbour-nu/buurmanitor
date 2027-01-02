@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block titel %}Archief btw-aangiftes · Administratie · Buurmanitor{% endblock %}
+{% block inhoud %}
+{% macro saldo(x) %}{% if x %}€ {{ heel(x | abs) }} <span class="noot">{{ 'terug' if x < 0 else 'betalen' }}</span>{% else %}€ 0{% endif %}{% endmacro %}
+<section class="kopregel">
+  <div>
+    <h1>Archief btw-aangiftes</h1>
+    <p class="motto">Alle aangiftes die je hebt ingediend. Klik op een maand voor de bedragen per vak.</p>
+  </div>
+</section>
+<p><a href="/administratie/aangifte">Naar de volgende aangifte</a></p>
+{% if melding %}<p class="item">{{ melding }}</p>{% endif %}
+{% if fout %}<p class="item urgent">{{ fout }}</p>{% endif %}
+
+{% for j in jaren %}
+<section class="kaart" id="j{{ j.jaar }}">
+  <h2>{{ j.jaar }}</h2>
+  <div style="overflow-x:auto">
+  <table class="tabel">
+    <tr><th>Maand</th><th class="getal">Verschuldigd (5a)</th><th class="getal">Voorbelasting (5b)</th><th class="getal">Saldo</th><th class="getal">Volgens de bank</th><th>Bewaard</th></tr>
+    {% for m in j.maanden %}
+    <tr><td><a href="/administratie/aangifte/{{ m.jaar }}/{{ m.maand }}">{{ m.naam }}</a></td>
+      {% if m.totalen %}<td class="getal">€ {{ heel(m.totalen['5a']) }}</td><td class="getal">€ {{ heel(m.totalen['5b']) }}</td><td class="getal"><b>{{ saldo(m.totalen.saldo) }}</b></td>
+      {% else %}<td colspan="3" class="noot">Niet bewaard wat er is ingevuld</td>{% endif %}
+      <td class="getal">{% if m.bank is not none %}{{ euro(m.bank | abs) }} <span class="noot">{{ 'terug' if m.bank < 0 else 'betaald' }}</span>{% if m.bank_anders %} <span class="label rood">anders</span>{% endif %}{% endif %}</td>
+      <td>{% if m.pdf %}<a href="/administratie/aangifte/{{ m.jaar }}/{{ m.maand }}/pdf" target="_blank" rel="noopener">Pdf</a>{% if m.kenmerk %} <span class="noot">{{ m.kenmerk }}</span>{% endif %}
+        {% elif m.bron %}<span class="noot">{{ 'Alleen de cijfers' if m.bron == 'vastgelegd' else m.bron }}</span>{% else %}<span class="label rood">pdf nodig</span>{% endif %}</td></tr>
+    {% endfor %}
+    {% if j.bekend %}<tr><td><b>Totaal</b>{% if j.bekend < j.maanden | length %} <span class="noot">({{ j.bekend }} van {{ j.maanden | length }} maanden)</span>{% endif %}</td>
+      <td class="getal"><b>€ {{ heel(j.totalen['5a']) }}</b></td><td class="getal"><b>€ {{ heel(j.totalen['5b']) }}</b></td><td class="getal"><b>{{ saldo(j.totalen.saldo) }}</b></td><td></td><td></td></tr>{% endif %}
+  </table>
+  </div>
+</section>
+{% else %}
+<section class="kaart"><p class="noot">Er zijn nog geen ingediende aangiftes bekend.</p></section>
+{% endfor %}
+
+<section class="kaart" id="aanvullen">
+  <h2>Archief aanvullen</h2>
+  <p class="noot">Download de verzonden aangiftes bij Mijn Belastingdienst Zakelijk en kies ze hier, meer tegelijk mag. Buurmanitor leest zelf de maand en de bedragen.
+    Oudere maanden zijn alleen om terug te zien: ze geven geen correcties in je volgende aangifte.</p>
+  <form method="post" action="/administratie/aangifte/archief/pdf" enctype="multipart/form-data" class="knoppenrij">
+    <input type="file" name="bestand" accept=".pdf,application/pdf" multiple aria-label="Pdf's van verzonden aangiftes">
+    <button class="knop vol" type="submit">Pdf's inlezen</button>
+  </form>
+</section>
+{% endblock %}
